@@ -1,5 +1,10 @@
 /* ===================== محرك الصلاحيات والإعدادات القابل للتخصيص ===================== */
 window.AT_PERMS = (() => {
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+
   const PERMISSION_CATALOG = [
     { key: "assoc.create", group: "الجمعيات", label: "إنشاء حساب جمعية وتوليد الرمز" },
     { key: "assoc.status", group: "الجمعيات", label: "تغيير حالة الجمعية (تعليل إجباري)" },
@@ -97,16 +102,24 @@ window.AT_PERMS = (() => {
     enforceAgeAppealLock: true,
     enforceSixDocsLock: true,
     enableExtendedWilayas: true,
-    bridgeUrl: window.AT_CONFIG.bridgeUrl,
-    bridgeKey: window.AT_CONFIG.bridgeKey,
-    centralEmail: window.AT_CONFIG.centralEmail,
-    firebaseProjectId: window.AT_CONFIG.firebase.projectId,
-    firebaseAuthDomain: window.AT_CONFIG.firebase.authDomain,
-    firebaseDatabaseURL: window.AT_CONFIG.firebase.databaseURL
+    bridgeUrl: window.AT_CONFIG?.bridgeUrl || "",
+    bridgeKey: window.AT_CONFIG?.bridgeKey || "ATDZ-2026-SECRET",
+    centralEmail: window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL,
+    firebaseProjectId: window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID,
+    firebaseAuthDomain: window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN,
+    firebaseDatabaseURL: window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL
   };
 
   function getSettings() {
-    return { ...DEFAULT_SETTINGS, ...(window.state?.settings || {}) };
+    const saved = window.state?.settings || {};
+    return {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      centralEmail: saved.centralEmail || DEFAULT_SETTINGS.centralEmail,
+      firebaseProjectId: saved.firebaseProjectId || DEFAULT_SETTINGS.firebaseProjectId,
+      firebaseAuthDomain: saved.firebaseAuthDomain || DEFAULT_SETTINGS.firebaseAuthDomain,
+      firebaseDatabaseURL: saved.firebaseDatabaseURL || DEFAULT_SETTINGS.firebaseDatabaseURL
+    };
   }
 
   function getPermissionsMatrix() {
@@ -125,7 +138,7 @@ window.AT_PERMS = (() => {
   function hasPerm(permKey, roleOverride) {
     const r = roleOverride || window.App?.role?.() || "";
     if (!r) return false;
-    const roleMeta = window.AT_CONST.ROLES[r];
+    const roleMeta = window.AT_CONST?.ROLES?.[r];
     // الوزير صلاحيته رقابية بحتة للقراءة فقط — حماية بنيوية
     if (roleMeta?.readOnly && !permKey.endsWith(".view") && permKey !== "logs.sensitive" && !(r === "MJS-MINISTER" && permKey === "notices.send")) {
       return false;

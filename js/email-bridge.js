@@ -2,31 +2,43 @@
 window.AT_MAIL = (() => {
   const U = window.AT_UTILS;
 
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_TEST_ROUTING = {
+    enabled: true,
+    central: "djaghalifateh@gmail.com",
+    representative: "billallouaar81@gmail.com",
+    association: "champdetirainmlila@gmail.com",
+    members: "popip0001000@gmail.com"
+  };
+
   function settings() {
-    return window.AT_PERMS.getSettings();
+    return window.AT_PERMS?.getSettings?.() || {};
   }
 
   function effectiveMail(target) {
     const s = settings();
     if (target?.forceEmail && target?.email) return target.email;
-    const test = window.AT_CONFIG.testMailRouting;
+    const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
     if (test?.enabled) {
       const kind = target?.routeKind || (target?.grade || target?.fullName ? "representative" : target?.accessCode?.startsWith("CLB") || String(target?.id || "").startsWith("club-") ? "association" : "");
       if (kind && test[kind]) return test[kind];
     }
-    return (s.mailMode === "perEntity" && target?.email) ? target.email : (s.centralEmail || window.AT_CONFIG.centralEmail);
+    return (s.mailMode === "perEntity" && target?.email)
+      ? target.email
+      : (s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL);
   }
 
   /* إرسال صريح يتطلب استجابة JSON مؤكدة من Apps Script (بدون no-cors الوهمي) */
   async function bridgePost(payload) {
     const s = settings();
-    const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
+    const url = s.bridgeUrl || window.AT_CONFIG?.bridgeUrl;
     if (!url) return { ok: false, confirmed: false, error: "BRIDGE_URL_MISSING" };
 
+    const central = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
     const bodyPayload = {
       ...payload,
-      key: s.bridgeKey || window.AT_CONFIG.bridgeKey,
-      central: s.centralEmail || window.AT_CONFIG.centralEmail
+      key: s.bridgeKey || window.AT_CONFIG?.bridgeKey,
+      central
     };
 
     try {
@@ -50,18 +62,19 @@ window.AT_MAIL = (() => {
 
   async function bridgeGet(params) {
     const s = settings();
-    const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
+    const url = s.bridgeUrl || window.AT_CONFIG?.bridgeUrl;
     if (!url) throw new Error("BRIDGE_URL_MISSING");
-    const q = new URLSearchParams({ ...params, key: s.bridgeKey || window.AT_CONFIG.bridgeKey });
+    const q = new URLSearchParams({ ...params, key: s.bridgeKey || window.AT_CONFIG?.bridgeKey || "" });
     const r = await fetch(`${url}?${q}`);
     if (!r.ok) throw new Error(`HTTP_${r.status}`);
     return r.json();
   }
 
   function sendMail(subject, body, target, type = "NOTICE") {
+    const to = effectiveMail(target);
     return bridgePost({
       type,
-      to: effectiveMail(target),
+      to,
       subject: `[AssociaTech-DZ] ${subject}`,
       body
     }).then(res => {
@@ -71,7 +84,7 @@ window.AT_MAIL = (() => {
           kind: "EMAIL_NOTICE",
           label: subject,
           lastError: res.error || "تعذّر إرسال البريد",
-          payload: { type, to: effectiveMail(target), subject: `[AssociaTech-DZ] ${subject}`, body }
+          payload: { type, to, subject: `[AssociaTech-DZ] ${subject}`, body }
         });
       }
       return res;
@@ -155,20 +168,21 @@ window.AT_MAIL = (() => {
   }
 
   function resolveRecipient(key) {
+    const fallbackEmail = settings().centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
     const [k, id] = String(key || "").split(":");
     if (k === "ent") {
       const e = window.state.entities.find(x => x.id === id);
-      return e && { label: window.AT_UTILS.entityLabel(e.type, e.wilaya), email: e.email, wilaya: e.wilaya, assocId: "" };
+      return e && { label: window.AT_UTILS.entityLabel(e.type, e.wilaya), email: e.email || fallbackEmail, wilaya: e.wilaya, assocId: "" };
     }
     if (k === "assoc") {
       const a = window.state.associations.find(x => x.id === id);
-      return a && { label: a.name, email: a.email, wilaya: a.wilaya, assocId: a.id };
+      return a && { label: a.name, email: a.email || fallbackEmail, wilaya: a.wilaya, assocId: a.id };
     }
     if (k === "rep") {
       const r = window.state.representatives.find(x => x.id === id);
-      return r && { label: r.fullName, email: r.email, wilaya: r.wilaya, assocId: "" };
+      return r && { label: r.fullName, email: r.email || fallbackEmail, wilaya: r.wilaya, assocId: "" };
     }
-    return { label: "الإدارة المركزية لوزارة الرياضة", email: settings().centralEmail, wilaya: "00", assocId: "" };
+    return { label: "الإدارة المركزية لوزارة الرياضة", email: fallbackEmail, wilaya: "00", assocId: "" };
   }
 
   function visibleFiles() {
@@ -257,7 +271,6 @@ window.AT_MAIL = (() => {
       lastError: ""
     };
 
-    // حفظ الملف الثنائي محلياً في IndexedDB وعدم تخزين dataBase64 داخل السحابة
     await idbPut(meta.id, file);
     window.UI.toast("جارٍ رفع الملف إلى Google Drive وإرساله عبر الجسر…");
     await deliver(meta, file);

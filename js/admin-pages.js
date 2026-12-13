@@ -5,6 +5,11 @@ window.AT_ADMIN_PAGES = (() => {
   const S = window.AT_STATE;
   const M = window.AT_MAIL;
 
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+
   let settingsTab = "general"; // general | permissions | bridge
   let logsSensitiveOnly = false;
 
@@ -100,11 +105,16 @@ window.AT_ADMIN_PAGES = (() => {
     const gh = /github\.io$/.test(location.hostname);
     const d = window.state.sessionDirty || S.emptyDirty();
     const qCount = Number(d.count || 0) + S.getSyncQueue().length;
+    const projectId = s.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
+    const authDomain = s.firebaseAuthDomain || window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN;
+    const dbUrl = s.firebaseDatabaseURL || window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL;
+    const centralEmail = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
+
     return `
       <div class="cards">
-        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Realtime Database (${U.esc(s.firebaseProjectId)})</span></div>
+        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Realtime Database (${U.esc(projectId)})</span></div>
         <div class="stat blue"><b>${gh ? "منشور" : "محلي"}</b><span>GitHub Pages (${U.esc(location.hostname || "localhost")})</span></div>
-        <div class="stat warn"><b style="font-size:15px" class="ltr">${U.esc(s.centralEmail)}</b><span>البريد المركزي</span></div>
+        <div class="stat warn"><b style="font-size:15px" class="ltr">${U.esc(centralEmail)}</b><span>البريد المركزي</span></div>
         <button type="button" class="stat clickable ${qCount ? "warn" : ""}" onclick="AT_SYNC.openSyncQueueModal()"><b>${qCount}</b><span>في الطابور • آخر مزامنة: ${U.esc(window.AT_SYNC.getLastSyncTime() || "عند الفتح")}</span></button>
       </div>
       <div class="panel">
@@ -121,7 +131,7 @@ window.AT_ADMIN_PAGES = (() => {
             </div>
             <div class="form-group">
               <label class="form-label" for="set_centralEmail">البريد الإلكتروني المركزي</label>
-              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(s.centralEmail)}">
+              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(centralEmail)}">
             </div>
             <div class="form-group">
               <label class="form-label" for="set_mailMode">وضع توجيه البريد</label>
@@ -132,15 +142,15 @@ window.AT_ADMIN_PAGES = (() => {
             </div>
             <div class="form-group">
               <label class="form-label" for="set_fbProject">معرّف مشروع Firebase (Project ID)</label>
-              <input class="form-input ltr" id="set_fbProject" value="${U.esc(s.firebaseProjectId)}">
+              <input class="form-input ltr" id="set_fbProject" value="${U.esc(projectId)}">
             </div>
             <div class="form-group">
               <label class="form-label" for="set_fbDomain">نطاق المصادقة (Auth Domain)</label>
-              <input class="form-input ltr" id="set_fbDomain" value="${U.esc(s.firebaseAuthDomain)}">
+              <input class="form-input ltr" id="set_fbDomain" value="${U.esc(authDomain)}">
             </div>
             <div class="form-group grid-span-2">
               <label class="form-label" for="set_fbDbUrl">عنوان قاعدة البيانات اللحظية (Database URL)</label>
-              <input class="form-input ltr" id="set_fbDbUrl" value="${U.esc(s.firebaseDatabaseURL || window.AT_CONFIG.firebase.databaseURL)}">
+              <input class="form-input ltr" id="set_fbDbUrl" value="${U.esc(dbUrl)}">
             </div>
           </div>
           <div class="toolbar">
@@ -342,14 +352,25 @@ window.AT_ADMIN_PAGES = (() => {
     const oldDbUrl = s.firebaseDatabaseURL;
     s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
     s.bridgeKey = U.$("set_bridgeKey").value.trim();
-    s.centralEmail = U.$("set_centralEmail").value.trim();
+    s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
     s.mailMode = U.$("set_mailMode").value;
-    s.firebaseProjectId = U.$("set_fbProject").value.trim();
-    s.firebaseAuthDomain = U.$("set_fbDomain").value.trim();
-    s.firebaseDatabaseURL = U.$("set_fbDbUrl").value.trim();
+    s.firebaseProjectId = U.$("set_fbProject").value.trim() || DEFAULT_FB_PROJECT_ID;
+    s.firebaseAuthDomain = U.$("set_fbDomain").value.trim() || `${s.firebaseProjectId}.firebaseapp.com`;
+    s.firebaseDatabaseURL = U.$("set_fbDbUrl").value.trim() || DEFAULT_FB_DB_URL;
+
+    if (window.AT_CONFIG) {
+      window.AT_CONFIG.centralEmail = s.centralEmail;
+      window.AT_CONFIG.firebase = {
+        ...(window.AT_CONFIG.firebase || {}),
+        projectId: s.firebaseProjectId,
+        authDomain: s.firebaseAuthDomain,
+        databaseURL: s.firebaseDatabaseURL
+      };
+    }
 
     if ((s.firebaseProjectId !== oldProj || s.firebaseDatabaseURL !== oldDbUrl) && window.initFirebaseClient) {
       await window.initFirebaseClient({
+        ...(window.AT_CONFIG?.firebase || {}),
         projectId: s.firebaseProjectId,
         authDomain: s.firebaseAuthDomain,
         databaseURL: s.firebaseDatabaseURL
@@ -372,9 +393,10 @@ window.AT_ADMIN_PAGES = (() => {
 
   async function testMail() {
     const s = P.getSettings();
+    const targetEmail = s.centralEmail || DEFAULT_CENTRAL_EMAIL;
     const r = await M.bridgePost({
       type: "TEST",
-      to: s.centralEmail,
+      to: targetEmail,
       subject: "[AssociaTech-DZ] رسالة اختبار الربط",
       body: `أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
     });

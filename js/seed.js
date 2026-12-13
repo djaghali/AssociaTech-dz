@@ -1,8 +1,36 @@
 /* ===================== البيانات التجريبية الأولية ===================== */
 window.AT_SEED = (() => {
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+
   const uid = p => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
   const genCode = p => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
   const today = () => new Date().toISOString().slice(0, 10);
+
+  function buildDefaultSettings() {
+    const base = window.AT_PERMS?.DEFAULT_SETTINGS || {};
+    return {
+      ...base,
+      mailMode: base.mailMode || "central",
+      syncMode: base.syncMode || "realtime",
+      quorumNumerator: base.quorumNumerator || 2,
+      quorumDenominator: base.quorumDenominator || 3,
+      minVisaLength: base.minVisaLength || 3,
+      maxFileKB: base.maxFileKB || 700,
+      enforceReasonRequired: base.enforceReasonRequired !== false,
+      enforceAgeAppealLock: base.enforceAgeAppealLock !== false,
+      enforceSixDocsLock: base.enforceSixDocsLock !== false,
+      enableExtendedWilayas: base.enableExtendedWilayas !== false,
+      bridgeUrl: base.bridgeUrl || "",
+      bridgeKey: base.bridgeKey || "ATDZ-2026-SECRET",
+      centralEmail: base.centralEmail || DEFAULT_CENTRAL_EMAIL,
+      firebaseProjectId: base.firebaseProjectId || DEFAULT_FB_PROJECT_ID,
+      firebaseAuthDomain: base.firebaseAuthDomain || DEFAULT_FB_AUTH_DOMAIN,
+      firebaseDatabaseURL: base.firebaseDatabaseURL || DEFAULT_FB_DB_URL
+    };
+  }
 
   function build() {
     const S = {
@@ -21,9 +49,15 @@ window.AT_SEED = (() => {
       notifications: [],
       auditLogs: [],
       pendingQueue: [],
-      settings: { ...window.AT_PERMS.DEFAULT_SETTINGS },
-      permissions: window.AT_PERMS.cloneDefaults(),
-      meta: { rev: 1, updatedAt: new Date().toISOString(), originDevice: "local" }
+      settings: buildDefaultSettings(),
+      permissions: window.AT_PERMS?.cloneDefaults ? window.AT_PERMS.cloneDefaults() : {},
+      meta: {
+        rev: 1,
+        updatedAt: new Date().toISOString(),
+        originDevice: "local",
+        projectId: DEFAULT_FB_PROJECT_ID,
+        databaseURL: DEFAULT_FB_DB_URL
+      }
     };
 
     S.accounts.push(
@@ -34,8 +68,9 @@ window.AT_SEED = (() => {
 
     const addEntity = (type, wilaya, name, email, username, code) => {
       const id = `ENT-${type}-${wilaya}`;
+      const role = window.AT_CONST?.ENTITY_TYPES?.[type]?.role || type;
       S.entities.push({ id, type, wilaya, name, email, username, code, active: true, createdAt: today() });
-      S.accounts.push({ username, code, role: window.AT_CONST.ENTITY_TYPES[type].role, wilaya, name, entityId: id });
+      S.accounts.push({ username, code, role, wilaya, name, entityId: id });
       return id;
     };
 
@@ -44,8 +79,14 @@ window.AT_SEED = (() => {
     const gaT = ["AGO", "AGEx", "AGE"];
     const gaS = ["HELD", "APPROVED", "PENDING", "POSTPONED"];
     const counts = [5, 4, 3, 3, 3, 3, 3, 3, 3, 2];
-    const seedWilayas = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED]
-      .map(label => [label.slice(0, 2), label.slice(3)]);
+    const execTitles = window.AT_CONST?.EXEC_TITLES || ["الرئيس", "الأمين العام", "أمين المال", "عضو تنفيذي", "عضو تنفيذي"];
+    const mandatoryAgendaDefaults = window.AT_CONST?.MANDATORY_AGENDA_DEFAULTS || {};
+    const mandatorySixDocs = window.AT_CONST?.MANDATORY_SIX_DOCS || [];
+
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const allWilayaLabels = Array.from(new Set([...w58, ...wExt]));
+    const seedWilayas = allWilayaLabels.map(label => [label.slice(0, 2), label.slice(3)]);
 
     seedWilayas.forEach(([w, n], wi) => {
       S.directorates.push({ id: `DIR-${w}`, wilaya: w, name: n, email: `djs.${w}@sports.gov.dz` });
@@ -76,7 +117,7 @@ window.AT_SEED = (() => {
                 ? "19850401000123456" // حالة تعدد عهدات تجريبية للرصد
                 : `100${w}198${c}0000000${i + 1}`,
               category: "EXECUTIVE",
-              position: window.AT_CONST.EXEC_TITLES[i],
+              position: execTitles[i] || "عضو تنفيذي",
               paid: i < 4
             };
           }
@@ -99,17 +140,17 @@ window.AT_SEED = (() => {
           };
         });
 
-        const type = (id === "club-04-02") ? "AGE" : gaT[(wi + c) % 3];
-        const st = (id === "club-04-02") ? "APPROVED" : gaS[(wi + c) % 4];
+        const type = id === "club-04-02" ? "AGE" : gaT[(wi + c) % 3];
+        const st = id === "club-04-02" ? "APPROVED" : gaS[(wi + c) % 4];
         const dossierId = `DOS-${id}`;
 
         const dossierAttachments = [
-          { id: `ATT-${id}-REQ`, name: `طلب_عقد_الجمعية_${nn}.pdf`, source: "APP", category: "طلب جمعية عامة", size: 185000, date: `2026-12-01` },
-          { id: `ATT-${id}-MOR`, name: `التقرير_الأدبي_${nn}.pdf`, source: "APP", category: "التقرير الأدبي", size: 240000, date: `2026-12-01` },
-          { id: `ATT-${id}-FIN`, name: `التقرير_المالي_محافظ_الحسابات_${nn}.pdf`, source: "APP", category: "التقرير المالي", size: 310000, date: `2026-12-01` }
+          { id: `ATT-${id}-REQ`, name: `طلب_عقد_الجمعية_${nn}.pdf`, source: "APP", category: "طلب جمعية عامة", size: 185000, date: "2026-12-01" },
+          { id: `ATT-${id}-MOR`, name: `التقرير_الأدبي_${nn}.pdf`, source: "APP", category: "التقرير الأدبي", size: 240000, date: "2026-12-01" },
+          { id: `ATT-${id}-FIN`, name: `التقرير_المالي_محافظ_الحسابات_${nn}.pdf`, source: "APP", category: "التقرير المالي", size: 310000, date: "2026-12-01" }
         ];
 
-        const dossierAgenda = [...(window.AT_CONST.MANDATORY_AGENDA_DEFAULTS[type] || [])];
+        const dossierAgenda = [...(mandatoryAgendaDefaults[type] || [])];
         const attendanceSheet = members.map((m, idx) => ({
           num: String(idx + 1).padStart(2, "0"),
           name: m.name,
@@ -202,7 +243,7 @@ window.AT_SEED = (() => {
             inspectionVisa: autoVisa,
             visaDate: isAccredited ? "2026-12-01" : "",
             inspectionNote: isAccredited ? "تم التحقق من المحضر الوارد من التطبيق والوثائق المرفقة والمسلمة." : "",
-            checkedDocs: isAccredited ? window.AT_CONST.MANDATORY_SIX_DOCS.map(d => d.key) : [],
+            checkedDocs: isAccredited ? mandatorySixDocs.map(d => d.key) : [],
             subscriptionFee: "1500",
             place: `دار الشباب - ${n}`,
             presidentName: members[0].name,
@@ -219,7 +260,7 @@ window.AT_SEED = (() => {
             attendanceSheet,
             voteCodesSheet,
             appSubmittedAt: heldAtDate,
-            appReport: `محضر ميداني مرفوع عبر تطبيق الممثل: حضر 7 من أصل 8 مصوتين مسددين (النصاب المطلوب 6). تمت المصادقة بالأغلبية المطلقة.`,
+            appReport: "محضر ميداني مرفوع عبر تطبيق الممثل: حضر 7 من أصل 8 مصوتين مسددين (النصاب المطلوب 6). تمت المصادقة بالأغلبية المطلقة.",
             attachments: dossierAttachments,
             extraFiles: [],
             summary: `انعقدت الجمعية العامة ${type === "AGE" ? "الانتخابية" : type === "AGEx" ? "الاستثنائية" : "العادية"} لـ ${clubName} بحضور النصاب القانوني.`
@@ -327,23 +368,17 @@ window.AT_SEED = (() => {
     });
 
     S.representatives.push(
-      ...seedWilayas.map(([w, name], wi) => {
-        const proposed = false;
-        return {
-          id: `REP-${w}-1`, wilaya: w, fullName: `ممثل المديرية لولاية ${name}`,
-          nin: `199${w}${String(wi + 1).padStart(11, "0")}`, grade: wi % 2 ? "مفتش رئيسي" : "مفتش شباب ورياضة",
-          email: `rep.${w}@sports.gov.dz`, address: `مديرية الشباب والرياضة — ولاية ${name}`,
-          status: proposed ? "PROPOSED" : "APPROVED", accessCode: proposed ? "" : `REP-${w}-${String(wi + 1).padStart(2, "0")}`,
-          proposalReason: proposed ? "مقترح للتجربة الإدارية" : "", proposedAt: proposed ? today() : ""
-        };
-      })
+      ...seedWilayas.map(([w, name], wi) => ({
+        id: `REP-${w}-1`, wilaya: w, fullName: `ممثل المديرية لولاية ${name}`,
+        nin: `199${w}${String(wi + 1).padStart(11, "0")}`, grade: wi % 2 ? "مفتش رئيسي" : "مفتش شباب ورياضة",
+        email: `rep.${w}@sports.gov.dz`, address: `مديرية الشباب والرياضة — ولاية ${name}`,
+        status: "APPROVED", accessCode: `REP-${w}-${String(wi + 1).padStart(2, "0")}`,
+        proposalReason: "", proposedAt: ""
+      }))
     );
 
     // ضمان وجود مفتشية مستقلة لكل ولاية
-    const allWilayas = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
-    allWilayas.forEach(label => {
-      const code = label.slice(0, 2);
-      const name = label.slice(3);
+    seedWilayas.forEach(([code, name]) => {
       if (!S.entities.some(e => e.type === "INSPECTION" && e.wilaya === code)) {
         addEntity("INSPECTION", code, `المفتشية لولاية ${name}`, `inspection.${code}@sports.gov.dz`, `INS-${code}`, `INS-${code}-5555`);
       }

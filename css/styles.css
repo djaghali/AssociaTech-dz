@@ -89,10 +89,10 @@ textarea.form-input { min-height: 84px; resize: vertical; }
 .btn-primary { background: linear-gradient(135deg, var(--primary-2), #065f37); color: #fff; box-shadow: 0 6px 16px rgba(6, 95, 55, .25); }
 .btn-danger { background: #fdecee; color: #b42330; border-color: #f5c2c8; }
 .btn-warn { background: #fff4e0; color: #9a5200; border-color: #f5d9a8; }
-.assoc-state-active { background:#e8f7ee; color:#167346; border-color:#a8dfbf; font-weight:700; }
-.assoc-state-paused { background:#fff4e0; color:#9a5200; border-color:#f5d9a8; font-weight:700; }
-.assoc-state-sanctioned { background:#fdecee; color:#b42330; border-color:#f5c2c8; font-weight:700; }
-.notice-recipient-list { max-height:240px; overflow:auto; border:1px solid var(--border); border-radius:8px; padding:8px; }
+.assoc-state-active { background: #e8f7ee; color: #167346; border-color: #a8dfbf; font-weight: 700; }
+.assoc-state-paused { background: #fff4e0; color: #9a5200; border-color: #f5d9a8; font-weight: 700; }
+.assoc-state-sanctioned { background: #fdecee; color: #b42330; border-color: #f5c2c8; font-weight: 700; }
+.notice-recipient-list { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
 .btn-blue { background: #e8efff; color: #1a3fa8; border-color: #c7d7fe; }
 .btn-purple { background: #f3ecff; color: #5b21b6; border-color: #ddd6fe; }
 [data-theme="dark"] .btn-danger { background: rgba(206, 53, 67, .2); color: #fca5a5; border-color: rgba(248, 113, 113, .35); }

@@ -1,17 +1,17 @@
 /* ===================== الإعدادات والثوابت الأساسية ===================== */
 window.AT_CONFIG = {
   firebase: {
-    projectId: "associatech-web",
-    authDomain: "associatech-web.firebaseapp.com",
-    databaseURL: "https://associatech-web-default-rtdb.europe-west1.firebasedatabase.app/"
+    projectId: "associatech-dz-djf",
+    authDomain: "associatech-dz-djf.firebaseapp.com",
+    databaseURL: "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/"
   },
   bridgeUrl: "https://script.google.com/macros/s/AKfycbzS58QUlL4boVFNPj9B6np9FaaB9G6P7CCPW5_gX6xDlA-V2hJ18pmjdS1PV90Zo38/exec",
   bridgeKey: "ATDZ-2026-SECRET",
-  centralEmail: "billallouaar81@gmail.com",
+  centralEmail: "djaghalifateh@gmail.com",
   testMailRouting: {
     enabled: true,
-    central: "billallouaar81@gmail.com",
-    representative: "djaghalifateh@gmail.com",
+    central: "djaghalifateh@gmail.com",
+    representative: "billallouaar81@gmail.com",
     association: "champdetirainmlila@gmail.com",
     members: "popip0001000@gmail.com"
   },

@@ -3,6 +3,11 @@ window.state = null;
 window.currentUser = null;
 
 window.AT_UTILS = (() => {
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_DEVICE_KEY = "ATDZ_DEVICE_ID_V2";
+
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const maskNin = value => {
@@ -15,26 +20,28 @@ window.AT_UTILS = (() => {
   const wCode = raw => { const m = String(raw || "").match(/^(\d{2})/); return m ? m[1] : String(raw || "").trim(); };
 
   function getWilayasList() {
-    const ext = window.AT_PERMS.getSettings().enableExtendedWilayas !== false;
-    return ext
-      ? [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED]
-      : [...window.AT_CONST.DZ_WILAYAS_58];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const ext = window.AT_PERMS?.getSettings ? window.AT_PERMS.getSettings().enableExtendedWilayas !== false : true;
+    return ext ? [...w58, ...wExt] : [...w58];
   }
 
   const wName = c => {
     const padded = String(c || "").padStart(2, "0");
-    const all = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const all = [...w58, ...wExt];
     return all.find(w => w.startsWith(padded)) || c || "—";
   };
 
   const roleLabel = (role, wilaya) => {
-    const base = window.AT_CONST.ROLES[role]?.label || role || "";
+    const base = window.AT_CONST?.ROLES?.[role]?.label || role || "";
     return ["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"].includes(role) && wilaya && wilaya !== "00"
       ? `${base} لولاية ${wName(wilaya)}`
       : base;
   };
-  const entityLabel = (type, wilaya) => roleLabel(window.AT_CONST.ENTITY_TYPES[type]?.role, wilaya)
-    || window.AT_CONST.ENTITY_TYPES[type]?.label
+  const entityLabel = (type, wilaya) => roleLabel(window.AT_CONST?.ENTITY_TYPES?.[type]?.role, wilaya)
+    || window.AT_CONST?.ENTITY_TYPES?.[type]?.label
     || type
     || "";
 
@@ -57,10 +64,12 @@ window.AT_UTILS = (() => {
   const assocStatus = s => s === "متوقفة" ? ["متوقفة", "warn"] : s === "معاقبة" ? ["معاقبة", "danger"] : ["نشطة", "ok"];
 
   function getDeviceId() {
-    let id = localStorage.getItem(window.AT_CONFIG.deviceKey);
+    const key = window.AT_CONFIG?.deviceKey || DEFAULT_DEVICE_KEY;
+    let id = "";
+    try { id = localStorage.getItem(key) || ""; } catch {}
     if (!id) {
       id = uid("DEV");
-      try { localStorage.setItem(window.AT_CONFIG.deviceKey, id); } catch {}
+      try { localStorage.setItem(key, id); } catch {}
     }
     return id;
   }
@@ -91,7 +100,7 @@ window.AT_UTILS = (() => {
     const heldDate = r.heldAt || r.submittedAt || "—";
     const visaDate = r.visaDate || r.accreditedAt || "—";
     return [
-      `AssociaTech-DZ`,
+      "AssociaTech-DZ",
       `الجمعية: ${r.assocName || "—"}`,
       `الولاية: ${wilayaLabel}`,
       `نوع الجمعية: ${typeLabel}`,
@@ -123,14 +132,17 @@ window.AT_UTILS = (() => {
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
-    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml
+    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml,
+    DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
   };
 })();
 
 window.AT_STATE = (() => {
   const U = window.AT_UTILS;
-  const SCHEMA_VERSION = Number(window.AT_CONFIG.schemaVersion || 2);
+  const SCHEMA_VERSION = Number(window.AT_CONFIG?.schemaVersion || 2);
+  const LOCAL_KEY = window.AT_CONFIG?.localKey || "ATDZ_STATE_RTDB_V2";
   const listeners = new Map();
+  let saveQueue = Promise.resolve();
 
   /* ------------ Pub/Sub Store ------------ */
   function subscribe(topic, fn) {
@@ -179,7 +191,6 @@ window.AT_STATE = (() => {
   function migrate(s) {
     const ver = Number(s.meta?.schemaVersion || 1);
     if (ver < 2) {
-      // فصل المرفقات الثقيلة: إزالة dataBase64 عن الملفات المرفوعة مسبقاً إلى Drive
       if (Array.isArray(s.files)) {
         s.files = s.files.map(f => {
           if (!f) return f;
@@ -207,16 +218,25 @@ window.AT_STATE = (() => {
     Object.keys(base).forEach(k => {
       if (s[k] === undefined || (Array.isArray(base[k]) && !Array.isArray(s[k]))) s[k] = base[k];
     });
-    s.settings = { ...window.AT_PERMS.DEFAULT_SETTINGS, ...(s.settings || {}) };
-    s.permissions = { ...window.AT_PERMS.cloneDefaults(), ...(s.permissions || {}) };
+    const defSettings = window.AT_PERMS?.DEFAULT_SETTINGS || base.settings || {};
+    const defPerms = window.AT_PERMS?.cloneDefaults ? window.AT_PERMS.cloneDefaults() : (base.permissions || {});
+    s.settings = {
+      ...defSettings,
+      ...(s.settings || {}),
+      firebaseProjectId: s.settings?.firebaseProjectId || U.DEFAULT_FB_PROJECT_ID,
+      firebaseAuthDomain: s.settings?.firebaseAuthDomain || U.DEFAULT_FB_AUTH_DOMAIN,
+      firebaseDatabaseURL: s.settings?.firebaseDatabaseURL || U.DEFAULT_FB_DB_URL
+    };
+    s.permissions = { ...defPerms, ...(s.permissions || {}) };
     s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
     s.sessionDirty = { ...emptyDirty(), ...(s.sessionDirty || {}) };
     s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
 
     migrate(s);
 
-    // ضمان وجود مفتشية مستقلة لكل ولاية
-    const allW = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const allW = [...w58, ...wExt];
     allW.forEach(label => {
       const code = label.slice(0, 2);
       const name = label.slice(3);
@@ -234,14 +254,14 @@ window.AT_STATE = (() => {
 
   function loadLocal() {
     try {
-      const r = JSON.parse(localStorage.getItem(window.AT_CONFIG.localKey) || "null");
+      const r = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null");
       if (r && Array.isArray(r.associations)) return normalize(r);
     } catch {}
     return normalize(window.AT_SEED.build());
   }
 
   function persistLocal() {
-    try { localStorage.setItem(window.AT_CONFIG.localKey, JSON.stringify(window.state)); } catch {}
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(window.state)); } catch {}
   }
 
   /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */
@@ -315,22 +335,27 @@ window.AT_STATE = (() => {
       ? { clubId: clubIdOrOpts, audit: true }
       : (clubIdOrOpts || { governance: true, audit: true });
 
-    markSessionDirty(opts);
-    persistLocal();
-    emit("state:changed", { source: "local", opts });
+    const runSave = async () => {
+      markSessionDirty(opts);
+      persistLocal();
+      emit("state:changed", { source: "local", opts });
 
-    const syncMode = window.AT_PERMS.getSettings().syncMode || "realtime";
-    if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
-      await window.AT_SYNC.flushSessionChanges(false);
-    } else if (window.AT_SYNC) {
-      window.AT_SYNC.setCloud(Boolean(window.FB));
-    }
+      const syncMode = window.AT_PERMS?.getSettings ? (window.AT_PERMS.getSettings().syncMode || "realtime") : "realtime";
+      if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
+        await window.AT_SYNC.flushSessionChanges(false);
+      } else if (window.AT_SYNC) {
+        window.AT_SYNC.setCloud(Boolean(window.FB));
+      }
+    };
+
+    saveQueue = saveQueue.then(runSave, runSave);
+    return saveQueue;
   }
 
   /* حساب النصاب القانوني: استثناء الحاضرين دون تصويت وحساب ⌈2/3⌉ من المصوتين المسددين */
   function calculateQuorum(dossierOrMembers) {
     const members = Array.isArray(dossierOrMembers) ? dossierOrMembers : (dossierOrMembers?.members || []);
-    const settings = window.AT_PERMS.getSettings();
+    const settings = window.AT_PERMS?.getSettings ? window.AT_PERMS.getSettings() : {};
     const num = Math.max(1, Number(settings.quorumNumerator || 2));
     const den = Math.max(1, Number(settings.quorumDenominator || 3));
 
@@ -355,7 +380,7 @@ window.AT_STATE = (() => {
 
   /* القفل التلقائي للجمعية الانتخابية عند وجود طعن قيد الانتظار */
   function hasPendingAgeAppeal(assocId, dossierId) {
-    if (!window.AT_PERMS.getSettings().enforceAgeAppealLock) return false;
+    if (window.AT_PERMS?.getSettings && window.AT_PERMS.getSettings().enforceAgeAppealLock === false) return false;
     const d = dossierId
       ? window.state.dossiers.find(x => x.id === dossierId)
       : window.state.dossiers.filter(x => x.assocId === assocId).slice(-1)[0];
@@ -405,7 +430,8 @@ window.AT_STATE = (() => {
   }
 
   function logAudit(action, details, wilaya, reason) {
-    const isSensitive = window.AT_CONST.SENSITIVE_ACTIONS.includes(action);
+    const sensitiveList = Array.isArray(window.AT_CONST?.SENSITIVE_ACTIONS) ? window.AT_CONST.SENSITIVE_ACTIONS : [];
+    const isSensitive = sensitiveList.includes(action);
     window.state.auditLogs.unshift({
       id: U.uid("AUD"),
       timestamp: U.nowStr(),
@@ -456,4 +482,4 @@ window.AT_STATE = (() => {
     logAudit,
     notify
   };
-})();
+}

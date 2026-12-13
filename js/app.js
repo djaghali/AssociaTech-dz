@@ -4,6 +4,9 @@ window.App = (() => {
   const P = window.AT_PERMS;
   const S = window.AT_STATE;
 
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+
   let page = "overview";
   let charts = [];
 
@@ -90,7 +93,7 @@ window.App = (() => {
   ];
 
   function applyBranding() {
-    const b = window.AT_CONFIG.branding || {};
+    const b = window.AT_CONFIG?.branding || {};
     if (U.$("loginTagline") && b.loginTagline) U.$("loginTagline").textContent = b.loginTagline;
     if (U.$("headerAppName") && b.appName) U.$("headerAppName").textContent = b.appName;
     if (U.$("headerSubtitle") && b.headerSubtitle) U.$("headerSubtitle").textContent = b.headerSubtitle;
@@ -183,12 +186,17 @@ window.App = (() => {
   }
 
   async function syncNow() {
-    window.UI.toast("جارٍ المزامنة مع Firebase Realtime DB…");
+    const dbLabel = window.state?.settings?.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
+    window.UI.toast(`جارٍ المزامنة مع Firebase Realtime DB (${dbLabel})…`);
+    if (!window.FB || !window.AT_SYNC) {
+      window.UI.toast("قاعدة البيانات اللحظية غير مهيأة حالياً؛ البيانات محفوظة محلياً.", "warn");
+      return;
+    }
     const dirty = Number(window.state?.sessionDirty?.count || 0);
     const ok = dirty > 0
-      ? await window.AT_SYNC.flushSessionChanges(false)
-      : await window.AT_SYNC.pullFromCloudOnStartup();
-    if (window.AT_STATE.getSyncQueue().length > 0) {
+      ? await window.AT_SYNC.flushSessionChanges?.(false)
+      : await window.AT_SYNC.pullFromCloudOnStartup?.();
+    if (window.AT_STATE.getSyncQueue().length > 0 && typeof window.AT_SYNC.retrySyncQueue === "function") {
       await window.AT_SYNC.retrySyncQueue();
     } else {
       window.UI.toast(ok ? "تمت المزامنة بنجاح." : "تعذر الاتصال بالسحابة؛ البيانات محفوظة محلياً.", ok ? "ok" : "warn");
@@ -196,7 +204,7 @@ window.App = (() => {
   }
 
   async function logout() {
-    if (Number(window.state?.sessionDirty?.count || 0) > 0) {
+    if (Number(window.state?.sessionDirty?.count || 0) > 0 && window.AT_SYNC?.flushSessionChanges) {
       window.UI.toast("جارٍ رفع التعديلات العالقة إلى Realtime DB قبل الخروج…");
       await window.AT_SYNC.flushSessionChanges(false);
     }
@@ -213,8 +221,14 @@ window.App = (() => {
   async function resetDemo() {
     if (!confirm("سيتم استبدال كل البيانات بالبيانات التجريبية الأولية. متابعة؟")) return;
     window.state = S.normalize(window.AT_SEED.build());
+    if (window.state.settings) {
+      window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
+      window.state.settings.firebaseDatabaseURL = window.state.settings.firebaseDatabaseURL || DEFAULT_FB_DB_URL;
+    }
     S.persistLocal();
-    await window.AT_SYNC.flushSessionChanges(true);
+    if (window.AT_SYNC?.flushSessionChanges) {
+      await window.AT_SYNC.flushSessionChanges(true);
+    }
     window.UI.toast("تمت إعادة تهيئة البيانات التجريبية.", "ok");
     if (window.currentUser) logout();
   }
@@ -359,7 +373,6 @@ window.App = (() => {
       if (!window.currentUser) return;
       renderSidebar();
       if (evt?.source === "remote") {
-        // تجنّب إعادة الرسم الكامل أثناء الكتابة داخل حقول البحث أو النماذج
         const active = document.activeElement;
         const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
         if (!isTyping) {
@@ -382,14 +395,14 @@ window.App = (() => {
     bindStoreSubscriptions();
 
     window.addEventListener("online", () => {
-      if (Number(window.state?.sessionDirty?.count || 0) > 0 || S.getSyncQueue().length > 0) {
+      if ((Number(window.state?.sessionDirty?.count || 0) > 0 || S.getSyncQueue().length > 0) && window.AT_SYNC?.retrySyncQueue) {
         window.AT_SYNC.retrySyncQueue();
       }
     });
     window.addEventListener("pagehide", () => {
       if (Number(window.state?.sessionDirty?.count || 0) > 0) {
         S.persistLocal();
-        if (window.FB) window.AT_SYNC.flushSessionChanges(false);
+        if (window.FB && window.AT_SYNC?.flushSessionChanges) window.AT_SYNC.flushSessionChanges(false);
       }
     });
 
@@ -397,8 +410,9 @@ window.App = (() => {
     populateWilayasDatalist();
     renderDemos();
 
-    if (window.FB !== undefined) window.AT_SYNC.startRealtime();
-    else window.addEventListener("fb-ready", window.AT_SYNC.startRealtime);
+    const startSync = () => window.AT_SYNC?.startRealtime?.();
+    if (window.FB !== undefined) startSync();
+    else window.addEventListener("fb-ready", startSync);
 
     try {
       const s = JSON.parse(sessionStorage.getItem(window.AT_CONFIG.sessionKey) || "null");

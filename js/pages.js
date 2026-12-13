@@ -5,6 +5,9 @@ window.AT_PAGES = (() => {
   const S = window.AT_STATE;
   const M = window.AT_MAIL;
 
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_MAX_FILE_KB = 700;
+
   let assembliesViewMode = "table";
   let calendarMonth = "2026-12";
   let directorScope = "local"; // local | national (لمدير الشباب والرياضة)
@@ -660,14 +663,17 @@ window.AT_PAGES = (() => {
 
     files() {
       const rows = buildFilesRows();
-      const s = P.getSettings();
+      const s = P.getSettings() || {};
+      const maxFileKB = s.maxFileKB || DEFAULT_MAX_FILE_KB;
+      const centralEmail = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
+      const mailMode = s.mailMode || "central";
       return window.UI.head(
         "الملفات والبريد الإلكتروني",
-        `التخزين السحابي عبر Google Drive والبيانات الوصفية فقط في Realtime Database (الحد الأقصى: ${s.maxFileKB} كيلوبايت).`,
+        `التخزين السحابي عبر Google Drive والبيانات الوصفية فقط في Realtime Database (الحد الأقصى: ${maxFileKB} كيلوبايت).`,
         `${P.hasPerm("files.sync_inbox") ? `<button type="button" class="btn btn-blue" onclick="AT_MAIL.syncInbox()"><i class="fas fa-rotate"></i> مزامنة البريد الوارد</button>` : ""}
          ${P.hasPerm("files.upload") ? `<button type="button" class="btn btn-primary" onclick="AT_MAIL.uploadFile()"><i class="fas fa-upload"></i> رفع ملف</button>` : ""}`
       )
-      + `<div class="alert alert-info">البريد المركزي: <b class="ltr">${U.esc(s.centralEmail)}</b> — الوضع: ${s.mailMode === "central" ? "بريد مركزي موحّد" : "بريد خاص بكل جهة"}</div>
+      + `<div class="alert alert-info">البريد المركزي: <b class="ltr">${U.esc(centralEmail)}</b> — الوضع: ${mailMode === "central" ? "بريد مركزي موحّد" : "بريد خاص بكل جهة"}</div>
          <div class="toolbar">
            <input class="form-input" id="fsq" aria-label="بحث في الملفات" placeholder="بحث في الملفات…" value="${U.esc(filesQ)}" oninput="AT_PAGES.setFilesQ(this.value)">
            <select class="form-input" aria-label="تصفية حسب التصنيف" onchange="AT_PAGES.setFilesC(this.value)">

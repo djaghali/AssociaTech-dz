@@ -4,11 +4,16 @@
  * 2) Inbound: قراءة الرسائل غير الموسومة بـ ATDZ_PROCESSED مع استخراج [CAND:...] / [APPEAL:...] و NIN وحالة التحقق.
  */
 
+const PROJECT_ID = "associatech-dz-djf";
+const RTDB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
 const BRIDGE_KEY = "ATDZ-2026-SECRET";
 const DRIVE_FOLDER_NAME = "AssociaTech-DZ-Files";
 const PROCESSED_LABEL = "ATDZ_PROCESSED";
 const PROCESSED_PROP_KEY = "ATDZ_PROCESSED_MSG_IDS";
 const MAX_INBOX_THREADS = 50;
+const MAX_BODY_CHARS = 1500;
+const MAX_STORED_IDS = 500;
+const MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function getOrCreateFolder_() {
   const it = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
@@ -31,10 +36,26 @@ function getProcessedMsgIds_() {
 
 function saveProcessedMsgIds_(ids) {
   try {
-    const trimmed = ids.slice(-500);
+    const trimmed = Array.isArray(ids) ? ids.slice(-MAX_STORED_IDS) : [];
     PropertiesService.getScriptProperties().setProperty(PROCESSED_PROP_KEY, JSON.stringify(trimmed));
   } catch (e) {
     // تجاهل خطأ تجاوز سعة الخصائص
+  }
+}
+
+function withScriptLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    return jsonOut_({ ok: false, error: "BRIDGE_BUSY_LOCK_TIMEOUT" });
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (e) {
+      // تجاهل خطأ تحرير القفل
+    }
   }
 }
 
@@ -75,6 +96,7 @@ function extractInboundMeta_(subject, body, from) {
     nin: nin,
     senderName: senderName,
     position: position,
+    from: String(from || "").trim(),
     verificationStatus: reasons.length === 0 ? "verified" : "needs_review",
     verificationReasons: reasons
   };
@@ -87,123 +109,179 @@ function jsonOut_(obj) {
 }
 
 function doGet(e) {
-  const p = e.parameter || {};
+  const p = (e && e.parameter) || {};
   if (p.key !== BRIDGE_KEY) return jsonOut_({ ok: false, error: "INVALID_KEY" });
 
-  const action = p.action || "ping";
+  const action = String(p.action || "ping");
   if (action === "ping") {
+    let centralEmail = "configured";
+    try {
+      centralEmail = Session.getActiveUser().getEmail() || "configured";
+    } catch (err) {
+      centralEmail = "configured";
+    }
     return jsonOut_({
       ok: true,
-      central: Session.getActiveUser().getEmail() || "configured",
+      projectId: PROJECT_ID,
+      databaseURL: RTDB_URL,
+      central: centralEmail,
       processedLabel: PROCESSED_LABEL,
       time: new Date().toISOString()
     });
   }
 
-  if (action === "file" && p.id) {
+  if (action === "file") {
+    const fileId = String(p.id || "").trim();
+    if (!fileId) return jsonOut_({ ok: false, error: "MISSING_FILE_ID" });
     try {
-      const f = DriveApp.getFileById(p.id);
+      const f = DriveApp.getFileById(fileId);
       const b64 = Utilities.base64Encode(f.getBlob().getBytes());
-      return jsonOut_({ ok: true, name: f.getName(), mime: f.getMimeType(), data: b64, url: f.getUrl() });
+      return jsonOut_({
+        ok: true,
+        id: f.getId(),
+        name: f.getName(),
+        mime: f.getMimeType(),
+        data: b64,
+        url: f.getUrl()
+      });
     } catch (err) {
       return jsonOut_({ ok: false, error: String(err) });
     }
   }
 
   if (action === "inbox") {
-    const query = 'in:inbox -label:' + PROCESSED_LABEL + ' (subject:"[CAND:" OR subject:"[APPEAL:" OR has:attachment)';
-    const threads = GmailApp.search(query, 0, MAX_INBOX_THREADS);
-    const folder = getOrCreateFolder_();
-    const label = getOrCreateLabel_(PROCESSED_LABEL);
-    const processedList = getProcessedMsgIds_();
-    const processedSet = {};
-    processedList.forEach(function(id) { processedSet[id] = true; });
-    const items = [];
+    return withScriptLock_(function() {
+      try {
+        const query = "in:inbox -label:" + PROCESSED_LABEL + ' (subject:"[CAND:" OR subject:"[APPEAL:" OR has:attachment)';
+        const threads = GmailApp.search(query, 0, MAX_INBOX_THREADS);
+        const folder = getOrCreateFolder_();
+        const label = getOrCreateLabel_(PROCESSED_LABEL);
+        const processedList = getProcessedMsgIds_();
+        const processedSet = {};
+        processedList.forEach(function(id) { processedSet[id] = true; });
+        const items = [];
 
-    threads.forEach(function(t) {
-      let threadProcessedAny = false;
-      t.getMessages().forEach(function(m) {
-        const msgId = m.getId();
-        if (processedSet[msgId]) return;
+        threads.forEach(function(t) {
+          let threadProcessedAny = false;
+          t.getMessages().forEach(function(m) {
+            const msgId = m.getId();
+            if (processedSet[msgId]) return;
 
-        const subj = m.getSubject() || "";
-        const body = m.getPlainBody() || "";
-        const from = m.getFrom() || "";
-        const parsed = extractInboundMeta_(subj, body, from);
+            const subj = m.getSubject() || "";
+            const body = m.getPlainBody() || "";
+            const from = m.getFrom() || "";
+            const parsed = extractInboundMeta_(subj, body, from);
 
-        const atts = m.getAttachments().map(function(att) {
-          const saved = folder.createFile(att.copyBlob());
-          return {
-            id: saved.getId(),
-            name: att.getName(),
-            mime: att.getContentType(),
-            size: att.getSize(),
-            url: saved.getUrl()
-          };
+            const atts = m.getAttachments().map(function(att) {
+              const saved = folder.createFile(att.copyBlob());
+              return {
+                id: saved.getId(),
+                name: att.getName(),
+                mime: att.getContentType(),
+                size: att.getSize(),
+                url: saved.getUrl()
+              };
+            });
+
+            items.push({
+              messageId: msgId,
+              from: from,
+              subject: subj,
+              body: body.slice(0, MAX_BODY_CHARS),
+              tagType: parsed.tagType,
+              dossierRef: parsed.dossierRef,
+              nin: parsed.nin,
+              senderName: parsed.senderName,
+              position: parsed.position,
+              verificationStatus: parsed.verificationStatus,
+              verificationReasons: parsed.verificationReasons,
+              receivedAt: m.getDate().toISOString(),
+              attachments: atts
+            });
+
+            processedSet[msgId] = true;
+            processedList.push(msgId);
+            threadProcessedAny = true;
+          });
+
+          if (threadProcessedAny) {
+            t.addLabel(label);
+          }
         });
 
-        items.push({
-          messageId: msgId,
-          from: from,
-          subject: subj,
-          body: body.slice(0, 1500),
-          tagType: parsed.tagType,
-          dossierRef: parsed.dossierRef,
-          nin: parsed.nin,
-          senderName: parsed.senderName,
-          position: parsed.position,
-          verificationStatus: parsed.verificationStatus,
-          verificationReasons: parsed.verificationReasons,
-          receivedAt: m.getDate().toISOString(),
-          attachments: atts
+        saveProcessedMsgIds_(processedList);
+        return jsonOut_({
+          ok: true,
+          items: items,
+          count: items.length,
+          processedLabel: PROCESSED_LABEL
         });
-
-        processedSet[msgId] = true;
-        processedList.push(msgId);
-        threadProcessedAny = true;
-      });
-
-      if (threadProcessedAny) {
-        t.addLabel(label);
+      } catch (err) {
+        return jsonOut_({ ok: false, error: String(err) });
       }
     });
-
-    saveProcessedMsgIds_(processedList);
-    return jsonOut_({ ok: true, items: items, count: items.length, processedLabel: PROCESSED_LABEL });
   }
 
   return jsonOut_({ ok: false, error: "UNKNOWN_ACTION" });
 }
 
 function doPost(e) {
-  try {
-    const data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    if (data.key !== BRIDGE_KEY) return jsonOut_({ ok: false, error: "INVALID_KEY" });
+  return withScriptLock_(function() {
+    try {
+      const rawBody = (e && e.postData && e.postData.contents) || "{}";
+      const data = JSON.parse(rawBody);
+      if (!data || data.key !== BRIDGE_KEY) {
+        return jsonOut_({ ok: false, error: "INVALID_KEY" });
+      }
 
-    let driveId = "";
-    let driveUrl = "";
-    const options = {};
+      let driveId = "";
+      let driveUrl = "";
+      let attachedViaDriveLink = false;
+      const options = {};
 
-    if (data.type === "FILE" && data.dataBase64 && data.fileName) {
-      const bytes = Utilities.base64Decode(data.dataBase64);
-      const blob = Utilities.newBlob(bytes, data.mimeType || "application/octet-stream", data.fileName);
-      const file = getOrCreateFolder_().createFile(blob);
-      driveId = file.getId();
-      driveUrl = file.getUrl();
-      options.attachments = [blob];
+      if (data.type === "FILE") {
+        if (!data.dataBase64 || !data.fileName) {
+          return jsonOut_({ ok: false, error: "MISSING_FILE_PAYLOAD" });
+        }
+        const bytes = Utilities.base64Decode(data.dataBase64);
+        const blob = Utilities.newBlob(bytes, data.mimeType || "application/octet-stream", String(data.fileName));
+        const file = getOrCreateFolder_().createFile(blob);
+        driveId = file.getId();
+        driveUrl = file.getUrl();
+        if (bytes.length <= MAX_EMAIL_ATTACHMENT_BYTES) {
+          options.attachments = [blob];
+        } else {
+          attachedViaDriveLink = true;
+        }
+      }
+
+      const recipients = Array.isArray(data.to)
+        ? data.to.map(function(x) { return String(x || "").trim(); }).filter(Boolean).join(",")
+        : String(data.to || "").trim();
+
+      let finalBody = String(data.body || "");
+      if (attachedViaDriveLink && driveUrl) {
+        finalBody += (finalBody ? "\n\n" : "") + "رابط الملف المرفق على Google Drive: " + driveUrl;
+      }
+
+      if (recipients) {
+        MailApp.sendEmail(
+          recipients,
+          String(data.subject || "[AssociaTech-DZ]"),
+          finalBody,
+          options
+        );
+      }
+
+      return jsonOut_({
+        ok: true,
+        id: driveId,
+        url: driveUrl,
+        attachedViaDriveLink: attachedViaDriveLink,
+        sentAt: new Date().toISOString()
+      });
+    } catch (err) {
+      return jsonOut_({ ok: false, error: String(err) });
     }
-
-    if (data.to) {
-      MailApp.sendEmail(data.to, data.subject || "[AssociaTech-DZ]", data.body || "", options);
-    }
-
-    return jsonOut_({
-      ok: true,
-      id: driveId,
-      url: driveUrl,
-      sentAt: new Date().toISOString()
-    });
-  } catch (err) {
-    return jsonOut_({ ok: false, error: String(err) });
-  }
+  });
 }

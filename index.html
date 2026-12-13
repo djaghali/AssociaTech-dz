@@ -107,7 +107,7 @@
           for (const a of existing) await deleteApp(a);
         }
         const app = initializeApp(cfg);
-        const dbUrl = cfg.databaseURL || "https://associatech-web-default-rtdb.europe-west1.firebasedatabase.app/";
+        const dbUrl = cfg.databaseURL || "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
         const db = getDatabase(app, dbUrl);
         window.FB = {
           db, ref, child, get, set, update, remove, onValue, off, query, orderByChild, equalTo,
