@@ -19,6 +19,9 @@ window.AT_MAIL = (() => {
 
   /* إرسال صريح يتطلب استجابة JSON مؤكدة من Apps Script (بدون no-cors الوهمي) */
   async function bridgePost(payload) {
+    if (window.AT_CONFIG.publicDemoMode) {
+      return { ok: false, confirmed: false, error: "PUBLIC_DEMO_LOCAL_ONLY" };
+    }
     const s = settings();
     const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
     if (!url) return { ok: false, confirmed: false, error: "BRIDGE_URL_MISSING" };
@@ -49,6 +52,7 @@ window.AT_MAIL = (() => {
   }
 
   async function bridgeGet(params) {
+    if (window.AT_CONFIG.publicDemoMode) throw new Error("PUBLIC_DEMO_LOCAL_ONLY");
     const s = settings();
     const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
     if (!url) throw new Error("BRIDGE_URL_MISSING");

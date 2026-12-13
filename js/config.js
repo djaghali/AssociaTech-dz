@@ -1,18 +1,19 @@
 /* ===================== الإعدادات والثوابت الأساسية ===================== */
 window.AT_CONFIG = {
+  publicDemoMode: true,
   ownerEmail: "djaghalifateh@gmail.com",
   github: {
-    owner: "djaghali1",
+    owner: "djaghali",
     repo: "AssociaTech-dz"
   },
   firebase: {
-    projectId: "associatech-dz-djf",
-    authDomain: "associatech-dz-djf.firebaseapp.com",
-    databaseURL: "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/"
+    projectId: "",
+    authDomain: "",
+    databaseURL: ""
   },
-  bridgeUrl: "https://script.google.com/macros/s/AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK/exec",
-  bridgeDeploymentId: "AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK",
-  bridgeKey: "ATDZ-2026-SECRET",
+  bridgeUrl: "",
+  bridgeDeploymentId: "",
+  bridgeKey: "",
   driveSync: {
     folderName: "AssociaTech_DZ_Sync",
     stateFileName: "associatech_state.json",
@@ -39,12 +40,12 @@ window.AT_CONFIG = {
   branding: {
     appName: "AssociaTech-DZ",
     headerSubtitle: "البوابة الرقمية الموحدة للتسيير والرقابة",
-    loginTagline: "منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث",
+    loginTagline: "نسخة عرض عامة — بيانات وهمية ومحلية لهذا المتصفح فقط",
     footerText: "البوابة الرقمية الموحدة AssociaTech-DZ — إدارة الجمعيات الرياضية"
   },
   schemaVersion: 3,
-  localKey: "associatech_dz_v20_modular",
-  sessionKey: "associatech_session_v20",
+  localKey: "associatech_dz_public_demo_v1",
+  sessionKey: "associatech_session_public_demo_v1",
   deviceKey: "associatech_device_id",
   themeKey: "associatech_theme"
 };
