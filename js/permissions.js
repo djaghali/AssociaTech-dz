@@ -87,7 +87,6 @@ window.AT_PERMS = (() => {
   };
 
   const DEFAULT_SETTINGS = {
-    configVersion: 3,
     mailMode: "central",           // central | perEntity
     syncMode: "realtime",          // realtime | session
     quorumNumerator: 2,

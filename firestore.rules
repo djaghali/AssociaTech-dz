@@ -1,3 +1,3 @@
-// Firestore is not currently used by this application. Structured records sync through
-// Firebase Realtime Database; publish database.rules.json in the configured RTDB project.
-// Binary attachments are stored in Google Drive, not in Firestore or RTDB records.
+// تم إلغاء استخدام Firestore بالكامل وتحويل المزامنة والربط حصرياً إلى Firebase Realtime Database.
+// القواعد المعتمدة حالياً موجودة في ملف database.rules.json
+// URL: https://associatech-web-default-rtdb.europe-west1.firebasedatabase.app/

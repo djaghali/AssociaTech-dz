@@ -11,46 +11,6 @@ window.AT_SYNC = (() => {
   let nationalLoaded = false;
   let unsubscribers = [];
 
-  function encodeFirebaseKey(value) {
-    return encodeURIComponent(String(value)).replace(/[.!'()*~]/g, char =>
-      `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-    );
-  }
-
-  function encodeFirebaseValue(value) {
-    if (Array.isArray(value)) return value.map(encodeFirebaseValue);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
-      encodeFirebaseKey(key),
-      encodeFirebaseValue(item)
-    ]));
-  }
-
-  function decodeFirebaseValue(value) {
-    if (Array.isArray(value)) return value.map(decodeFirebaseValue);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => {
-      let decodedKey = key;
-      try { decodedKey = decodeURIComponent(key); } catch {}
-      return [decodedKey, decodeFirebaseValue(item)];
-    }));
-  }
-
-  function mergeSettings(remoteSettings) {
-    const incoming = { ...remoteSettings };
-    if (Number(incoming.configVersion || 0) < 3) {
-      Object.assign(incoming, {
-        configVersion: 3,
-        bridgeUrl: window.AT_CONFIG.bridgeUrl,
-        centralEmail: window.AT_CONFIG.centralEmail,
-        firebaseProjectId: window.AT_CONFIG.firebase.projectId,
-        firebaseAuthDomain: window.AT_CONFIG.firebase.authDomain,
-        firebaseDatabaseURL: window.AT_CONFIG.firebase.databaseURL
-      });
-    }
-    window.state.settings = { ...window.state.settings, ...incoming };
-  }
-
   function getLastSyncTime() {
     return lastSyncTime;
   }
@@ -198,7 +158,7 @@ window.AT_SYNC = (() => {
 
         if (!club || !existingClubIds.has(cid)) {
           const wFallback = window.currentUser?.wilaya || (dirty.wilayas && dirty.wilayas[0]) || "00";
-          updates[`${COLS.clubs}/${encodeFirebaseKey(cid)}`] = {
+          updates[`${COLS.clubs}/${cid}`] = {
             clubId: cid,
             wilaya: wFallback,
             deleted: true,
@@ -215,7 +175,7 @@ window.AT_SYNC = (() => {
         const clubAppeals = window.state.appeals.filter(p => p.assocId === cid);
         const clubResults = window.state.results.filter(r => r.assocId === cid);
 
-        updates[`${COLS.clubs}/${encodeFirebaseKey(cid)}`] = {
+        updates[`${COLS.clubs}/${cid}`] = {
           clubId: club.id,
           wilaya: club.wilaya,
           status: club.status,
@@ -231,7 +191,7 @@ window.AT_SYNC = (() => {
         };
 
         clubDossiers.forEach(d => {
-          updates[`${COLS.dossiers}/${encodeFirebaseKey(d.id)}`] = {
+          updates[`${COLS.dossiers}/${d.id}`] = {
             dossierId: d.id,
             assocId: d.assocId,
             wilaya: d.wilaya,
@@ -251,7 +211,7 @@ window.AT_SYNC = (() => {
           const govDocId = isNatScope ? "national_summary" : `wilaya_${w}`;
           seenDocMeta.set(`gov:${govDocId}`, { updatedAt: nowIso, rev: nextRev });
 
-          updates[`${COLS.governance}/${encodeFirebaseKey(govDocId)}`] = {
+          updates[`${COLS.governance}/${govDocId}`] = {
             scope: govDocId,
             wilaya: w || "00",
             accounts: isNatScope ? window.state.accounts : window.state.accounts.filter(a => a.wilaya === w),
@@ -274,7 +234,7 @@ window.AT_SYNC = (() => {
         window.state.files.slice(0, 80).forEach(f => {
           const { dataBase64, ...cleanMeta } = f;
           seenDocMeta.set(`file:${f.id}`, { updatedAt: nowIso, rev: nextRev });
-          updates[`${COLS.files}/${encodeFirebaseKey(f.id)}`] = {
+          updates[`${COLS.files}/${f.id}`] = {
             fileId: f.id,
             wilaya: f.wilaya || "00",
             assocId: f.assocId || "",
@@ -292,7 +252,7 @@ window.AT_SYNC = (() => {
       if (forceAll || dirty.archive) {
         (window.state.archive || []).slice(0, 120).forEach(arc => {
           seenDocMeta.set(`arc:${arc.id}`, { updatedAt: nowIso, rev: nextRev });
-          updates[`${COLS.archive}/${encodeFirebaseKey(arc.id)}`] = { ...arc, updatedAt: nowIso };
+          updates[`${COLS.archive}/${arc.id}`] = { ...arc, updatedAt: nowIso };
         });
       }
 
@@ -300,7 +260,7 @@ window.AT_SYNC = (() => {
       if (forceAll || dirty.audit) {
         const w = window.currentUser?.wilaya || "00";
         const ym = new Date().toISOString().slice(0, 7).replace("-", "");
-        updates[`${COLS.audit}/${encodeFirebaseKey(`logs_${w}_${ym}`)}`] = {
+        updates[`${COLS.audit}/logs_${w}_${ym}`] = {
           wilaya: w,
           logs: window.state.auditLogs.filter(l => w === "00" || l.wilaya === w).slice(0, 60),
           updatedAt: nowIso
@@ -314,31 +274,12 @@ window.AT_SYNC = (() => {
         updatedAt: nowIso
       };
 
-      const safeUpdates = Object.fromEntries(Object.entries(updates).map(([path, value]) => [
-        path,
-        encodeFirebaseValue(value)
-      ]));
-      await window.FB.update(window.FB.ref(window.FB.db), safeUpdates);
+      await window.FB.update(window.FB.ref(window.FB.db), updates);
 
       window.state.sessionDirty = window.AT_STATE.emptyDirty();
       window.AT_STATE.dequeueSyncOp("RTDB_FLUSH");
       window.AT_STATE.dequeueSyncOp("FIRESTORE_FLUSH");
       window.AT_STATE.persistLocal();
-      if (forceAll) {
-        const backup = window.AT_MAIL?.syncStateBackup
-          ? await window.AT_MAIL.syncStateBackup()
-          : { ok: false, error: "DRIVE_SYNC_UNAVAILABLE" };
-        if (backup.ok) {
-          window.AT_STATE.dequeueSyncOp("DRIVE_STATE_BACKUP");
-        } else {
-          window.AT_STATE.enqueueSyncOp({
-            id: "DRIVE_STATE_BACKUP",
-            kind: "DRIVE_STATE_SYNC",
-            label: "نسخة حالة المنصة وسجل التدقيق في Google Drive",
-            lastError: backup.error || "DRIVE_SYNC_FAILED"
-          });
-        }
-      }
       lastSyncTime = new Date().toLocaleTimeString("fr-DZ");
       lastSyncError = "";
       setCloud(true);
@@ -365,13 +306,13 @@ window.AT_SYNC = (() => {
     if (!snap || !snap.exists()) return;
     if (typeof snap.forEach === "function") {
       snap.forEach(childSnap => {
-        const val = decodeFirebaseValue(childSnap.val());
+        const val = childSnap.val();
         if (val && typeof val === "object") {
           callback(val, childSnap.key);
         }
       });
     } else {
-      const val = decodeFirebaseValue(snap.val());
+      const val = snap.val();
       if (val && typeof val === "object") {
         callback(val, snap.key);
       }
@@ -435,7 +376,7 @@ window.AT_SYNC = (() => {
       if (Array.isArray(g.representatives)) g.representatives.forEach(r => r?.id && repMap.set(r.id, r));
       if (Array.isArray(g.notifications)) g.notifications.forEach(n => n?.id && nMap.set(n.id, n));
       if (g.scope === "national_summary" || idKey === "national_summary") {
-        if (g.settings) mergeSettings(g.settings);
+        if (g.settings) window.state.settings = { ...window.state.settings, ...g.settings };
         if (g.permissions) window.state.permissions = { ...window.state.permissions, ...g.permissions };
       }
     };
@@ -577,12 +518,11 @@ window.AT_SYNC = (() => {
       }
 
       const stateSnap = await window.FB.get(window.FB.stateRef);
-      const stateValue = stateSnap.exists() ? decodeFirebaseValue(stateSnap.val()) : null;
-      if (stateValue?.summary) {
-        const sum = stateValue.summary;
+      if (stateSnap.exists() && stateSnap.val()?.summary) {
+        const sum = stateSnap.val().summary;
         window.state.cloudSummary = sum;
         if (sum.rev) window.state.meta.rev = Math.max(Number(window.state.meta.rev || 1), Number(sum.rev));
-        if (sum.settings) mergeSettings(sum.settings);
+        if (sum.settings) window.state.settings = { ...window.state.settings, ...sum.settings };
       }
 
       if (scope.preLogin) {
@@ -610,7 +550,7 @@ window.AT_SYNC = (() => {
         const [clubsSnap, natGovSnap, wGovSnap, filesSnap, archiveSnap, reportsSnap] = await Promise.all([
           window.FB.get(scopedCollectionRef(COLS.clubs, w)),
           window.FB.get(window.FB.ref(window.FB.db, `${COLS.governance}/national_summary`)),
-          window.FB.get(window.FB.ref(window.FB.db, `${COLS.governance}/${encodeFirebaseKey("wilaya_" + w)}`)),
+          window.FB.get(window.FB.ref(window.FB.db, `${COLS.governance}/wilaya_${w}`)),
           window.FB.get(scopedCollectionRef(COLS.files, w)),
           window.FB.get(scopedCollectionRef(COLS.archive, w)),
           window.FB.get(scopedCollectionRef(COLS.fieldReports, w))
@@ -684,10 +624,10 @@ window.AT_SYNC = (() => {
       unsubscribers.push(
         window.FB.onValue(window.FB.stateRef, snap => {
           if (!snap.exists()) return;
-          const sum = decodeFirebaseValue(snap.val())?.summary;
+          const sum = snap.val()?.summary;
           if (!sum || sum.originDevice === U.getDeviceId()) return;
           window.state.cloudSummary = sum;
-          if (sum.settings) mergeSettings(sum.settings);
+          if (sum.settings) window.state.settings = { ...window.state.settings, ...sum.settings };
           onRemoteChange();
         })
       );
@@ -719,7 +659,7 @@ window.AT_SYNC = (() => {
           window.FB.onValue(window.FB.ref(window.FB.db, `${COLS.governance}/national_summary`), snap => {
             if (mergeGovDocs([snap])) onRemoteChange();
           }),
-          window.FB.onValue(window.FB.ref(window.FB.db, `${COLS.governance}/${encodeFirebaseKey("wilaya_" + w)}`), snap => {
+          window.FB.onValue(window.FB.ref(window.FB.db, `${COLS.governance}/wilaya_${w}`), snap => {
             if (mergeGovDocs([snap])) onRemoteChange();
           }),
           window.FB.onValue(scopedCollectionRef(COLS.files, w), snap => {
@@ -766,20 +706,10 @@ window.AT_SYNC = (() => {
       }
     }
 
-    const backupOps = window.AT_STATE.getSyncQueue().filter(x => x.kind === "DRIVE_STATE_SYNC");
-    let backupsOk = 0;
-    for (const op of backupOps) {
-      const r = await window.AT_MAIL.syncStateBackup();
-      if (r.ok) {
-        window.AT_STATE.dequeueSyncOp(op.id);
-        backupsOk++;
-      }
-    }
-
     setCloud(Boolean(window.FB && fsOk));
     window.App?.render?.();
-    const msg = `Firebase Realtime DB: ${fsOk ? "متزامن" : "معلّق"} | نسخة Drive: ${backupsOk}/${backupOps.length} | الملفات: ${mailRes.succeeded}/${mailRes.total} | البريد: ${noticesOk}/${noticeOps.length}`;
-    window.UI?.toast?.(msg, fsOk && backupsOk === backupOps.length && mailRes.succeeded === mailRes.total ? "ok" : "warn");
+    const msg = `Firebase Realtime DB: ${fsOk ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total} | البريد: ${noticesOk}/${noticeOps.length}`;
+    window.UI?.toast?.(msg, fsOk && mailRes.succeeded === mailRes.total ? "ok" : "warn");
   }
 
   function openSyncQueueModal() {

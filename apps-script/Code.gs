@@ -5,48 +5,14 @@
  */
 
 const BRIDGE_KEY = "ATDZ-2026-SECRET";
-const BRIDGE_DEPLOYMENT_ID = "AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK";
 const DRIVE_FOLDER_NAME = "AssociaTech-DZ-Files";
-const SYNC_FOLDER_NAME = "AssociaTech_DZ_Sync";
-const STATE_FILE_NAME = "associatech_state.json";
-const AUDIT_FILE_NAME = "associatech_audit.json";
 const PROCESSED_LABEL = "ATDZ_PROCESSED";
 const PROCESSED_PROP_KEY = "ATDZ_PROCESSED_MSG_IDS";
 const MAX_INBOX_THREADS = 50;
 
-function getOrCreateFolderByName_(name) {
-  const it = DriveApp.getFoldersByName(name);
-  return it.hasNext() ? it.next() : DriveApp.createFolder(name);
-}
-
 function getOrCreateFolder_() {
-  return getOrCreateFolderByName_(DRIVE_FOLDER_NAME);
-}
-
-function getSyncFile_(folder, name) {
-  const files = folder.getFilesByName(name);
-  return files.hasNext() ? files.next() : null;
-}
-
-function saveSyncJsonFile_(folder, name, value) {
-  const content = JSON.stringify(value);
-  const file = getSyncFile_(folder, name);
-  if (file) {
-    file.setContent(content);
-    return file;
-  }
-  return folder.createFile(name, content, MimeType.PLAIN_TEXT);
-}
-
-function getSavedStateRev_(folder) {
-  const file = getSyncFile_(folder, STATE_FILE_NAME);
-  if (!file) return 0;
-  const saved = JSON.parse(file.getBlob().getDataAsString("UTF-8"));
-  const rev = Number(saved && saved.meta && saved.meta.rev);
-  if (!Number.isSafeInteger(rev) || rev < 0) {
-    throw new Error("INVALID_SAVED_STATE_REV");
-  }
-  return rev;
+  const it = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(DRIVE_FOLDER_NAME);
 }
 
 function getOrCreateLabel_(name) {
@@ -129,7 +95,6 @@ function doGet(e) {
     return jsonOut_({
       ok: true,
       central: Session.getActiveUser().getEmail() || "configured",
-      deploymentId: BRIDGE_DEPLOYMENT_ID,
       processedLabel: PROCESSED_LABEL,
       time: new Date().toISOString()
     });
@@ -214,38 +179,6 @@ function doPost(e) {
   try {
     const data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     if (data.key !== BRIDGE_KEY) return jsonOut_({ ok: false, error: "INVALID_KEY" });
-
-    if (data.type === "STATE_SYNC") {
-      const rev = Number(data.rev);
-      if (!Number.isSafeInteger(rev) || rev < 0 || !data.state || typeof data.state !== "object" || Array.isArray(data.state)) {
-        return jsonOut_({ ok: false, error: "INVALID_STATE_SYNC" });
-      }
-      if (!data.driveSync || data.driveSync.folderName !== SYNC_FOLDER_NAME
-        || data.driveSync.stateFileName !== STATE_FILE_NAME || data.driveSync.auditFileName !== AUDIT_FILE_NAME) {
-        return jsonOut_({ ok: false, error: "DRIVE_SYNC_CONFIG_MISMATCH" });
-      }
-      if (Number(data.state.meta && data.state.meta.rev) !== rev || !Array.isArray(data.audit)) {
-        return jsonOut_({ ok: false, error: "STATE_REV_MISMATCH" });
-      }
-
-      const folder = getOrCreateFolderByName_(SYNC_FOLDER_NAME);
-      const savedRev = getSavedStateRev_(folder);
-      if (savedRev > rev) return jsonOut_({ ok: false, error: "STALE_REVISION", rev: savedRev });
-
-      const stateFile = saveSyncJsonFile_(folder, STATE_FILE_NAME, data.state);
-      const auditFile = saveSyncJsonFile_(folder, AUDIT_FILE_NAME, {
-        rev: rev,
-        updatedAt: new Date().toISOString(),
-        logs: data.audit
-      });
-      return jsonOut_({
-        ok: true,
-        rev: rev,
-        folder: SYNC_FOLDER_NAME,
-        stateFileId: stateFile.getId(),
-        auditFileId: auditFile.getId()
-      });
-    }
 
     let driveId = "";
     let driveUrl = "";

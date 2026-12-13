@@ -114,7 +114,6 @@ window.AT_ADMIN_PAGES = (() => {
             <div class="form-group">
               <label class="form-label" for="set_bridgeUrl">رابط جسر البريد (Apps Script Web App URL)</label>
               <input class="form-input ltr" id="set_bridgeUrl" value="${U.esc(s.bridgeUrl)}">
-              <div class="small muted ltr">${U.esc(window.AT_CONFIG.bridgeDeploymentId)}</div>
             </div>
             <div class="form-group">
               <label class="form-label" for="set_bridgeKey">مفتاح الأمان للجسر (Bridge Key)</label>
@@ -340,7 +339,6 @@ window.AT_ADMIN_PAGES = (() => {
     e.preventDefault();
     const s = window.state.settings;
     const oldProj = s.firebaseProjectId;
-    const oldDomain = s.firebaseAuthDomain;
     const oldDbUrl = s.firebaseDatabaseURL;
     s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
     s.bridgeKey = U.$("set_bridgeKey").value.trim();
@@ -350,7 +348,7 @@ window.AT_ADMIN_PAGES = (() => {
     s.firebaseAuthDomain = U.$("set_fbDomain").value.trim();
     s.firebaseDatabaseURL = U.$("set_fbDbUrl").value.trim();
 
-    if ((s.firebaseProjectId !== oldProj || s.firebaseAuthDomain !== oldDomain || s.firebaseDatabaseURL !== oldDbUrl) && window.initFirebaseClient) {
+    if ((s.firebaseProjectId !== oldProj || s.firebaseDatabaseURL !== oldDbUrl) && window.initFirebaseClient) {
       await window.initFirebaseClient({
         projectId: s.firebaseProjectId,
         authDomain: s.firebaseAuthDomain,
@@ -366,13 +364,7 @@ window.AT_ADMIN_PAGES = (() => {
   async function pingBridge() {
     try {
       const j = await M.bridgeGet({ action: "ping" });
-      if (!j.ok) {
-        window.UI.toast("الجسر رفض الطلب (تحقق من المفتاح).", "err");
-      } else if (j.deploymentId !== window.AT_CONFIG.bridgeDeploymentId) {
-        window.UI.toast("الجسر يعمل لكن نسخة النشر مختلفة؛ أعد نشر apps-script/Code.gs على المعرّف المعتمد.", "warn");
-      } else {
-        window.UI.toast(`الجسر يعمل بنجاح — الوسم: ${j.processedLabel || "ATDZ_PROCESSED"} | البريد: ${j.central || "؟"}`, "ok");
-      }
+      window.UI.toast(j.ok ? `الجسر يعمل بنجاح — الوسم: ${j.processedLabel || "ATDZ_PROCESSED"} | البريد: ${j.central || "؟"}` : "الجسر رفض الطلب (تحقق من المفتاح).", j.ok ? "ok" : "err");
     } catch {
       window.UI.toast("تعذّر الوصول إلى الجسر. تحقق من رابط النشر في Apps Script.", "err");
     }

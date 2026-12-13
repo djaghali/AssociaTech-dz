@@ -19,7 +19,6 @@
       <div class="login-brand">
         <img src="assets/logo.jpg" alt="AssociaTech-DZ">
         <p class="small muted" id="loginTagline" style="margin-top:12px">منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث</p>
-        <div class="alert alert-warn" role="note">نسخة عرض عامة: رموز الدخول تجريبية، والبيانات محلية لهذا المتصفح. لا تستخدم بيانات حقيقية؛ تسجيل الدخول لا يوفّر حماية للحسابات.</div>
       </div>
       <div class="login-form">
         <h2>تسجيل الدخول</h2>
@@ -59,17 +58,16 @@
           <input id="globalSearch" aria-label="بحث شامل" placeholder="بحث: جمعية، عضو، NIN، ملف…">
           <i class="fas fa-search"></i>
         </div>
-        <span class="cloud" id="cloudStatus" title="هذه النسخة تحفظ البيانات محلياً فقط">🟠 عرض محلي</span>
+        <button type="button" class="cloud cloud-btn" id="cloudStatus" onclick="AT_SYNC.openSyncQueueModal()" title="حالة المزامنة وطابور العمليات">🟠 محلي</button>
         <button type="button" class="btn btn-sm top-btn" id="themeToggleBtn" onclick="UI.toggleTheme()" aria-pressed="false" title="تبديل الوضع الليلي"><i class="fas fa-moon"></i></button>
         <div class="user-badge">
           <div class="avatar" id="userAvatar">AD</div>
           <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
         </div>
+        <button type="button" class="btn btn-sm top-btn" onclick="App.syncNow()" title="مزامنة فورية مع السحابة"><i class="fas fa-rotate"></i> مزامنة</button>
         <button type="button" class="btn btn-sm top-btn" onclick="App.logout()"><i class="fas fa-right-from-bracket"></i> خروج</button>
       </div>
     </header>
-
-    <div class="alert alert-warn" role="note" style="margin:12px 16px 0">نسخة عرض عامة: رموز الدخول تجريبية والبيانات محلية لهذا المتصفح فقط. لا تستخدم بيانات حقيقية؛ تسجيل الدخول لا يوفّر حماية للحسابات.</div>
 
     <div class="layout">
       <aside class="sidebar" id="sidebar" aria-label="التنقل الرئيسي"></aside>
@@ -94,7 +92,37 @@
   <!-- إعدادات الأساس -->
   <script src="js/config.js"></script>
 
-  <script>window.FB = null;</script>
+  <!-- تهيئة Firebase SDK (Realtime Database) -->
+  <script type="module">
+    import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getDatabase, ref, child, get, set, update, remove, onValue, off, query, orderByChild, equalTo
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    window.initFirebaseClient = async function(firebaseConfig) {
+      try {
+        const cfg = firebaseConfig || window.AT_CONFIG.firebase;
+        const existing = getApps();
+        if (existing.length) {
+          for (const a of existing) await deleteApp(a);
+        }
+        const app = initializeApp(cfg);
+        const dbUrl = cfg.databaseURL || "https://associatech-web-default-rtdb.europe-west1.firebasedatabase.app/";
+        const db = getDatabase(app, dbUrl);
+        window.FB = {
+          db, ref, child, get, set, update, remove, onValue, off, query, orderByChild, equalTo,
+          dbUrl,
+          stateRef: ref(db, "associatech_dz/portal_state")
+        };
+      } catch (e) {
+        console.warn("Firebase Realtime Database غير متاح:", e);
+        window.FB = null;
+      }
+      window.dispatchEvent(new Event("fb-ready"));
+      return window.FB;
+    };
+    window.initFirebaseClient(window.AT_CONFIG.firebase);
+  </script>
 
   <!-- الوحدات البرمجية بالترتيب -->
   <script src="js/permissions.js"></script>

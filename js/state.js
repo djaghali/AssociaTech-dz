@@ -199,18 +199,6 @@ window.AT_STATE = (() => {
       s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
       s.meta = { ...(s.meta || {}), schemaVersion: SCHEMA_VERSION };
     }
-    if (ver < 3) {
-      s.settings = {
-        ...s.settings,
-        configVersion: 3,
-        bridgeUrl: window.AT_CONFIG.bridgeUrl,
-        centralEmail: window.AT_CONFIG.centralEmail,
-        firebaseProjectId: window.AT_CONFIG.firebase.projectId,
-        firebaseAuthDomain: window.AT_CONFIG.firebase.authDomain,
-        firebaseDatabaseURL: window.AT_CONFIG.firebase.databaseURL
-      };
-      s.meta = { ...(s.meta || {}), schemaVersion: SCHEMA_VERSION };
-    }
     return s;
   }
 

@@ -19,9 +19,6 @@ window.AT_MAIL = (() => {
 
   /* إرسال صريح يتطلب استجابة JSON مؤكدة من Apps Script (بدون no-cors الوهمي) */
   async function bridgePost(payload) {
-    if (window.AT_CONFIG.publicDemoMode) {
-      return { ok: false, confirmed: false, error: "PUBLIC_DEMO_LOCAL_ONLY" };
-    }
     const s = settings();
     const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
     if (!url) return { ok: false, confirmed: false, error: "BRIDGE_URL_MISSING" };
@@ -52,7 +49,6 @@ window.AT_MAIL = (() => {
   }
 
   async function bridgeGet(params) {
-    if (window.AT_CONFIG.publicDemoMode) throw new Error("PUBLIC_DEMO_LOCAL_ONLY");
     const s = settings();
     const url = s.bridgeUrl || window.AT_CONFIG.bridgeUrl;
     if (!url) throw new Error("BRIDGE_URL_MISSING");
@@ -60,37 +56,6 @@ window.AT_MAIL = (() => {
     const r = await fetch(`${url}?${q}`);
     if (!r.ok) throw new Error(`HTTP_${r.status}`);
     return r.json();
-  }
-
-  async function syncStateBackup() {
-    const rev = Number(window.state?.meta?.rev || 0);
-    if (!Number.isSafeInteger(rev) || rev < 0) {
-      return { ok: false, confirmed: false, error: "INVALID_STATE_REV" };
-    }
-    let snapshot;
-    try {
-      snapshot = JSON.parse(JSON.stringify(window.state || {}));
-    } catch (err) {
-      return { ok: false, confirmed: false, error: err?.message || "STATE_SERIALIZATION_FAILED" };
-    }
-    delete snapshot.auditLogs;
-    delete snapshot.pendingQueue;
-    delete snapshot.sessionDirty;
-    (snapshot.files || []).forEach(file => { delete file.dataBase64; });
-    const result = await bridgePost({
-      type: "STATE_SYNC",
-      rev,
-      state: snapshot,
-      audit: window.state.auditLogs || [],
-      driveSync: window.AT_CONFIG.driveSync
-    });
-    const driveSync = window.AT_CONFIG.driveSync;
-    if (!result.ok) return result;
-    if (Number(result.rev) !== rev || result.folder !== driveSync.folderName
-      || !result.stateFileId || !result.auditFileId) {
-      return { ok: false, confirmed: false, error: "DRIVE_SYNC_UNCONFIRMED" };
-    }
-    return result;
   }
 
   function sendMail(subject, body, target, type = "NOTICE") {
@@ -674,7 +639,6 @@ window.AT_MAIL = (() => {
     effectiveMail,
     bridgePost,
     bridgeGet,
-    syncStateBackup,
     sendMail,
     recipients,
     resolveRecipient,
