@@ -1,0 +1,471 @@
+/* ===================== إدارة الحالة، مخزن Pub/Sub، الترحيل، والمنطق الحسابي ===================== */
+window.state = null;
+window.currentUser = null;
+
+window.AT_UTILS = (() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const maskNin = value => {
+    const raw = String(value ?? "").trim();
+    return /^\d{7,}$/.test(raw) ? `${raw.slice(0, 3)}${"x".repeat(raw.length - 6)}${raw.slice(-3)}` : (raw || "—");
+  };
+  const maskSensitiveText = value => String(value ?? "").replace(/\d{7,}/g, digits => maskNin(digits));
+  const uid = p => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
+  const genCode = p => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+  const wCode = raw => { const m = String(raw || "").match(/^(\d{2})/); return m ? m[1] : String(raw || "").trim(); };
+
+  function getWilayasList() {
+    const ext = window.AT_PERMS.getSettings().enableExtendedWilayas !== false;
+    return ext
+      ? [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED]
+      : [...window.AT_CONST.DZ_WILAYAS_58];
+  }
+
+  const wName = c => {
+    const padded = String(c || "").padStart(2, "0");
+    const all = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    return all.find(w => w.startsWith(padded)) || c || "—";
+  };
+
+  const roleLabel = (role, wilaya) => {
+    const base = window.AT_CONST.ROLES[role]?.label || role || "";
+    return ["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"].includes(role) && wilaya && wilaya !== "00"
+      ? `${base} لولاية ${wName(wilaya)}`
+      : base;
+  };
+  const entityLabel = (type, wilaya) => roleLabel(window.AT_CONST.ENTITY_TYPES[type]?.role, wilaya)
+    || window.AT_CONST.ENTITY_TYPES[type]?.label
+    || type
+    || "";
+
+  const today = () => new Date().toISOString().slice(0, 10);
+  const nowStr = () => new Date().toLocaleString("fr-DZ");
+  const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b || 0) / 1024)) + " KB";
+  const badge = (txt, cls) => `<span class="badge b-${cls}">${esc(txt)}</span>`;
+  const gaType = t => t === "AGE" ? "انتخابية (AGE)" : t === "AGEx" ? "استثنائية (AGEx)" : "عادية (AGO)";
+
+  const gaStatus = s => {
+    if (s === "ARCHIVED") return ["مؤرشفة ومعتمدة", "ok"];
+    if (s === "ACCREDITED") return ["معتمدة من المفتشية", "ok"];
+    if (s === "HELD") return ["منعقدة (بانتظار التدقيق)", "purple"];
+    if (s === "APPROVED") return ["مقبولة ومبرمجة", "info"];
+    if (s === "POSTPONED") return ["مؤجلة", "danger"];
+    return ["قيد الدراسة", "warn"];
+  };
+
+  const decStatus = s => (s === "APPROVED" || s === "ACCEPTED") ? ["مقبول", "ok"] : s === "REJECTED" ? ["مرفوض", "danger"] : ["قيد الانتظار", "warn"];
+  const assocStatus = s => s === "متوقفة" ? ["متوقفة", "warn"] : s === "معاقبة" ? ["معاقبة", "danger"] : ["نشطة", "ok"];
+
+  function getDeviceId() {
+    let id = localStorage.getItem(window.AT_CONFIG.deviceKey);
+    if (!id) {
+      id = uid("DEV");
+      try { localStorage.setItem(window.AT_CONFIG.deviceKey, id); } catch {}
+    }
+    return id;
+  }
+
+  function generateAutoVisa(wilaya, accreditation, dateStr) {
+    const w = String(wilaya || "00").padStart(2, "0");
+    const year = String(dateStr || today()).slice(0, 4) || new Date().getFullYear();
+    const accMatch = String(accreditation || "").match(/(\d+)\s*$/);
+    const accNum = accMatch ? Number(accMatch[1]) : 0;
+    const baseNum = accNum > 0
+      ? accNum
+      : ((window.state?.archive || []).filter(a => a.wilaya === w).length + (window.state?.results || []).filter(r => r.wilaya === w && r.accredited).length + 1);
+    let candidate = `INS-${w}-${year}-${baseNum}`;
+    const used = new Set([
+      ...(window.state?.results || []).map(r => r.inspectionVisa),
+      ...(window.state?.archive || []).map(a => a.inspectionVisa)
+    ].filter(Boolean));
+    let suffix = 2;
+    while (used.has(candidate)) {
+      candidate = `INS-${w}-${year}-${baseNum}-${suffix++}`;
+    }
+    return candidate;
+  }
+
+  function buildPvQrText(r) {
+    const wilayaLabel = wName(r.wilaya);
+    const typeLabel = gaType(r.type);
+    const heldDate = r.heldAt || r.submittedAt || "—";
+    const visaDate = r.visaDate || r.accreditedAt || "—";
+    return [
+      `AssociaTech-DZ`,
+      `الجمعية: ${r.assocName || "—"}`,
+      `الولاية: ${wilayaLabel}`,
+      `نوع الجمعية: ${typeLabel}`,
+      `المكان والتاريخ: ${r.place || "—"} | ${heldDate}`,
+      `التأشيرة: ${r.inspectionVisa || "—"}`,
+      `تاريخ التأشير: ${visaDate}`,
+      `جهة اعتماد المحضر: ${roleLabel("INSPECTION", r.wilaya)}`
+    ].join("\n");
+  }
+
+  function renderQrHtml(r) {
+    if (!r || !r.inspectionVisa) return "";
+    const text = buildPvQrText(r);
+    try {
+      if (typeof window.qrcode === "function") {
+        window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs["UTF-8"];
+        const qr = window.qrcode(0, "M");
+        qr.addData(text, "Byte");
+        qr.make();
+        const svgTag = qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
+        return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span>${esc(r.inspectionVisa)}</span></div>`;
+      }
+    } catch (e) {
+      console.warn("QR fallback:", e);
+    }
+    return `<div class="pv-qr-box" title="${esc(text)}"><div style="padding:18px 8px;border:2px dashed var(--primary);font-size:11px;font-weight:700">QR<br>${esc(r.inspectionVisa)}</div><span>${esc(r.inspectionVisa)}</span></div>`;
+  }
+
+  return {
+    $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
+    today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
+    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml
+  };
+})();
+
+window.AT_STATE = (() => {
+  const U = window.AT_UTILS;
+  const SCHEMA_VERSION = Number(window.AT_CONFIG.schemaVersion || 2);
+  const listeners = new Map();
+
+  /* ------------ Pub/Sub Store ------------ */
+  function subscribe(topic, fn) {
+    if (typeof fn !== "function") return () => {};
+    if (!listeners.has(topic)) listeners.set(topic, new Set());
+    listeners.get(topic).add(fn);
+    return () => listeners.get(topic)?.delete(fn);
+  }
+
+  function emit(topic, payload) {
+    const subs = listeners.get(topic);
+    if (!subs) return;
+    subs.forEach(fn => {
+      try { fn(payload); } catch (e) { console.warn("Store listener error:", e); }
+    });
+  }
+
+  /* ------------ حل التعارضات LWW ------------ */
+  function isNewerRecord(incomingUpdatedAt, existingUpdatedAt, incomingRev = 0, existingRev = 0) {
+    if (!existingUpdatedAt) return true;
+    if (!incomingUpdatedAt) return Number(incomingRev || 0) >= Number(existingRev || 0);
+    const tIn = Date.parse(incomingUpdatedAt);
+    const tEx = Date.parse(existingUpdatedAt);
+    if (!Number.isNaN(tIn) && !Number.isNaN(tEx)) {
+      if (tIn > tEx) return true;
+      if (tIn < tEx) return false;
+    }
+    return Number(incomingRev || 0) >= Number(existingRev || 0);
+  }
+
+  function emptyDirty() {
+    return {
+      clubs: [],
+      deletedClubs: [],
+      dossiers: [],
+      wilayas: [],
+      files: false,
+      archive: false,
+      audit: false,
+      governance: false,
+      count: 0
+    };
+  }
+
+  /* ------------ الترحيل الآمن بين إصدارات البيانات ------------ */
+  function migrate(s) {
+    const ver = Number(s.meta?.schemaVersion || 1);
+    if (ver < 2) {
+      // فصل المرفقات الثقيلة: إزالة dataBase64 عن الملفات المرفوعة مسبقاً إلى Drive
+      if (Array.isArray(s.files)) {
+        s.files = s.files.map(f => {
+          if (!f) return f;
+          const clean = { ...f };
+          if (clean.driveId && clean.dataBase64) delete clean.dataBase64;
+          if (!clean.verificationStatus) clean.verificationStatus = "verified";
+          if (!clean.updatedAt) clean.updatedAt = new Date().toISOString();
+          return clean;
+        });
+      }
+      if (Array.isArray(s.candidates)) {
+        s.candidates = s.candidates.map(c => ({ verificationStatus: "verified", ...c }));
+      }
+      if (Array.isArray(s.appeals)) {
+        s.appeals = s.appeals.map(a => ({ verificationStatus: "verified", ...a }));
+      }
+      s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+      s.meta = { ...(s.meta || {}), schemaVersion: SCHEMA_VERSION };
+    }
+    if (ver < 3) {
+      s.settings = {
+        ...s.settings,
+        configVersion: 3,
+        bridgeUrl: window.AT_CONFIG.bridgeUrl,
+        centralEmail: window.AT_CONFIG.centralEmail,
+        firebaseProjectId: window.AT_CONFIG.firebase.projectId,
+        firebaseAuthDomain: window.AT_CONFIG.firebase.authDomain,
+        firebaseDatabaseURL: window.AT_CONFIG.firebase.databaseURL
+      };
+      s.meta = { ...(s.meta || {}), schemaVersion: SCHEMA_VERSION };
+    }
+    return s;
+  }
+
+  function normalize(s) {
+    const base = window.AT_SEED.build();
+    Object.keys(base).forEach(k => {
+      if (s[k] === undefined || (Array.isArray(base[k]) && !Array.isArray(s[k]))) s[k] = base[k];
+    });
+    s.settings = { ...window.AT_PERMS.DEFAULT_SETTINGS, ...(s.settings || {}) };
+    s.permissions = { ...window.AT_PERMS.cloneDefaults(), ...(s.permissions || {}) };
+    s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
+    s.sessionDirty = { ...emptyDirty(), ...(s.sessionDirty || {}) };
+    s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
+
+    migrate(s);
+
+    // ضمان وجود مفتشية مستقلة لكل ولاية
+    const allW = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    allW.forEach(label => {
+      const code = label.slice(0, 2);
+      const name = label.slice(3);
+      let ent = s.entities.find(e => e.type === "INSPECTION" && e.wilaya === code);
+      if (!ent) {
+        ent = { id: `ENT-INS-${code}`, type: "INSPECTION", wilaya: code, name: `المفتشية لولاية ${name}`, email: `inspection.${code}@sports.gov.dz`, username: `INS-${code}`, code: `INS-${code}-5555`, active: true, createdAt: U.today() };
+        s.entities.push(ent);
+      }
+      if (!s.accounts.some(a => a.role === "INSPECTION" && a.wilaya === code)) {
+        s.accounts.push({ username: ent.username || `INS-${code}`, code: ent.code || `INS-${code}-5555`, role: "INSPECTION", wilaya: code, name: ent.name, entityId: ent.id });
+      }
+    });
+    return s;
+  }
+
+  function loadLocal() {
+    try {
+      const r = JSON.parse(localStorage.getItem(window.AT_CONFIG.localKey) || "null");
+      if (r && Array.isArray(r.associations)) return normalize(r);
+    } catch {}
+    return normalize(window.AT_SEED.build());
+  }
+
+  function persistLocal() {
+    try { localStorage.setItem(window.AT_CONFIG.localKey, JSON.stringify(window.state)); } catch {}
+  }
+
+  /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */
+  function enqueueSyncOp(op) {
+    if (!window.state || !op || !op.id) return;
+    const q = Array.isArray(window.state.pendingQueue) ? [...window.state.pendingQueue] : [];
+    const idx = q.findIndex(x => x.id === op.id);
+    const nextItem = {
+      id: op.id,
+      kind: op.kind || "GENERIC",
+      targetId: op.targetId || "",
+      label: op.label || op.id,
+      retries: Number((idx >= 0 ? q[idx].retries : 0) || 0) + 1,
+      lastError: op.lastError || "",
+      updatedAt: new Date().toISOString(),
+      payload: op.payload || null
+    };
+    if (idx >= 0) q[idx] = nextItem;
+    else q.unshift(nextItem);
+    window.state.pendingQueue = q.slice(0, 60);
+    persistLocal();
+    emit("sync:queue", window.state.pendingQueue);
+    window.AT_SYNC?.setCloud?.(Boolean(window.FB));
+  }
+
+  function dequeueSyncOp(opId) {
+    if (!window.state || !Array.isArray(window.state.pendingQueue)) return;
+    const prevLen = window.state.pendingQueue.length;
+    window.state.pendingQueue = window.state.pendingQueue.filter(x => x.id !== opId);
+    if (window.state.pendingQueue.length !== prevLen) {
+      persistLocal();
+      emit("sync:queue", window.state.pendingQueue);
+      window.AT_SYNC?.setCloud?.(Boolean(window.FB));
+    }
+  }
+
+  function getSyncQueue() {
+    return Array.isArray(window.state?.pendingQueue) ? window.state.pendingQueue : [];
+  }
+
+  function markSessionDirty(opts = {}) {
+    const d = window.state.sessionDirty || emptyDirty();
+    const nowIso = new Date().toISOString();
+    if (opts.clubId) {
+      if (!d.clubs.includes(opts.clubId)) d.clubs.push(opts.clubId);
+      const club = window.state.associations?.find(a => a.id === opts.clubId);
+      if (club) club.updatedAt = nowIso;
+    }
+    if (Array.isArray(opts.clubs)) {
+      opts.clubs.forEach(cid => {
+        if (cid && !d.clubs.includes(cid)) d.clubs.push(cid);
+        const club = window.state.associations?.find(a => a.id === cid);
+        if (club) club.updatedAt = nowIso;
+      });
+    }
+    if (opts.deletedClubId && !d.deletedClubs.includes(opts.deletedClubId)) d.deletedClubs.push(opts.deletedClubId);
+    if (opts.dossierId && !d.dossiers.includes(opts.dossierId)) d.dossiers.push(opts.dossierId);
+    if (opts.wilaya && !d.wilayas.includes(opts.wilaya)) d.wilayas.push(opts.wilaya);
+    if (opts.files) d.files = true;
+    if (opts.archive) d.archive = true;
+    if (opts.audit) d.audit = true;
+    if (opts.governance || (!opts.clubId && !opts.clubs?.length && !opts.deletedClubId && !opts.dossierId && !opts.files && !opts.archive)) {
+      d.governance = true;
+    }
+    d.count = Number(d.count || 0) + 1;
+    window.state.sessionDirty = d;
+  }
+
+  async function saveState(clubIdOrOpts) {
+    const opts = typeof clubIdOrOpts === "string"
+      ? { clubId: clubIdOrOpts, audit: true }
+      : (clubIdOrOpts || { governance: true, audit: true });
+
+    markSessionDirty(opts);
+    persistLocal();
+    emit("state:changed", { source: "local", opts });
+
+    const syncMode = window.AT_PERMS.getSettings().syncMode || "realtime";
+    if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
+      await window.AT_SYNC.flushSessionChanges(false);
+    } else if (window.AT_SYNC) {
+      window.AT_SYNC.setCloud(Boolean(window.FB));
+    }
+  }
+
+  /* حساب النصاب القانوني: استثناء الحاضرين دون تصويت وحساب ⌈2/3⌉ من المصوتين المسددين */
+  function calculateQuorum(dossierOrMembers) {
+    const members = Array.isArray(dossierOrMembers) ? dossierOrMembers : (dossierOrMembers?.members || []);
+    const settings = window.AT_PERMS.getSettings();
+    const num = Math.max(1, Number(settings.quorumNumerator || 2));
+    const den = Math.max(1, Number(settings.quorumDenominator || 3));
+
+    const votingMembers = members.filter(m => m.category !== "NON_VOTING");
+    const nonVotingMembers = members.filter(m => m.category === "NON_VOTING");
+    const paidVotingMembers = votingMembers.filter(m => m.paid);
+    const unpaidVotingMembers = votingMembers.filter(m => !m.paid);
+    const quorumRequired = dossierOrMembers && !Array.isArray(dossierOrMembers) && Number(dossierOrMembers.convocationRound || 1) >= 2
+      ? 0
+      : paidVotingMembers.length > 0 ? Math.ceil((paidVotingMembers.length * num) / den) : 0;
+
+    return {
+      total: members.length,
+      votingCount: votingMembers.length,
+      nonVotingCount: nonVotingMembers.length,
+      paidVotingCount: paidVotingMembers.length,
+      unpaidVotingCount: unpaidVotingMembers.length,
+      quorumRequired,
+      ratioLabel: Number(dossierOrMembers?.convocationRound || 1) >= 2 ? "الدعوة الثانية — دون حد أدنى للحضور" : `${num}/${den}`
+    };
+  }
+
+  /* القفل التلقائي للجمعية الانتخابية عند وجود طعن قيد الانتظار */
+  function hasPendingAgeAppeal(assocId, dossierId) {
+    if (!window.AT_PERMS.getSettings().enforceAgeAppealLock) return false;
+    const d = dossierId
+      ? window.state.dossiers.find(x => x.id === dossierId)
+      : window.state.dossiers.filter(x => x.assocId === assocId).slice(-1)[0];
+    if (!d || d.type !== "AGE") return false;
+    return window.state.appeals.some(a =>
+      a.status === "PENDING" && (a.dossierId === d.id || (!a.dossierId && a.assocId === d.assocId) || a.assocId === assocId)
+    );
+  }
+
+  /* كشف تعدد العهدات عبر رقم التعريف الوطني (NIN) */
+  function detectNinConflicts() {
+    const byNin = new Map();
+    const addEntry = (nin, assocId, assocName, wilaya, source, name) => {
+      const cleanNin = String(nin || "").trim();
+      if (!cleanNin || cleanNin.length < 5) return;
+      if (!byNin.has(cleanNin)) byNin.set(cleanNin, []);
+      const list = byNin.get(cleanNin);
+      if (!list.some(x => x.assocId === assocId)) {
+        list.push({ nin: cleanNin, assocId, assocName, wilaya, source, name });
+      }
+    };
+
+    (window.state.archive || []).forEach(arc => {
+      if (arc.presidentNin) addEntry(arc.presidentNin, arc.assocId, arc.assocName, arc.wilaya, "أرشيف معتمد", arc.presidentName);
+    });
+    (window.state.results || []).filter(r => r.accredited && r.presidentNin).forEach(r => {
+      addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName);
+    });
+    (window.state.associations || []).filter(a => a.status === "نشطة").forEach(a => {
+      const lastDossier = window.state.dossiers.filter(d => d.assocId === a.id).slice(-1)[0];
+      const pres = lastDossier?.members?.find(m => m.position === "رئيس الجمعية");
+      if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name);
+    });
+
+    const conflicts = [];
+    byNin.forEach((entries, nin) => {
+      if (entries.length > 1) {
+        conflicts.push({
+          nin,
+          personName: entries[0].name || "غير محدد",
+          count: entries.length,
+          entries
+        });
+      }
+    });
+    return conflicts;
+  }
+
+  function logAudit(action, details, wilaya, reason) {
+    const isSensitive = window.AT_CONST.SENSITIVE_ACTIONS.includes(action);
+    window.state.auditLogs.unshift({
+      id: U.uid("AUD"),
+      timestamp: U.nowStr(),
+      wilaya: wilaya || window.currentUser?.wilaya || "00",
+      actor: window.currentUser?.name || "النظام",
+      actorRole: window.currentUser?.role || "SYSTEM",
+      action,
+      details: reason ? `${details} | التعليل: ${reason}` : details,
+      sensitive: isSensitive
+    });
+    if (window.state.auditLogs.length > 500) {
+      window.state.auditLogs = window.state.auditLogs.slice(0, 500);
+    }
+  }
+
+  function notify(title, body, target) {
+    window.state.notifications.unshift({
+      id: U.uid("NTF"),
+      title,
+      body,
+      target: target || "ALL",
+      sentAt: U.nowStr(),
+      by: window.currentUser?.name || "النظام"
+    });
+    if (window.state.notifications.length > 200) {
+      window.state.notifications = window.state.notifications.slice(0, 200);
+    }
+  }
+
+  return {
+    SCHEMA_VERSION,
+    subscribe,
+    emit,
+    isNewerRecord,
+    emptyDirty,
+    migrate,
+    normalize,
+    loadLocal,
+    persistLocal,
+    enqueueSyncOp,
+    dequeueSyncOp,
+    getSyncQueue,
+    markSessionDirty,
+    saveState,
+    calculateQuorum,
+    hasPendingAgeAppeal,
+    detectNinConflicts,
+    logAudit,
+    notify
+  };
+})();

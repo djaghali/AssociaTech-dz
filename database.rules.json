@@ -1,0 +1,43 @@
+{
+  "rules": {
+    "associatech_dz": {
+      ".read": true,
+      ".write": true
+    },
+    "associatech_dz_clubs": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya"]
+    },
+    "associatech_dz_dossiers": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya", "assocId"]
+    },
+    "associatech_dz_governance": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya"]
+    },
+    "associatech_dz_files": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya", "assocId"]
+    },
+    "associatech_dz_archive": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya", "assocId"]
+    },
+    "associatech_dz_audit": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya"]
+    },
+    "associatech_dz_field_reports": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya", "assocId"]
+    }
+  }
+}

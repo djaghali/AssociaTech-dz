@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#065f37">
+  <title>AssociaTech-DZ | البوابة الرقمية الموحدة</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@4.5.9/index.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+</head>
+<body>
+
+  <!-- ============ شاشة الدخول ============ -->
+  <div class="login-screen" id="loginScreen">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="assets/logo.jpg" alt="AssociaTech-DZ">
+        <p class="small muted" id="loginTagline" style="margin-top:12px">منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث</p>
+      </div>
+      <div class="login-form">
+        <h2>تسجيل الدخول</h2>
+        <p class="sub">أدخل رمز الدخول السري الخاص بالهيئة الإدارية أو الرقابية للوصول إلى فضائك.</p>
+        <form id="loginForm" onsubmit="App.handleLogin(event)">
+          <div class="form-group">
+            <label class="form-label" for="loginPass">رمز الدخول السري</label>
+            <input class="form-input ltr" type="password" id="loginPass" autocomplete="current-password" placeholder="أدخل رمز الدخول…" required>
+          </div>
+          <div class="login-error" id="loginError"></div>
+          <button class="btn btn-primary btn-block" type="submit"><i class="fas fa-right-to-bracket"></i> الدخول إلى الفضاء</button>
+        </form>
+        <div class="demo">
+          <div class="demo-actions">
+            <button class="btn btn-sm btn-blue" type="button" id="toggleDemoBtn" onclick="App.toggleDemoCodes()"><i class="fas fa-key"></i> إظهار أكواد الدخول التجريبية</button>
+            <button class="btn btn-sm btn-danger" type="button" onclick="App.resetDemo()"><i class="fas fa-rotate"></i> إعادة تهيئة البيانات</button>
+          </div>
+          <div id="demoBox" class="hidden" style="margin-top:10px">
+            <div class="demo-t"><i class="fas fa-hand-pointer"></i> اضغط على أي كود ليُملأ تلقائياً ويتم الدخول فوراً:</div>
+            <div id="demoList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ واجهة المنصة ============ -->
+  <div id="dashboard" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <button type="button" class="menu-btn" id="menuToggleBtn" onclick="App.toggleSidebar()" aria-label="القائمة" aria-expanded="false" aria-controls="sidebar"><i class="fas fa-bars"></i></button>
+        <img src="assets/logo.jpg" alt="">
+        <div><b id="headerAppName">AssociaTech-DZ</b><span id="headerSubtitle">البوابة التجريبية الموحدة للتسيير والرقابة</span></div>
+      </div>
+      <div class="top-actions">
+        <div class="search-box">
+          <input id="globalSearch" aria-label="بحث شامل" placeholder="بحث: جمعية، عضو، NIN، ملف…">
+          <i class="fas fa-search"></i>
+        </div>
+        <button type="button" class="cloud cloud-btn" id="cloudStatus" onclick="AT_SYNC.openSyncQueueModal()" title="حالة المزامنة وطابور العمليات">🟠 محلي</button>
+        <button type="button" class="btn btn-sm top-btn" id="themeToggleBtn" onclick="UI.toggleTheme()" aria-pressed="false" title="تبديل الوضع الليلي"><i class="fas fa-moon"></i></button>
+        <div class="user-badge">
+          <div class="avatar" id="userAvatar">AD</div>
+          <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
+        </div>
+        <button type="button" class="btn btn-sm top-btn" onclick="App.syncNow()" title="مزامنة فورية مع السحابة"><i class="fas fa-rotate"></i> مزامنة</button>
+        <button type="button" class="btn btn-sm top-btn" onclick="App.logout()"><i class="fas fa-right-from-bracket"></i> خروج</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" id="sidebar" aria-label="التنقل الرئيسي"></aside>
+      <main class="main" id="mainContent"></main>
+    </div>
+    <footer class="footer" id="appFooter">AssociaTech-DZ © 2026 — منصة تجريبية محلية لتسيير الجمعيات الرياضية</footer>
+  </div>
+
+  <!-- ============ النوافذ المنبثقة والتنبيهات ============ -->
+  <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true">
+    <div class="modal-content" id="modalBox">
+      <div class="modal-header">
+        <div class="modal-title" id="modalTitle"></div>
+        <button type="button" class="modal-close" onclick="UI.closeModal()" aria-label="إغلاق"><i class="fas fa-xmark"></i></button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+  <div class="toast-container" id="toastContainer"></div>
+  <datalist id="dz-wilayas"></datalist>
+
+  <!-- إعدادات الأساس -->
+  <script src="js/config.js"></script>
+
+  <!-- تهيئة Firebase SDK (Realtime Database) -->
+  <script type="module">
+    import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getDatabase, ref, child, get, set, update, remove, onValue, off, query, orderByChild, equalTo
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    window.initFirebaseClient = async function(firebaseConfig) {
+      try {
+        const cfg = firebaseConfig || window.AT_CONFIG.firebase;
+        const existing = getApps();
+        if (existing.length) {
+          for (const a of existing) await deleteApp(a);
+        }
+        const app = initializeApp(cfg);
+        const dbUrl = cfg.databaseURL || "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+        const db = getDatabase(app, dbUrl);
+        window.FB = {
+          db, ref, child, get, set, update, remove, onValue, off, query, orderByChild, equalTo,
+          dbUrl,
+          stateRef: ref(db, "associatech_dz/portal_state")
+        };
+      } catch (e) {
+        console.warn("Firebase Realtime Database غير متاح:", e);
+        window.FB = null;
+      }
+      window.dispatchEvent(new Event("fb-ready"));
+      return window.FB;
+    };
+    window.initFirebaseClient(window.AT_CONFIG.firebase);
+  </script>
+
+  <!-- الوحدات البرمجية بالترتيب -->
+  <script src="js/permissions.js"></script>
+  <script src="js/seed.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/firebase-sync.js"></script>
+  <script src="js/email-bridge.js"></script>
+  <script src="js/ui-core.js"></script>
+  <script src="js/workflows.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/admin-pages.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

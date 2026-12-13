@@ -1,0 +1,419 @@
+/* ===================== صفحات الإدارة المركزية والوزير والإعدادات القابلة للتعديل ===================== */
+window.AT_ADMIN_PAGES = (() => {
+  const U = window.AT_UTILS;
+  const P = window.AT_PERMS;
+  const S = window.AT_STATE;
+  const M = window.AT_MAIL;
+
+  let settingsTab = "general"; // general | permissions | bridge
+  let logsSensitiveOnly = false;
+
+  function renderGeneralSettingsTab(s) {
+    return `
+      <div class="panel">
+        <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
+        <form onsubmit="AT_ADMIN_PAGES.saveGeneralSettings(event)">
+          <div class="grid2">
+            <div class="form-group">
+              <label class="form-label" for="set_qNum">بسط النصاب القانوني</label>
+              <input class="form-input" type="number" min="1" id="set_qNum" value="${U.esc(s.quorumNumerator)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_qDen">مقام النصاب القانوني (الافتراضي 2/3)</label>
+              <input class="form-input" type="number" min="1" id="set_qDen" value="${U.esc(s.quorumDenominator)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_minVisa">الحد الأدنى لطول مرجع تأشيرة المفتشية</label>
+              <input class="form-input" type="number" min="1" max="20" id="set_minVisa" value="${U.esc(s.minVisaLength)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_maxKB">الحد الأقصى لحجم المرفق في Drive (كيلوبايت)</label>
+              <input class="form-input" type="number" min="50" max="5120" id="set_maxKB" value="${U.esc(s.maxFileKB)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_syncMode">نمط المزامنة مع Firebase Realtime DB</label>
+              <select class="form-input" id="set_syncMode">
+                <option value="realtime" ${s.syncMode === "realtime" ? "selected" : ""}>مزامنة لحظية فورية (onValue)</option>
+                <option value="session" ${s.syncMode === "session" ? "selected" : ""}>تجميع الجلسة ومزامنة عند الطلب/الخروج</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_extW">تغطية الولايات</label>
+              <select class="form-input" id="set_extW">
+                <option value="true" ${s.enableExtendedWilayas ? "selected" : ""}>كل الولايات المعتمدة + المستحدثة (69)</option>
+                <option value="false" ${!s.enableExtendedWilayas ? "selected" : ""}>الولايات الـ 58 فقط</option>
+              </select>
+            </div>
+          </div>
+          <div class="doc-check-list">
+            <label class="doc-check-item"><input type="checkbox" id="set_reason" ${s.enforceReasonRequired ? "checked" : ""}><span>إلزامية التعليل الكتابي (إضافة/شطب عضو، رفض، حذف)</span></label>
+            <label class="doc-check-item"><input type="checkbox" id="set_ageLock" ${s.enforceAgeAppealLock ? "checked" : ""}><span>القفل التلقائي للانتخابية (AGE) عند وجود طعن معلق</span></label>
+            <label class="doc-check-item"><input type="checkbox" id="set_sixLock" ${s.enforceSixDocsLock ? "checked" : ""}><span>قفل اعتماد المفتشية حتى التأشير على الوثائق الست</span></label>
+          </div>
+          <div class="modal-actions">
+            <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ الإعدادات وتطبيقها</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  function renderPermissionsTab() {
+    const matrix = P.getPermissionsMatrix();
+    const editableRoles = ["MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"];
+    const rows = P.PERMISSION_CATALOG.map(p => {
+      const allowed = matrix[p.key] || [];
+      const cells = editableRoles.map(r => {
+        const isRoBlocked = window.AT_CONST.ROLES[r]?.readOnly && !p.key.endsWith(".view") && p.key !== "logs.sensitive";
+        const checked = allowed.includes(r);
+        return `<td>
+          <input type="checkbox" class="perm-chk" aria-label="${U.esc(p.label)} — ${U.esc(r)}" data-perm="${U.esc(p.key)}" data-role="${U.esc(r)}" ${checked ? "checked" : ""} ${isRoBlocked ? "disabled title='دور الوزير للقراءة والرقابة فقط'" : ""}>
+        </td>`;
+      }).join("");
+      return `<tr><td><b>${U.esc(p.label)}</b><div class="small muted">${U.esc(p.group)} • <code>${U.esc(p.key)}</code></div></td>${cells}</tr>`;
+    });
+
+    return `
+      <div class="panel">
+        <h3>مصفوفة الصلاحيات الديناميكية (Separation of Duties)</h3>
+        <div class="alert alert-info">يمكن للإدارة المركزية تعديل صلاحيات الأدوار هنا وحفظها في Firebase Realtime Database دون تعديل الكود البرمجي.</div>
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary" onclick="AT_ADMIN_PAGES.savePermissionsMatrix()"><i class="fas fa-save"></i> حفظ مصفوفة الصلاحيات</button>
+          <button type="button" class="btn btn-warn" onclick="AT_ADMIN_PAGES.resetPermissionsMatrix()"><i class="fas fa-rotate-left"></i> استعادة الصلاحيات القانونية الافتراضية</button>
+        </div>
+        <div class="table-wrap">
+          <table class="perm-matrix">
+            <thead>
+              <tr>
+                <th>الصلاحية / العملية</th>
+                ${editableRoles.map(r => `<th>${U.esc(window.AT_CONST.ROLES[r].label.split("(")[0].trim())}<div class="small muted ltr">${U.esc(r)}</div></th>`).join("")}
+              </tr>
+            </thead>
+            <tbody>${rows.join("")}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderBridgeTab(s) {
+    const gh = /github\.io$/.test(location.hostname);
+    const d = window.state.sessionDirty || S.emptyDirty();
+    const qCount = Number(d.count || 0) + S.getSyncQueue().length;
+    return `
+      <div class="cards">
+        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Realtime Database (${U.esc(s.firebaseProjectId)})</span></div>
+        <div class="stat blue"><b>${gh ? "منشور" : "محلي"}</b><span>GitHub Pages (${U.esc(location.hostname || "localhost")})</span></div>
+        <div class="stat warn"><b style="font-size:15px" class="ltr">${U.esc(s.centralEmail)}</b><span>البريد المركزي</span></div>
+        <button type="button" class="stat clickable ${qCount ? "warn" : ""}" onclick="AT_SYNC.openSyncQueueModal()"><b>${qCount}</b><span>في الطابور • آخر مزامنة: ${U.esc(window.AT_SYNC.getLastSyncTime() || "عند الفتح")}</span></button>
+      </div>
+      <div class="panel">
+        <h3>إعدادات جسر البريد (Google Apps Script) وFirebase Realtime DB</h3>
+        <form onsubmit="AT_ADMIN_PAGES.saveBridgeSettings(event)">
+          <div class="grid2">
+            <div class="form-group">
+              <label class="form-label" for="set_bridgeUrl">رابط جسر البريد (Apps Script Web App URL)</label>
+              <input class="form-input ltr" id="set_bridgeUrl" value="${U.esc(s.bridgeUrl)}">
+              <div class="small muted ltr">${U.esc(window.AT_CONFIG.bridgeDeploymentId)}</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_bridgeKey">مفتاح الأمان للجسر (Bridge Key)</label>
+              <input class="form-input ltr" id="set_bridgeKey" value="${U.esc(s.bridgeKey)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_centralEmail">البريد الإلكتروني المركزي</label>
+              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(s.centralEmail)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_mailMode">وضع توجيه البريد</label>
+              <select class="form-input" id="set_mailMode">
+                <option value="central" ${s.mailMode === "central" ? "selected" : ""}>بريد مركزي موحّد (مرحلة التجربة)</option>
+                <option value="perEntity" ${s.mailMode === "perEntity" ? "selected" : ""}>بريد خاص بكل جهة + نسخة للمركزي</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_fbProject">معرّف مشروع Firebase (Project ID)</label>
+              <input class="form-input ltr" id="set_fbProject" value="${U.esc(s.firebaseProjectId)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_fbDomain">نطاق المصادقة (Auth Domain)</label>
+              <input class="form-input ltr" id="set_fbDomain" value="${U.esc(s.firebaseAuthDomain)}">
+            </div>
+            <div class="form-group grid-span-2">
+              <label class="form-label" for="set_fbDbUrl">عنوان قاعدة البيانات اللحظية (Database URL)</label>
+              <input class="form-input ltr" id="set_fbDbUrl" value="${U.esc(s.firebaseDatabaseURL || window.AT_CONFIG.firebase.databaseURL)}">
+            </div>
+          </div>
+          <div class="toolbar">
+            <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
+            <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
+            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.testMail()"><i class="fas fa-envelope"></i> إرسال بريد تجريبي</button>
+            <button class="btn btn-blue" type="button" onclick="AT_SYNC.pullFromCloudOnStartup()"><i class="fas fa-cloud-arrow-down"></i> سحب من السحابة</button>
+            <button class="btn" type="button" onclick="AT_SYNC.flushSessionChanges(true)"><i class="fas fa-cloud-arrow-up"></i> مزامنة شاملة</button>
+            <button class="btn btn-warn" type="button" onclick="AT_SYNC.openSyncQueueModal()"><i class="fas fa-list-check"></i> طابور المزامنة</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  const PAGES = {
+    entities() {
+      const canManage = P.hasPerm("entities.manage");
+      const hideCodes = true;
+      const rows = window.App.vis(window.state.entities).map(e => `<tr>
+        <td><b>${U.esc(U.entityLabel(e.type, e.wilaya))}</b></td>
+        <td class="ltr small">${U.esc(e.email)}</td>
+        ${hideCodes ? `<td>${U.badge("مخفي", "gray")}</td>` : `<td class="ltr"><code>${U.esc(e.code)}</code></td>`}
+        <td>${U.badge(e.active === false ? "موقوف" : "نشط", e.active === false ? "danger" : "ok")}</td>
+        <td>${canManage ? `<div class="row-actions">
+          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.toggleEntity('${U.esc(e.id)}')">${e.active === false ? "تفعيل" : "إيقاف"}</button>
+          <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenEntity('${U.esc(e.id)}')">رمز جديد</button>
+        </div>` : ""}</td>
+      </tr>`);
+
+      const dirRows = window.App.vis(window.state.directorates).map(d => {
+        const a = window.state.associations.filter(x => x.wilaya === d.wilaya).length;
+        const h = window.state.archive.filter(x => x.wilaya === d.wilaya).length;
+        return `<tr><td>${U.esc(U.wName(d.wilaya))}</td><td>${a}</td><td>${h}</td><td>${a ? Math.round((h / a) * 100) : 0}%</td></tr>`;
+      });
+
+      return window.UI.head(
+        "المديريات والجهات المسجّلة",
+        "تنشئ الإدارة المركزية المديريات الولائية ومكاتب الجمعيات والمفتشيات وتولّد رموز الدخول.",
+        canManage ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.registerEntity()"><i class="fas fa-plus"></i> إنشاء جهة وحساب</button>` : ""
+      )
+      + `<div class="alert alert-info">البريد المعتمد للإرسال: <b class="ltr">${U.esc(M.effectiveMail({ email: "" }))}</b> (${P.getSettings().mailMode === "central" ? "بريد مركزي" : "بريد لكل جهة"})</div>`
+      + `<div class="panel">${window.UI.table(["الجهة", "البريد", "رمز الدخول", "الحالة", "إجراءات"], rows)}</div>`
+      + `<div class="panel"><h3>التغطية الوطنية للمديريات</h3>${window.UI.table(["الولاية", "الجمعيات", "محاضر مؤرشفة", "نسبة الإنجاز"], dirRows)}</div>`;
+    },
+
+    conflicts() {
+      const conflicts = S.detectNinConflicts();
+      return window.UI.head(
+        "رصد تعدد العهدات (NIN Conflict Detection)",
+        "مراقبة حالات فوز أو تولي نفس رقم التعريف الوطني (NIN) لرئاسة أكثر من جمعية رياضية معتمدة.",
+        `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
+      )
+      + (conflicts.length
+        ? conflicts.map(c => `
+          <div class="conflict-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+              <span><i class="fas fa-triangle-exclamation" style="color:var(--danger)"></i> <b>${U.esc(c.personName)}</b> — رقم التعريف الوطني: <code class="ltr">${U.esc(U.maskNin(c.nin))}</code></span>
+              ${U.badge(`تعدد عهدات (${c.count} جمعيات)`, "danger")}
+            </div>
+            ${window.UI.table(["الجمعية", "الولاية", "مصدر الرصد"], c.entries.map(e => `<tr><td><b>${U.esc(e.assocName)}</b></td><td>${U.esc(U.wName(e.wilaya))}</td><td>${U.esc(e.source)}</td></tr>`))}
+          </div>
+        `).join("")
+        : `<div class="panel"><div class="alert alert-ok"><i class="fas fa-circle-check"></i> لم يتم رصد أي حالة تعدد عهدات حالياً عبر الوطن.</div></div>`);
+    },
+
+    reports() {
+      const ds = window.App.vis(window.state.directorates);
+      const rows = ds.map(d => {
+        const assocs = window.state.associations.filter(x => x.wilaya === d.wilaya);
+        const dossiers = window.state.dossiers.filter(x => x.wilaya === d.wilaya);
+        const quorumOk = dossiers.filter(x => {
+          const q = S.calculateQuorum(x);
+          return q.paidVotingCount >= q.quorumRequired && q.quorumRequired > 0;
+        }).length;
+        const arc = window.state.archive.filter(x => x.wilaya === d.wilaya).length;
+        const pendingApp = window.state.appeals.filter(x => x.wilaya === d.wilaya && x.status === "PENDING").length;
+        const files = window.state.files.filter(x => x.wilaya === d.wilaya).length;
+        const qPct = dossiers.length ? Math.round((quorumOk / dossiers.length) * 100) : 0;
+        const aPct = assocs.length ? Math.round((arc / assocs.length) * 100) : 0;
+        return `<tr>
+          <td><b>${U.esc(U.wName(d.wilaya))}</b></td>
+          <td>${assocs.length}</td>
+          <td>${quorumOk}/${dossiers.length} (${qPct}%)</td>
+          <td>${arc} (${aPct}%)</td>
+          <td>${pendingApp}</td>
+          <td>${files}</td>
+        </tr>`;
+      });
+
+      return window.UI.head(
+        "التقارير والمؤشرات",
+        "متابعة نسب اكتمال النصاب القانوني، المحاضر المعتمدة، والطعون عبر الولايات.",
+        `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
+      )
+      + `<div class="panel"><h3>نسبة المحاضر المعتمدة حسب الولاية</h3><div class="chart-box"><canvas id="c3"></canvas></div></div>
+         <div class="panel">${window.UI.table(["الولاية", "الجمعيات", "اكتمال النصاب", "المحاضر المعتمدة", "طعون عالقة", "الملفات"], rows)}</div>`;
+    },
+
+    logs() {
+      const canFilterSensitive = P.hasPerm("logs.sensitive");
+      let list = window.state.auditLogs.filter(l => window.App.isNat() || l.wilaya === window.currentUser.wilaya);
+      if (logsSensitiveOnly) list = list.filter(l => l.sensitive || window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action));
+
+      const rows = list.slice(0, 300).map(l => {
+        const isSens = l.sensitive || window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action);
+        return `<tr class="${isSens ? "row-sensitive" : ""}">
+          <td class="small">${U.esc(l.timestamp)}</td>
+          <td>${U.esc(U.wName(l.wilaya))}</td>
+          <td>${U.esc(l.actor)}</td>
+          <td><b>${U.esc(l.action)}</b> ${isSens ? U.badge("عملية حساسة", "danger") : ""}</td>
+          <td>${U.esc(U.maskSensitiveText(l.details))}</td>
+        </tr>`;
+      });
+
+      return window.UI.head(
+        "السجل الرقمي للتدقيق (Audit Log)",
+        "توثيق غير قابل للتلاعب لجميع الإجراءات والتعليلات والعمليات الحساسة.",
+        `${canFilterSensitive ? `<button type="button" class="btn ${logsSensitiveOnly ? "btn-danger" : ""}" aria-pressed="${logsSensitiveOnly}" onclick="AT_ADMIN_PAGES.toggleSensitiveLogs()"><i class="fas fa-shield-halved"></i> ${logsSensitiveOnly ? "عرض كل السجلات" : "العمليات الحساسة فقط"}</button>` : ""}
+         <button type="button" class="btn" onclick="AT_ADMIN_PAGES.exportLogs()"><i class="fas fa-download"></i> تصدير CSV</button>
+         <button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة</button>`
+      ) + `<div class="panel">${window.UI.table(["الوقت", "الولاية", "المنفّذ", "الإجراء", "التفاصيل والتعليل"], rows, "لا توجد سجلات مطابقة.")}</div>`;
+    },
+
+    settings() {
+      if (!P.hasPerm("settings.manage")) {
+        return window.UI.head("الإعدادات") + `<div class="alert alert-danger">هذه الصفحة مخصصة للإدارة المركزية فقط.</div>`;
+      }
+      const s = P.getSettings();
+      const tabsHtml = `
+        <div class="tabs" role="tablist" aria-label="تبويبات الإعدادات">
+          <button type="button" role="tab" aria-selected="${settingsTab === "general"}" class="tab-btn ${settingsTab === "general" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('general')"><i class="fas fa-sliders"></i> الإعدادات والضوابط القانونية</button>
+          <button type="button" role="tab" aria-selected="${settingsTab === "permissions"}" class="tab-btn ${settingsTab === "permissions" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('permissions')"><i class="fas fa-user-shield"></i> مصفوفة الصلاحيات</button>
+          <button type="button" role="tab" aria-selected="${settingsTab === "bridge"}" class="tab-btn ${settingsTab === "bridge" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('bridge')"><i class="fas fa-plug"></i> الربط (Firebase / البريد / GitHub)</button>
+        </div>
+      `;
+
+      const contentHtml = settingsTab === "general"
+        ? renderGeneralSettingsTab(s)
+        : settingsTab === "permissions"
+          ? renderPermissionsTab()
+          : renderBridgeTab(s);
+
+      return window.UI.head("الإعدادات والصلاحيات والربط", "تخصيص الضوابط القانونية، مصفوفة الصلاحيات، وإعدادات Firebase وجسر البريد.") + tabsHtml + contentHtml;
+    }
+  };
+
+  async function saveGeneralSettings(e) {
+    e.preventDefault();
+    const s = window.state.settings;
+    s.quorumNumerator = Math.max(1, Number(U.$("set_qNum").value || 2));
+    s.quorumDenominator = Math.max(1, Number(U.$("set_qDen").value || 3));
+    s.minVisaLength = Math.max(1, Number(U.$("set_minVisa").value || 3));
+    s.maxFileKB = Math.max(50, Number(U.$("set_maxKB").value || 700));
+    s.syncMode = U.$("set_syncMode").value;
+    s.enableExtendedWilayas = U.$("set_extW").value === "true";
+    s.enforceReasonRequired = Boolean(U.$("set_reason").checked);
+    s.enforceAgeAppealLock = Boolean(U.$("set_ageLock").checked);
+    s.enforceSixDocsLock = Boolean(U.$("set_sixLock").checked);
+
+    window.App.populateWilayasDatalist();
+    if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
+    else window.AT_SYNC.stopListeners();
+
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB`);
+    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    window.App.render();
+    window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");
+  }
+
+  async function savePermissionsMatrix() {
+    const next = {};
+    P.PERMISSION_CATALOG.forEach(p => { next[p.key] = ["ADMIN-ALL"]; });
+    document.querySelectorAll(".perm-chk:checked").forEach(el => {
+      const perm = el.dataset.perm;
+      const role = el.dataset.role;
+      if (next[perm] && !next[perm].includes(role)) next[perm].push(role);
+    });
+    window.state.permissions = next;
+    S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية");
+    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    window.App.render();
+    window.UI.toast("تم حفظ مصفوفة الصلاحيات ومزامنتها.", "ok");
+  }
+
+  async function resetPermissionsMatrix() {
+    if (!confirm("استعادة مصفوفة الصلاحيات القانونية الافتراضية؟")) return;
+    window.state.permissions = P.cloneDefaults();
+    S.logAudit("تعديل الصلاحيات", "استعادة مصفوفة الصلاحيات الافتراضية");
+    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    window.App.render();
+    window.UI.toast("تمت استعادة الصلاحيات الافتراضية.", "ok");
+  }
+
+  async function saveBridgeSettings(e) {
+    e.preventDefault();
+    const s = window.state.settings;
+    const oldProj = s.firebaseProjectId;
+    const oldDomain = s.firebaseAuthDomain;
+    const oldDbUrl = s.firebaseDatabaseURL;
+    s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
+    s.bridgeKey = U.$("set_bridgeKey").value.trim();
+    s.centralEmail = U.$("set_centralEmail").value.trim();
+    s.mailMode = U.$("set_mailMode").value;
+    s.firebaseProjectId = U.$("set_fbProject").value.trim();
+    s.firebaseAuthDomain = U.$("set_fbDomain").value.trim();
+    s.firebaseDatabaseURL = U.$("set_fbDbUrl").value.trim();
+
+    if ((s.firebaseProjectId !== oldProj || s.firebaseAuthDomain !== oldDomain || s.firebaseDatabaseURL !== oldDbUrl) && window.initFirebaseClient) {
+      await window.initFirebaseClient({
+        projectId: s.firebaseProjectId,
+        authDomain: s.firebaseAuthDomain,
+        databaseURL: s.firebaseDatabaseURL
+      });
+    }
+    S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseDatabaseURL})`);
+    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    window.App.render();
+    window.UI.toast("تم حفظ إعدادات الربط.", "ok");
+  }
+
+  async function pingBridge() {
+    try {
+      const j = await M.bridgeGet({ action: "ping" });
+      if (!j.ok) {
+        window.UI.toast("الجسر رفض الطلب (تحقق من المفتاح).", "err");
+      } else if (j.deploymentId !== window.AT_CONFIG.bridgeDeploymentId) {
+        window.UI.toast("الجسر يعمل لكن نسخة النشر مختلفة؛ أعد نشر apps-script/Code.gs على المعرّف المعتمد.", "warn");
+      } else {
+        window.UI.toast(`الجسر يعمل بنجاح — الوسم: ${j.processedLabel || "ATDZ_PROCESSED"} | البريد: ${j.central || "؟"}`, "ok");
+      }
+    } catch {
+      window.UI.toast("تعذّر الوصول إلى الجسر. تحقق من رابط النشر في Apps Script.", "err");
+    }
+  }
+
+  async function testMail() {
+    const s = P.getSettings();
+    const r = await M.bridgePost({
+      type: "TEST",
+      to: s.centralEmail,
+      subject: "[AssociaTech-DZ] رسالة اختبار الربط",
+      body: `أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
+    });
+    window.UI.toast(
+      r.ok && r.confirmed ? "أُرسلت الرسالة التجريبية وتأكد استلامها من الجسر." : `فشل الإرسال عبر الجسر (${r.error || "غير مؤكد"}).`,
+      r.ok && r.confirmed ? "ok" : "err"
+    );
+  }
+
+  function exportLogs() {
+    const rows = window.state.auditLogs.filter(l => window.App.isNat() || l.wilaya === window.currentUser.wilaya);
+    const csv = "\ufeff" + [
+      "الوقت,الولاية,المنفذ,الإجراء,حساس,التفاصيل",
+      ...rows.map(l => [l.timestamp, l.wilaya, l.actor, l.action, l.sensitive ? "نعم" : "لا", U.maskSensitiveText(l.details)].map(x => `"${String(x || "").replace(/"/g, '""')}"`).join(","))
+    ].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `associatech-audit-${U.today()}.csv`;
+    a.click();
+  }
+
+  return {
+    PAGES,
+    setSettingsTab: t => { settingsTab = t; window.App.render(); },
+    toggleSensitiveLogs: () => { logsSensitiveOnly = !logsSensitiveOnly; window.App.render(); },
+    saveGeneralSettings,
+    savePermissionsMatrix,
+    resetPermissionsMatrix,
+    saveBridgeSettings,
+    pingBridge,
+    testMail,
+    exportLogs
+  };
+})();

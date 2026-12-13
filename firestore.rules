@@ -1,0 +1,3 @@
+// Firestore is not currently used by this application. Structured records sync through
+// Firebase Realtime Database; publish database.rules.json in the configured RTDB project.
+// Binary attachments are stored in Google Drive, not in Firestore or RTDB records.
