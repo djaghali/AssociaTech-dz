@@ -6,7 +6,7 @@ window.AT_CONFIG = {
     databaseURL: "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/"
   },
   bridgeUrl: "https://script.google.com/macros/s/AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK/exec",
-  driveSyncUrl: "",
+  driveSyncUrl: "https://script.google.com/macros/s/AKfycbyFbMNaiQDbCSaRtghlB-6mIYcSHxMGorUpJgnGZUnT0DimN4pTjh1l7xyT-FRQmhcVCA/exec",
   bridgeKey: "ATDZ-2026-SECRET",
   centralEmail: "djaghalifateh@gmail.com",
   testMailRouting: {

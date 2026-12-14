@@ -123,6 +123,7 @@ window.AT_PERMS = (() => {
     };
     const previousIntegrations = {
       bridgeUrl: "https://script.google.com/macros/s/AKfycbzS58QUlL4boVFNPj9B6np9FaaB9G6P7CCPW5_gX6xDlA-V2hJ18pmjdS1PV90Zo38/exec",
+      driveSyncUrl: "",
       centralEmail: "billallouaar81@gmail.com",
       firebaseProjectId: "associatech-web",
       firebaseAuthDomain: "associatech-web.firebaseapp.com",
