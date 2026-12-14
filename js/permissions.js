@@ -70,8 +70,8 @@ window.AT_PERMS = (() => {
 
     "cand.submit": ["ADMIN-ALL", "DJS-BUREAU"],
     "cand.decide": ["ADMIN-ALL", "DJS-BUREAU"],
-    "cand.refer_appeal": ["ADMIN-ALL", "DJS-BUREAU"],
-    "appeal.register": ["ADMIN-ALL", "DJS-BUREAU"],
+    "cand.refer_appeal": ["ADMIN-ALL", "DJS-BUREAU", "CLUB"],
+    "appeal.register": ["ADMIN-ALL", "DJS-BUREAU", "CLUB"],
     "appeal.decide": ["ADMIN-ALL", "DJS-DIRECTOR"],
 
     "pv.accredit": ["ADMIN-ALL", "INSPECTION"],

@@ -767,6 +767,22 @@ window.AT_SYNC = (() => {
     window.UI?.toast?.(msg, fsOk && mailRes.succeeded === mailRes.total ? "ok" : "warn");
   }
 
+  async function clearCloudDemoData() {
+    if (!window.FB) return false;
+    const removals = [
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.clubs)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.dossiers)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.governance)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.files)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.archive)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.audit)),
+      window.FB.remove(window.FB.ref(window.FB.db, COLS.fieldReports)),
+      window.FB.remove(window.FB.stateRef)
+    ];
+    await Promise.all(removals);
+    return true;
+  }
+
   function openSyncQueueModal() {
     const queue = window.AT_STATE.getSyncQueue();
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
@@ -815,6 +831,7 @@ window.AT_SYNC = (() => {
     onSessionOpened,
     startRealtime,
     retrySyncQueue,
+    clearCloudDemoData,
     openSyncQueueModal
   };
 })();

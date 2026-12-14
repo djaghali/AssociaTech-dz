@@ -46,7 +46,9 @@ window.AT_CONST = {
     "MJS-ADMIN": { label: "الإدارة المركزية لوزارة الرياضة", scope: "NATIONAL", readOnly: false },
     "DJS-DIRECTOR": { label: "مدير الشباب والرياضة", scope: "WILAYA", readOnly: false },
     "DJS-BUREAU": { label: "مكتب الجمعيات", scope: "WILAYA", readOnly: false },
-    "INSPECTION": { label: "المفتشية", scope: "WILAYA", readOnly: false }
+    "INSPECTION": { label: "المفتشية", scope: "WILAYA", readOnly: false },
+    "CLUB": { label: "الجمعية الرياضية", scope: "CLUB", readOnly: false },
+    "REP": { label: "ممثل المديرية", scope: "WILAYA", readOnly: false }
   },
   ENTITY_TYPES: {
     DIRECTORATE: { label: "مدير الشباب والرياضة", role: "DJS-DIRECTOR", prefix: "DIR" },

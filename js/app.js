@@ -148,7 +148,15 @@ window.App = (() => {
     if (e) e.preventDefault();
     if (!window.state || !Array.isArray(window.state.accounts)) window.state = S.loadLocal();
     const c = U.$("loginPass").value.trim().toUpperCase();
-    const acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
+    let acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
+    if (!acc) {
+      const club = window.state.associations?.find(a => String(a.accessCode || "").trim().toUpperCase() === c);
+      if (club) acc = { username: club.id, code: club.accessCode, role: "CLUB", wilaya: club.wilaya, assocId: club.id, name: club.name };
+    }
+    if (!acc) {
+      const rep = window.state.representatives?.find(r => String(r.accessCode || "").trim().toUpperCase() === c && r.status === "APPROVED");
+      if (rep) acc = { username: rep.id, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, entityId: rep.id, name: rep.fullName };
+    }
     const err = U.$("loginError");
     if (!acc) {
       err.textContent = "رمز الدخول غير صحيح أو غير مخوّل للولوج إلى هذه البوابة.";
@@ -219,8 +227,10 @@ window.App = (() => {
   }
 
   async function resetDemo() {
-    if (!confirm("سيتم استبدال كل البيانات بالبيانات التجريبية الأولية. متابعة؟")) return;
-    window.state = S.normalize(window.AT_SEED.build());
+    if (!confirm("سيتم حذف البيانات التجريبية السابقة وتنزيل النموذج التجريبي المبسط لولاية أم البواقي. متابعة؟")) return;
+    window.state = S.normalize(window.AT_SEED.build("MODEL_1"));
+    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: "MODEL_1", demoModelLabel: "نموذج ولاية أم البواقي المبسط" };
+    if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
     if (window.state.settings) {
       window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
       window.state.settings.firebaseDatabaseURL = window.state.settings.firebaseDatabaseURL || DEFAULT_FB_DB_URL;

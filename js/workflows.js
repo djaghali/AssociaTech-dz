@@ -894,29 +894,39 @@ window.AT_FLOWS = (() => {
 
   async function referCandAsAppeal(id) {
     return runGuarded(`referCandAsAppeal:${id}`, async () => {
-      if (!P.hasPerm("cand.refer_appeal")) return window.UI.toast("غير مخوّل لإحالة الملفات كطعون.", "err");
+      if (!P.hasPerm("appeal.register") && !P.hasPerm("cand.refer_appeal")) {
+        return window.UI.toast("غير مخوّل بتقديم طعن في الترشح.", "err");
+      }
       const c = window.state.candidates.find(x => x.id === id);
       if (!c) return;
       const v = await window.UI.formModal({
-        title: `إحالة ترشح مرفوض كطعن — ${c.name}`,
-        desc: "يُحال الطعن حصرياً إلى مدير الشباب والرياضة للبت فيه. إذا كانت الجمعية انتخابية فسيُفعّل القفل التلقائي.",
-        ok: "إحالة لمدير الشباب والرياضة",
+        title: `تقديم طعن في رفض الترشح — ${c.name}`,
+        desc: "يُرحّل الترشح المرفوض مباشرة إلى جدول الطعون ويُحال للطعن الإداري للمدير. إرفاق ملف غير إلزامي.",
+        ok: "تقديم الطعن وإحالته للمدير",
         fields: [
-          { id: "email", label: "البريد الإلكتروني للمعني (للتبليغ)", type: "email", required: true },
-          { id: "subj", label: "مبررات الطعن المحالة", type: "textarea", value: `طعن في رفض الترشح لمنصب ${c.position}. سبب الرفض السابق: ${c.decisionNote}`, required: true }
+          { id: "email", label: "البريد الإلكتروني للمعني", type: "email", value: "appeal@model.dz", required: true },
+          { id: "subj", label: "مبررات الطعن", type: "textarea", value: `طعن في رفض الترشح لمنصب ${c.position}. سبب الرفض السابق: ${c.decisionNote}`, required: true },
+          { id: "f", label: "مرفق اختياري", type: "file" }
         ]
       });
       if (!v) return;
+      let fileId = "";
+      if (v.f) {
+        const up = await M.uploadCore(v.f, { subject: `طعن ترشح — ${c.name}`, category: "طعن", toKey: "central", assocId: c.assocId, dossierId: c.dossierId });
+        if (up === false) return;
+        fileId = up?.id || "";
+      }
       window.state.appeals.push({
         id: U.uid("APP"), wilaya: c.wilaya, dossierId: c.dossierId, assocId: c.assocId, assocName: c.assocName,
         appellant: c.name, nin: c.nin, email: v.email, appealType: "CANDIDACY", position: c.position,
-        subject: v.subj, status: "PENDING", decisionNote: "", createdAt: U.today()
+        subject: v.subj, status: "PENDING", decisionNote: "", fileId, source: "CANDIDACY_APPEAL", createdAt: U.today()
       });
+      window.state.candidates = window.state.candidates.filter(candidate => candidate.id !== c.id);
       S.notify("إحالة طعن جديد للمدير", `طعن ${c.name} (${c.assocName}) قيد الانتظار`, c.wilaya);
-      S.logAudit("إحالة ترشح مرفوض كطعن", `${c.name} — ${c.assocName}`, c.wilaya);
-      await S.saveState({ clubId: c.assocId, audit: true });
+      S.logAudit("تقديم طعن ونقل الترشح المرفوض", `${c.name} — ${c.assocName}`, c.wilaya);
+      await S.saveState({ clubId: c.assocId, dossierId: c.dossierId, files: Boolean(fileId), audit: true });
       window.App.render();
-      window.UI.toast("أُحيل الملف كطعن إلى مدير الشباب والرياضة.", "ok");
+      window.UI.toast("نُقل الترشح إلى جدول الطعون وأُحيل مباشرة إلى المدير.", "ok");
     });
   }
 
@@ -1003,6 +1013,7 @@ window.AT_FLOWS = (() => {
             });
           }
         }
+        window.state.appeals = window.state.appeals.filter(appeal => appeal.id !== p.id);
       }
 
       const stillLocked = S.hasPendingAgeAppeal(p.assocId, p.dossierId);
@@ -1805,15 +1816,26 @@ window.AT_FLOWS = (() => {
     refreshNoticeRecipients();
   }
 
-  async function installDemoModel() {
+  async function installDemoModel(modelId) {
     return runGuarded("installDemoModel", async () => {
       if (!P.hasPerm("settings.manage")) return window.UI.toast("تحميل النموذج التجريبي الموسع من صلاحية الإدارة المركزية.", "err");
-      const v = await window.UI.formModal({
-        title: "تحميل نموذج التجربة الموسع",
-        desc: "سيُحفظ الوضع الحالي كنسخة احتياطية محلية قبل تحميل نموذج جديد يضم الولايات الـ69، جمعيات متعددة، ممثلين، محاضر مؤجلة ومحاضر عدم نصاب وترشحات وطعون. سيحل النموذج التجريبي محل البيانات الحالية في مساحة العمل.",
-        ok: "حفظ النسخة وتحميل النموذج",
-        fields: [{ id: "confirm", label: "التأكيد", type: "checkbox", checkLabel: "أوافق على استبدال بيانات مساحة العمل بالنموذج التجريبي الموسع", value: false }]
-      });
+      const models = window.AT_SEED?.DEMO_MODELS || {};
+      if (!modelId) {
+        const v = await window.UI.formModal({
+          title: "اختيار نموذج التجربة",
+          desc: "سيُحفظ الوضع الحالي كنسخة احتياطية، ثم يُحذف كل النموذج السابق من المساحة المحلية والسحابة ويُنشأ النموذج المختار فقط.",
+          ok: "تحميل النموذج المختار",
+          fields: [
+            { id: "model", label: "النموذج", type: "select", required: true, value: "MODEL_1", options: Object.entries(models).map(([id, model]) => [id, `${model.label} — ${model.description}`]) },
+            { id: "confirm", label: "التأكيد", type: "checkbox", checkLabel: "أوافق على حذف النموذج السابق واستبداله بالنموذج المختار", value: false }
+          ]
+        });
+        if (!v?.confirm) return;
+        modelId = v.model;
+      }
+      if (!models[modelId]) return window.UI.toast("النموذج المختار غير معروف.", "err");
+      const model = models[modelId];
+      const v = modelId ? { confirm: true } : null;
       if (!v?.confirm) return;
       const localKey = window.AT_CONFIG?.localKey || DEFAULT_LOCAL_KEY;
       const backupKey = `${localKey}_backup_${Date.now()}`;
@@ -1822,11 +1844,12 @@ window.AT_FLOWS = (() => {
       } catch {
         return window.UI.toast("تعذر حفظ نسخة احتياطية محلية من البيانات الحالية؛ لم يتم تحميل النموذج.", "err");
       }
-      window.state = window.AT_SEED.build();
-      window.state.meta = { ...window.state.meta, demoModel: true, createdAt: U.nowStr(), backupKey };
+      window.state = window.AT_SEED.normalize(window.AT_SEED.build(modelId));
+      window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, createdAt: U.nowStr(), backupKey };
+      if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
       await S.saveState({ governance: true, archive: true, files: true, audit: true });
       window.App.render();
-      window.UI.toast(`تم تحميل النموذج التجريبي الموسع وحفظ نسخة سابقة باسم ${backupKey}.`, "ok");
+      window.UI.toast(`تم حذف النموذج السابق وتحميل «${model.label}» وحفظ نسخة احتياطية.`, "ok");
     });
   }
 

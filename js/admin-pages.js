@@ -16,6 +16,14 @@ window.AT_ADMIN_PAGES = (() => {
   function renderGeneralSettingsTab(s) {
     return `
       <div class="panel">
+        <h3>نماذج التجربة المتدرجة</h3>
+        <div class="alert alert-info">اختيار نموذج ينشئ بيانات اصطناعية فقط ويحذف النموذج التجريبي السابق من المساحة المحلية والسحابة قبل إنشاء البديل.</div>
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار نموذج تجريبي</button>
+          ${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة النسخة السابقة</button>` : ""}
+        </div>
+      </div>
+      <div class="panel">
         <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
         <form onsubmit="AT_ADMIN_PAGES.saveGeneralSettings(event)">
           <div class="grid2">

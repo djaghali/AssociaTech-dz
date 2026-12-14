@@ -9,6 +9,207 @@ window.AT_SEED = (() => {
   const genCode = p => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
   const today = () => new Date().toISOString().slice(0, 10);
 
+  const DEMO_MODELS = {
+    MODEL_1: { label: "نموذج ولاية أم البواقي المبسط", description: "ولاية واحدة — تسجيل ممثلي المديرية وأعضاء الجمعيات.", wilayaLimit: 1 },
+    MODEL_2: { label: "نموذج أم البواقي الموسع للجمعيات العامة", description: "نفس الولاية — سير الجمعيات العامة والاستدعاءات والمحاضر والطعون.", wilayaLimit: 1 },
+    MODEL_3: { label: "نموذج العشرة ولايات وتضارب المصالح", description: "10 ولايات — ترشيحات، طعون، حالات AGE وتعدد العهدات.", wilayaLimit: 10 },
+    MODEL_4: { label: "نموذج ثلاثين ولاية", description: "30 ولاية — تغطية تشغيلية واسعة مع حالات متدرجة.", wilayaLimit: 30 },
+    MODEL_5: { label: "النموذج الوطني الشامل 69 ولاية", description: "كل الولايات — جمعيات وممثلون ومحاضر وترشيحات وطعون.", wilayaLimit: 69 }
+  };
+
+  function buildDemoModel(modelId) {
+    const model = DEMO_MODELS[modelId] || DEMO_MODELS.MODEL_1;
+    const allLabels = Array.from(new Set([
+      ...(window.AT_CONST?.DZ_WILAYAS_58 || []),
+      ...(window.AT_CONST?.DZ_WILAYAS_EXTENDED || [])
+    ]));
+    const selectedLabels = allLabels.filter(label => String(label).startsWith("04 "))
+      .concat(allLabels.filter(label => !String(label).startsWith("04 ")))
+      .slice(0, model.wilayaLimit);
+    const wilayas = selectedLabels.map(label => [String(label).slice(0, 2), String(label).slice(3)]);
+    if (!wilayas.length) wilayas.push(["04", "أم البواقي"]);
+    if (model.wilayaLimit === 1 && wilayas[0][0] !== "04") wilayas.splice(0, wilayas.length, ["04", "أم البواقي"]);
+
+    const S = {
+      accounts: [
+        { username: "admin", code: "ADMIN-2026", role: "ADMIN-ALL", wilaya: "00", name: "الاختبار الشامل" },
+        { username: "MJS-MINISTER", code: "MIN-2026-9999", role: "MJS-MINISTER", wilaya: "00", name: "رقابة وطنية" },
+        { username: "MJS-ADMIN", code: "MJS-2026-1111", role: "MJS-ADMIN", wilaya: "00", name: "الإدارة المركزية" }
+      ],
+      entities: [],
+      directorates: [],
+      associations: [],
+      dossiers: [],
+      candidates: [],
+      appeals: [],
+      results: [],
+      archive: [],
+      representatives: [],
+      inboxAttachments: [],
+      files: [],
+      notifications: [],
+      auditLogs: [],
+      pendingQueue: [],
+      settings: buildDefaultSettings(),
+      permissions: window.AT_PERMS?.cloneDefaults ? window.AT_PERMS.cloneDefaults() : {},
+      meta: {
+        rev: 1,
+        updatedAt: new Date().toISOString(),
+        originDevice: "demo-model",
+        projectId: "associatech-dz-djf",
+        databaseURL: "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/",
+        demoModel: modelId,
+        demoModelLabel: model.label
+      },
+      sessionDirty: { clubs: false, dossiers: false, governance: false, files: false, archive: false, audit: false, count: 0, deletedClubs: [], wilayas: [] }
+    };
+
+    const addEntity = (type, wilaya, name, username, code) => {
+      const role = window.AT_CONST?.ENTITY_TYPES?.[type]?.role || type;
+      const id = `ENT-${type}-${wilaya}-${modelId}`;
+      S.entities.push({ id, type, wilaya, name, email: `model.${modelId.toLowerCase()}.${wilaya}@example.dz`, username, code, active: true, createdAt: today() });
+      S.accounts.push({ username, code, role, wilaya, name, entityId: id });
+    };
+
+    wilayas.forEach(([w, name], wilayaIndex) => {
+      S.directorates.push({ id: `DIR-${modelId}-${w}`, wilaya: w, name, email: `model.${modelId.toLowerCase()}.${w}@example.dz` });
+      addEntity("DIRECTORATE", w, `مديرية/${w}`, `DIR-${modelId}-${w}`, `DIR-${w}-7777`);
+      addEntity("BUREAU", w, `مكتب الجمعيات/${w}`, `DJS-${modelId}-${w}`, `DJS-${w}-8821`);
+      addEntity("INSPECTION", w, `مفتشية/${w}`, `INS-${modelId}-${w}`, `INS-${w}-5555`);
+
+      S.representatives.push({
+        id: `REP-${modelId}-${w}-01`,
+        fullName: `ممثل/${w}/01`,
+        email: `rep.${modelId.toLowerCase()}.${w}@example.dz`,
+        wilaya: w,
+        status: "APPROVED",
+        accessCode: `REP-${w}-MODEL`,
+        createdAt: today()
+      });
+      if (model.wilayaLimit >= 3) {
+        S.representatives.push({
+          id: `REP-${modelId}-${w}-02`,
+          fullName: `ممثل/${w}/02`,
+          email: `rep2.${modelId.toLowerCase()}.${w}@example.dz`,
+          wilaya: w,
+          status: wilayaIndex % 2 ? "PENDING" : "APPROVED",
+          accessCode: `REP-${w}-02`,
+          createdAt: today()
+        });
+      }
+
+      const associationCount = modelId === "MODEL_1" ? 2 : modelId === "MODEL_2" ? 3 : modelId === "MODEL_3" ? 4 : modelId === "MODEL_4" ? 5 : 3;
+      for (let c = 1; c <= associationCount; c++) {
+        const assocId = `ASS-${modelId}-${w}-${String(c).padStart(2, "0")}`;
+        const assocName = `ASS/${w}/${String(c).padStart(2, "0")}`;
+        const status = c % 5 === 0 ? "معاقبة" : c % 4 === 0 ? "متوقفة" : "نشطة";
+        S.associations.push({
+          id: assocId,
+          wilaya: w,
+          name: assocName,
+          level: c % 3 === 0 ? "رابطة" : c % 2 === 0 ? "ولائية" : "بلدية",
+          accreditation: `${w}/MODEL/${modelId}/${String(c).padStart(2, "0")}`,
+          accessCode: `CLB-${w}-${modelId}-${String(c).padStart(2, "0")}`,
+          email: `association.${modelId.toLowerCase()}.${w}.${String(c).padStart(2, "0")}@example.dz`,
+          status,
+          driveAttachments: []
+        });
+
+        const memberCount = modelId === "MODEL_1" ? 5 : 8;
+        const members = Array.from({ length: memberCount }, (_, i) => ({
+          name: `عضو/${assocName}/${String(i + 1).padStart(2, "0")}`,
+          nin: `198${w}${String(wilayaIndex + 1).padStart(2, "0")}${String(c).padStart(2, "0")}${String(i + 1).padStart(8, "0")}`.slice(0, 18),
+          category: i < 3 ? "EXECUTIVE" : i === memberCount - 1 ? "NON_VOTING" : "GENERAL",
+          position: i === 0 ? "رئيس الجمعية" : i === 1 ? "الأمين العام" : i === 2 ? "أمين المال" : i === memberCount - 1 ? "ممثل الأنصار" : "عضو جمعية عامة",
+          paid: i !== 4
+        }));
+
+        if (modelId !== "MODEL_1") {
+          const dossierId = `DOS-${assocId}`;
+          const type = c === 1 && modelId !== "MODEL_4" ? "AGE" : c % 2 ? "AGO" : "AGEx";
+          const dossierStatus = modelId === "MODEL_2" && c === 1 ? "APPROVED"
+            : modelId === "MODEL_3" && c === 2 ? "HELD"
+            : modelId === "MODEL_4" && c === 3 ? "POSTPONED"
+            : c === 1 && modelId === "MODEL_5" ? "HELD"
+            : "PENDING";
+          S.dossiers.push({
+            id: dossierId,
+            wilaya: w,
+            assocId,
+            assocName,
+            type,
+            status: dossierStatus,
+            submittedAt: `2026-12-${String(5 + c).padStart(2, "0")}`,
+            time: "16:00",
+            place: `قاعة/${w}/${String(c).padStart(2, "0")}`,
+            members,
+            repId: `REP-${modelId}-${w}-01`,
+            repName: `ممثل/${w}/01`,
+            source: "MODEL",
+            agenda: type === "AGE" ? ["انتخاب المكتب التنفيذي", "التصديق على الحسابات"] : ["التقرير الأدبي", "التقرير المالي"],
+            initialInviteSent: dossierStatus !== "PENDING"
+          });
+        } else {
+          // النموذج المبسط يركّز على التسجيل والأعضاء دون فتح جلسات وهمية متتابعة.
+          S.associations.find(a => a.id === assocId).members = members;
+        }
+
+        if (model.wilayaLimit >= 3 && c <= 2) {
+          const candidateId = `CND-${modelId}-${w}-${String(c).padStart(2, "0")}`;
+          const candidateStatus = c === 1 ? "PENDING" : "REJECTED";
+          S.candidates.push({
+            id: candidateId,
+            wilaya: w,
+            dossierId: modelId !== "MODEL_1" ? `DOS-${assocId}` : "",
+            assocId,
+            assocName,
+            name: `مترشح/${assocName}/${String(c).padStart(2, "0")}`,
+            nin: `198${w}${String(c).padStart(14, "0")}`.slice(0, 18),
+            position: c === 1 ? "رئيس الجمعية" : "الأمين العام",
+            status: candidateStatus,
+            decisionNote: candidateStatus === "REJECTED" ? "نماذج اختبار: ملف ناقص بصيغة التجربة." : "",
+            source: "MODEL",
+            fileId: ""
+          });
+        }
+
+        if (model.wilayaLimit >= 10 && c === 1) {
+          S.appeals.push({
+            id: `APP-${modelId}-${w}-${String(c).padStart(2, "0")}`,
+            wilaya: w,
+            dossierId: `DOS-${assocId}`,
+            assocId,
+            assocName,
+            appellant: `طاعن/${assocName}/01`,
+            nin: `199${w}${String(c).padStart(14, "0")}`.slice(0, 18),
+            email: `appeal.${modelId.toLowerCase()}.${w}@example.dz`,
+            appealType: "CANDIDACY",
+            position: "رئيس الجمعية",
+            subject: "طعن تجريبي في ترشح مرفوض لاختبار الإحالة والبت",
+            status: "PENDING",
+            decisionNote: "",
+            createdAt: today(),
+            source: "MODEL"
+          });
+        }
+      }
+    });
+
+    if (model.wilayaLimit >= 3) {
+      const conflictAssoc = S.associations.find(a => a.wilaya === "04") || S.associations[0];
+      if (conflictAssoc) {
+        const dossier = S.dossiers.find(d => d.assocId === conflictAssoc.id);
+        if (dossier && dossier.members?.[0]) dossier.members[0].nin = "19850401000123456";
+        S.associations.filter(a => a.wilaya === "04").slice(1).forEach((a, index) => {
+          if (!S.dossiers.find(d => d.assocId === a.id)?.members?.[0]) return;
+          S.dossiers.find(d => d.assocId === a.id).members[0].nin = "19850401000123456";
+        });
+      }
+    }
+
+    return S;
+  }
+
   function buildDefaultSettings() {
     const base = window.AT_PERMS?.DEFAULT_SETTINGS || {};
     return {
@@ -32,7 +233,8 @@ window.AT_SEED = (() => {
     };
   }
 
-  function build() {
+  function build(modelId = "MODEL_1") {
+    if (DEMO_MODELS[modelId]) return buildDemoModel(modelId);
     const S = {
       accounts: [],
       entities: [],
@@ -392,5 +594,5 @@ window.AT_SEED = (() => {
     return S;
   }
 
-  return { build };
+  return { build, DEMO_MODELS };
 })();

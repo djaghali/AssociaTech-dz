@@ -360,7 +360,7 @@ window.AT_PAGES = (() => {
       };
 
       const demoActions = P.hasPerm("settings.manage")
-        ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> تحميل نموذج تجربة موسع</button>${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة البيانات السابقة</button>` : ""}`
+        ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار أحد نماذج التجربة الخمسة</button>${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة البيانات السابقة</button>` : ""}`
         : "";
       return window.UI.head("نظرة عامة", `النطاق المعروض: ${useNational ? "المستوى الوطني" : "المستوى الولائي"} — الجهة: ${U.roleLabel(window.App.role(), window.currentUser?.wilaya)}`, demoActions)
         + dirSplitter
@@ -502,7 +502,7 @@ window.AT_PAGES = (() => {
             ${c.fileId ? `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(c.fileId)}')">الملف</button>` : ""}
             ${needsReview && P.hasPerm("cand.decide") ? `<button type="button" class="btn btn-sm btn-warn" onclick="AT_MAIL.verifyInboundEntry('CAND','${U.esc(c.id)}')">تأكيد البيانات</button>` : ""}
             ${P.hasPerm("cand.decide") && c.status === "PENDING" ? `<button type="button" class="btn btn-sm btn-primary" onclick="AT_FLOWS.decideCand('${U.esc(c.id)}',true)">قبول</button><button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.decideCand('${U.esc(c.id)}',false)">رفض مسبب</button>` : ""}
-            ${P.hasPerm("cand.refer_appeal") && c.status === "REJECTED" ? `<button type="button" class="btn btn-sm btn-warn" onclick="AT_FLOWS.referCandAsAppeal('${U.esc(c.id)}')">إحالة كطعن للمدير</button>` : ""}
+            ${P.hasPerm("cand.refer_appeal") && c.status === "REJECTED" ? `<button type="button" class="btn btn-sm btn-warn" onclick="AT_FLOWS.referCandAsAppeal('${U.esc(c.id)}')">تقديم طعن</button>` : ""}
           </div></td>
         </tr>`;
       });
