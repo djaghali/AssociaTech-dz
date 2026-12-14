@@ -15,12 +15,16 @@ window.AT_MAIL = (() => {
     return window.AT_PERMS?.getSettings?.() || {};
   }
 
+  function routeKindFor(target) {
+    return target?.routeKind || (target?.grade || target?.fullName ? "representative" : target?.accessCode?.startsWith("CLB") || String(target?.id || "").startsWith("club-") ? "association" : "");
+  }
+
   function effectiveMail(target) {
     const s = settings();
     if (target?.forceEmail && target?.email) return target.email;
     const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
     if (test?.enabled) {
-      const kind = target?.routeKind || (target?.grade || target?.fullName ? "representative" : target?.accessCode?.startsWith("CLB") || String(target?.id || "").startsWith("club-") ? "association" : "");
+      const kind = routeKindFor(target);
       if (kind && test[kind]) return test[kind];
     }
     return (s.mailMode === "perEntity" && target?.email)
@@ -72,9 +76,12 @@ window.AT_MAIL = (() => {
 
   function sendMail(subject, body, target, type = "NOTICE") {
     const to = effectiveMail(target);
+    const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
     return bridgePost({
       type,
       to,
+      routeKind: target?.forceEmail ? "" : routeKindFor(target),
+      testRouting: test.enabled === true && !target?.forceEmail,
       subject: `[AssociaTech-DZ] ${subject}`,
       body
     }).then(res => {

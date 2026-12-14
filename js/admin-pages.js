@@ -392,17 +392,22 @@ window.AT_ADMIN_PAGES = (() => {
   }
 
   async function testMail() {
-    const s = P.getSettings();
-    const targetEmail = s.centralEmail || DEFAULT_CENTRAL_EMAIL;
-    const r = await M.bridgePost({
+    const routes = Object.entries(window.AT_CONFIG.testMailRouting)
+      .filter(([kind, email]) => kind !== "enabled" && typeof email === "string");
+    const results = await Promise.all(routes.map(([kind, email]) => M.bridgePost({
       type: "TEST",
-      to: targetEmail,
-      subject: "[AssociaTech-DZ] رسالة اختبار الربط",
-      body: `أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
-    });
+      to: email,
+      routeKind: kind,
+      testRouting: true,
+      subject: `[AssociaTech-DZ] اختبار توجيه البريد — ${kind}`,
+      body: `رسالة اختبار لفئة ${kind}، أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
+    })));
+    const succeeded = results.filter(result => result.ok && result.confirmed).length;
     window.UI.toast(
-      r.ok && r.confirmed ? "أُرسلت الرسالة التجريبية وتأكد استلامها من الجسر." : `فشل الإرسال عبر الجسر (${r.error || "غير مؤكد"}).`,
-      r.ok && r.confirmed ? "ok" : "err"
+      succeeded === routes.length
+        ? `تم تأكيد إرسال رسائل الاختبار للفئات الأربع (${succeeded}/${routes.length}).`
+        : `تأكد إرسال ${succeeded}/${routes.length} رسائل اختبار؛ راجع إعدادات الجسر للفئات المتبقية.`,
+      succeeded === routes.length ? "ok" : "err"
     );
   }
 

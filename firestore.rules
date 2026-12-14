@@ -1,3 +1,4 @@
-// تم إلغاء استخدام Firestore بالكامل وتحويل المزامنة والربط حصرياً إلى Firebase Realtime Database.
-// القواعد المعتمدة حالياً موجودة في ملف database.rules.json
+// Firestore غير مستخدم حالياً؛ تعتمد المنصة Firebase Realtime Database.
+// القواعد المعتمدة موجودة في database.rules.json.
+// Project: associatech-dz-djf
 // URL: https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/

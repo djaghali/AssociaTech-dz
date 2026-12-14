@@ -112,7 +112,7 @@ window.AT_PERMS = (() => {
 
   function getSettings() {
     const saved = window.state?.settings || {};
-    return {
+    const settings = {
       ...DEFAULT_SETTINGS,
       ...saved,
       centralEmail: saved.centralEmail || DEFAULT_SETTINGS.centralEmail,
@@ -120,6 +120,17 @@ window.AT_PERMS = (() => {
       firebaseAuthDomain: saved.firebaseAuthDomain || DEFAULT_SETTINGS.firebaseAuthDomain,
       firebaseDatabaseURL: saved.firebaseDatabaseURL || DEFAULT_SETTINGS.firebaseDatabaseURL
     };
+    const previousIntegrations = {
+      bridgeUrl: "https://script.google.com/macros/s/AKfycbzS58QUlL4boVFNPj9B6np9FaaB9G6P7CCPW5_gX6xDlA-V2hJ18pmjdS1PV90Zo38/exec",
+      centralEmail: "billallouaar81@gmail.com",
+      firebaseProjectId: "associatech-web",
+      firebaseAuthDomain: "associatech-web.firebaseapp.com",
+      firebaseDatabaseURL: "https://associatech-web-default-rtdb.europe-west1.firebasedatabase.app/"
+    };
+    Object.entries(previousIntegrations).forEach(([key, oldValue]) => {
+      if (settings[key] === oldValue) settings[key] = DEFAULT_SETTINGS[key];
+    });
+    return settings;
   }
 
   function getPermissionsMatrix() {

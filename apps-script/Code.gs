@@ -7,6 +7,13 @@
 const PROJECT_ID = "associatech-dz-djf";
 const RTDB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
 const BRIDGE_KEY = "ATDZ-2026-SECRET";
+const CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+const TEST_MAIL_ROUTING = {
+  central: "djaghalifateh@gmail.com",
+  representative: "billallouaar81@gmail.com",
+  association: "champdetirainmlila@gmail.com",
+  members: "popip0001000@gmail.com"
+};
 const DRIVE_FOLDER_NAME = "AssociaTech-DZ-Files";
 const PROCESSED_LABEL = "ATDZ_PROCESSED";
 const PROCESSED_PROP_KEY = "ATDZ_PROCESSED_MSG_IDS";
@@ -114,17 +121,11 @@ function doGet(e) {
 
   const action = String(p.action || "ping");
   if (action === "ping") {
-    let centralEmail = "configured";
-    try {
-      centralEmail = Session.getActiveUser().getEmail() || "configured";
-    } catch (err) {
-      centralEmail = "configured";
-    }
     return jsonOut_({
       ok: true,
       projectId: PROJECT_ID,
       databaseURL: RTDB_URL,
-      central: centralEmail,
+      central: CENTRAL_EMAIL,
       processedLabel: PROCESSED_LABEL,
       time: new Date().toISOString()
     });
@@ -255,9 +256,13 @@ function doPost(e) {
         }
       }
 
-      const recipients = Array.isArray(data.to)
-        ? data.to.map(function(x) { return String(x || "").trim(); }).filter(Boolean).join(",")
-        : String(data.to || "").trim();
+      const routedRecipient = data.testRouting === true
+        && Object.prototype.hasOwnProperty.call(TEST_MAIL_ROUTING, data.routeKind)
+        ? TEST_MAIL_ROUTING[data.routeKind]
+        : (data.to || CENTRAL_EMAIL);
+      const recipients = Array.isArray(routedRecipient)
+        ? routedRecipient.map(function(x) { return String(x || "").trim(); }).filter(Boolean).join(",")
+        : String(routedRecipient || "").trim();
 
       let finalBody = String(data.body || "");
       if (attachedViaDriveLink && driveUrl) {

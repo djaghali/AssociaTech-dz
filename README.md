@@ -5,7 +5,7 @@
 ## هيكل المشروع
 - `index.html`: الهيكل الدلالي وتحميل الوحدات وتهيئة Firebase Realtime Database.
 - `css/styles.css`: منظومة التصميم المتجاوب ودعم الطباعة والتقويم.
-- `js/config.js`: الثوابت الوطنية، الوثائق الست، وأنواع العضوية وعنوان قاعدة البيانات اللحظية `https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/`.
+- `js/config.js`: الثوابت الوطنية، الوثائق الست، وأنواع العضوية وإعدادات Firebase Realtime Database (`associatech-dz-djf`).
 - `js/permissions.js`: **محرك الصلاحيات والإعدادات الديناميكي** (قابل للتعديل من واجهة الإدارة المركزية وحفظه في Realtime Database).
 - `js/seed.js`: بيانات تجريبية أولية لاختبار كل الأدوار والحالات (بما فيها قفل الطعن الانتخابي ورصد تعدد العهدات).
 - `js/state.js`: حساب النصاب القانوني (`⌈2/3⌉` باستثناء الحاضرين دون تصويت)، قفل الجمعية الانتخابية، ورصد تعدد العهدات (`NIN`).
@@ -25,7 +25,7 @@
 
 ## النشر على GitHub Pages وFirebase
 1. ارفع محتويات المشروع إلى مستودع GitHub الخاص بك وفعّل **GitHub Pages** من إعدادات المستودع (Settings -> Pages -> Main branch).
-2. في **Firebase Console → Realtime Database (`https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/`) → Rules**، انسخ المحتوى الموجود في `database.rules.json` وانشره.
-3. انشر `apps-script/Code.gs` كـ **Web App** في Google Apps Script ثم ضع الرابط في تبويب الإعدادات والربط داخل المنصة (أو في `js/config.js`).
+2. في **Firebase Console → Realtime Database (`https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/`) → Rules**، انسخ المحتوى الموجود في `database.rules.json` وانشره. Firestore غير مستخدم حالياً.
+3. انشر `apps-script/Code.gs` كـ **Web App** في Google Apps Script ثم ضع الرابط في تبويب الإعدادات والربط داخل المنصة (أو في `js/config.js`). يستخدم توجيه الاختبار بريداً منفصلاً لكل فئة، بينما تصل الإشعارات المركزية إلى `djaghalifateh@gmail.com`.
 
 > **ملاحظة أمنية للإنتاج الفعلي:** التحقق الحالي برمز الدخول يتم في المتصفح ومناسب لبيانات الاختبار والتظاهر على GitHub. قبل التشغيل الفعلي ببيانات رسمية، يمكن ربط المصادقة بـ **Firebase Authentication** وتقييد قواعد `database.rules.json` بـ `auth != null`.
