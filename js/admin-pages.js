@@ -109,6 +109,7 @@ window.AT_ADMIN_PAGES = (() => {
     const authDomain = s.firebaseAuthDomain || window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN;
     const dbUrl = s.firebaseDatabaseURL || window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL;
     const centralEmail = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
+    const driveSyncUrl = s.driveSyncUrl || window.AT_CONFIG?.driveSyncUrl || "";
 
     return `
       <div class="cards">
@@ -128,6 +129,11 @@ window.AT_ADMIN_PAGES = (() => {
             <div class="form-group">
               <label class="form-label" for="set_bridgeKey">مفتاح الأمان للجسر (Bridge Key)</label>
               <input class="form-input ltr" id="set_bridgeKey" value="${U.esc(s.bridgeKey)}">
+            </div>
+            <div class="form-group grid-span-2">
+              <label class="form-label" for="set_driveSyncUrl">رابط النسخ الاحتياطي المقيّد بحساب المالك (Apps Script)</label>
+              <input class="form-input ltr" id="set_driveSyncUrl" type="url" value="${U.esc(driveSyncUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
+              <div class="small muted">يُضبط بعد نشر مشروع DriveSync منفصلاً مع السماح لحساب المالك فقط.</div>
             </div>
             <div class="form-group">
               <label class="form-label" for="set_centralEmail">البريد الإلكتروني المركزي</label>
@@ -157,6 +163,8 @@ window.AT_ADMIN_PAGES = (() => {
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
             <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
             <button class="btn" type="button" onclick="AT_ADMIN_PAGES.testMail()"><i class="fas fa-envelope"></i> إرسال بريد تجريبي</button>
+            <button class="btn btn-blue" type="button" onclick="AT_DRIVE_SYNC.pushBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-cloud-arrow-up"></i> نسخ احتياطي إلى Drive</button>
+            <button class="btn" type="button" onclick="AT_DRIVE_SYNC.downloadBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-download"></i> تنزيل نسخة Drive</button>
             <button class="btn btn-blue" type="button" onclick="AT_SYNC.pullFromCloudOnStartup()"><i class="fas fa-cloud-arrow-down"></i> سحب من السحابة</button>
             <button class="btn" type="button" onclick="AT_SYNC.flushSessionChanges(true)"><i class="fas fa-cloud-arrow-up"></i> مزامنة شاملة</button>
             <button class="btn btn-warn" type="button" onclick="AT_SYNC.openSyncQueueModal()"><i class="fas fa-list-check"></i> طابور المزامنة</button>
@@ -351,6 +359,7 @@ window.AT_ADMIN_PAGES = (() => {
     const oldProj = s.firebaseProjectId;
     const oldDbUrl = s.firebaseDatabaseURL;
     s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
+    s.driveSyncUrl = U.$("set_driveSyncUrl").value.trim();
     s.bridgeKey = U.$("set_bridgeKey").value.trim();
     s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
     s.mailMode = U.$("set_mailMode").value;

@@ -14,6 +14,7 @@
 - `js/ui-core.js`, `js/workflows.js`, `js/pages.js`, `js/admin-pages.js`, `js/app.js`: مسارات العمل والواجهات.
 - `database.rules.json`: قواعد الأمان والفهارس (`.indexOn`) الخاصة بقاعدة البيانات اللحظية Firebase Realtime Database.
 - `apps-script/Code.gs`: كود جسر البريد الإلكتروني وGoogle Drive جاهز للنشر في Google Apps Script.
+- `apps-script/DriveSync.gs`: واجهة نسخ احتياطي منفصلة إلى Google Drive، محمية بحساب المالك ولا تستبدل بيانات Firebase تلقائياً.
 
 ## رموز الدخول التجريبية
 - `ADMIN-2026` — اختبار شامل (Admin)
@@ -27,5 +28,6 @@
 1. ارفع محتويات المشروع إلى مستودع GitHub الخاص بك وفعّل **GitHub Pages** من إعدادات المستودع (Settings -> Pages -> Main branch).
 2. في **Firebase Console → Realtime Database (`https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/`) → Rules**، انسخ المحتوى الموجود في `database.rules.json` وانشره. Firestore غير مستخدم حالياً.
 3. انشر `apps-script/Code.gs` كـ **Web App** في Google Apps Script ثم ضع الرابط في تبويب الإعدادات والربط داخل المنصة (أو في `js/config.js`). يستخدم توجيه الاختبار بريداً منفصلاً لكل فئة، بينما تصل الإشعارات المركزية إلى `djaghalifateh@gmail.com`.
+4. أنشئ مشروع Apps Script منفصلاً للنسخ الاحتياطي، وانسخ إليه `apps-script/DriveSync.gs`. انشره كتطبيق ويب مع **Execute as: User accessing the web app** و **Who has access: Only myself**، وامنحه أذونات Google Drive. أضف رابط `/exec` الناتج في حقل النسخ الاحتياطي داخل إعدادات الربط. تتيح المنصة إنشاء نسخة Drive وتنزيلها فقط؛ لا تستعيدها تلقائياً إلى Firebase.
 
 > **ملاحظة أمنية للإنتاج الفعلي:** التحقق الحالي برمز الدخول يتم في المتصفح ومناسب لبيانات الاختبار والتظاهر على GitHub. قبل التشغيل الفعلي ببيانات رسمية، يمكن ربط المصادقة بـ **Firebase Authentication** وتقييد قواعد `database.rules.json` بـ `auth != null`.

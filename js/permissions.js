@@ -103,6 +103,7 @@ window.AT_PERMS = (() => {
     enforceSixDocsLock: true,
     enableExtendedWilayas: true,
     bridgeUrl: window.AT_CONFIG?.bridgeUrl || "",
+    driveSyncUrl: window.AT_CONFIG?.driveSyncUrl || "",
     bridgeKey: window.AT_CONFIG?.bridgeKey || "ATDZ-2026-SECRET",
     centralEmail: window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL,
     firebaseProjectId: window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID,
