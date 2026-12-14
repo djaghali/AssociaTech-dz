@@ -33,10 +33,10 @@
         </form>
         <div class="demo">
           <div class="demo-actions">
-            <button class="btn btn-sm btn-blue" type="button" id="toggleDemoBtn" onclick="App.toggleDemoCodes()"><i class="fas fa-key"></i> إظهار أكواد الدخول التجريبية</button>
+            <button class="btn btn-sm btn-blue" type="button" id="toggleDemoBtn" onclick="App.toggleDemoCodes()" aria-expanded="true"><i class="fas fa-eye-slash"></i> إخفاء أكواد الدخول</button>
             <button class="btn btn-sm btn-danger" type="button" onclick="App.resetDemo()"><i class="fas fa-rotate"></i> إعادة تهيئة البيانات</button>
           </div>
-          <div id="demoBox" class="hidden" style="margin-top:10px">
+          <div id="demoBox" style="margin-top:10px">
             <div class="demo-t"><i class="fas fa-hand-pointer"></i> اضغط على أي كود ليُملأ تلقائياً ويتم الدخول فوراً:</div>
             <div id="demoList"></div>
           </div>

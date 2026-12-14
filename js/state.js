@@ -482,4 +482,4 @@ window.AT_STATE = (() => {
     logAudit,
     notify
   };
-}
+})();

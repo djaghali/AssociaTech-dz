@@ -1895,4 +1895,4 @@ window.AT_FLOWS = (() => {
     sendNotice, refreshNoticeRecipients, toggleNoticeRecipient, selectAllNoticeRecipients, changeNoticeCategory, submitNotice,
     installDemoModel, restorePreviousModel
   };
-}
+})();
