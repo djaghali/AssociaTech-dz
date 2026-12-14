@@ -26,7 +26,7 @@
 
 ## النشر على GitHub Pages وFirebase
 1. ارفع محتويات المشروع إلى مستودع GitHub الخاص بك وفعّل **GitHub Pages** من إعدادات المستودع (Settings -> Pages -> Main branch).
-2. في **Firebase Console → Realtime Database (`https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/`) → Rules**، انسخ المحتوى الموجود في `database.rules.json` وانشره. Firestore غير مستخدم حالياً.
+2. في Firebase Console → Realtime Database → Rules، أضف فهرس `wilaya` إلى قواعد `associatech_dz_clubs` الحالية، مع الحفاظ على قواعد القراءة والكتابة القائمة. يتضمن `database.rules.json` في المستودع الفهرس المطلوب. Firestore غير مستخدم حالياً.
 3. انشر `apps-script/Code.gs` كـ **Web App** في Google Apps Script ثم ضع الرابط في تبويب الإعدادات والربط داخل المنصة (أو في `js/config.js`). يستخدم توجيه الاختبار بريداً منفصلاً لكل فئة، بينما تصل الإشعارات المركزية إلى `djaghalifateh@gmail.com`.
 4. أنشئ مشروع Apps Script منفصلاً للنسخ الاحتياطي، وانسخ إليه `apps-script/DriveSync.gs`. انشره كتطبيق ويب مع **Execute as: User accessing the web app** و **Who has access: Only myself**، وامنحه أذونات Google Drive. أضف رابط `/exec` الناتج في حقل النسخ الاحتياطي داخل إعدادات الربط. تتيح المنصة إنشاء نسخة Drive وتنزيلها فقط؛ لا تستعيدها تلقائياً إلى Firebase.
 
