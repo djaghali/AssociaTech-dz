@@ -227,9 +227,28 @@ window.App = (() => {
   }
 
   async function resetDemo() {
-    if (!confirm("سيتم حذف البيانات التجريبية السابقة وتنزيل النموذج التجريبي المبسط لولاية أم البواقي. متابعة؟")) return;
-    window.state = S.normalize(window.AT_SEED.build("MODEL_1"));
-    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: "MODEL_1", demoModelLabel: "نموذج ولاية أم البواقي المبسط" };
+    const models = window.AT_SEED?.DEMO_MODELS || {};
+    if (!Object.keys(models).length) {
+      window.UI.toast("تعذر تحميل قائمة النماذج التجريبية.", "err");
+      return;
+    }
+    const v = await window.UI.formModal({
+      title: "إعادة التهيئة واختيار نموذج تجريبي",
+      desc: "سيُحذف كل النموذج التجريبي السابق من البيانات المحلية ومن Firebase قبل إنشاء النموذج المختار.",
+      ok: "حذف السابق وتحميل النموذج",
+      wide: true,
+      fields: [
+        { id: "model", label: "النموذج المطلوب", type: "select", required: true, value: "MODEL_1", options: Object.entries(models).map(([id, model]) => [id, `${model.label} — ${model.description}`]) },
+        { id: "confirm", label: "التأكيد", type: "checkbox", checkLabel: "أوافق على حذف النموذج السابق واستبداله بالنموذج المختار", value: false }
+      ]
+    });
+    if (!v?.confirm) return;
+    const modelId = v.model || "MODEL_1";
+    const model = models[modelId];
+    if (!model) return window.UI.toast("النموذج المطلوب غير صالح.", "err");
+
+    window.state = S.normalize(window.AT_SEED.build(modelId));
+    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label };
     if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
     if (window.state.settings) {
       window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
@@ -239,7 +258,7 @@ window.App = (() => {
     if (window.AT_SYNC?.flushSessionChanges) {
       await window.AT_SYNC.flushSessionChanges(true);
     }
-    window.UI.toast("تمت إعادة تهيئة البيانات التجريبية.", "ok");
+    window.UI.toast(`تم تحميل «${model.label}» وحذف النموذج السابق.`, "ok");
     if (window.currentUser) logout();
   }
 
