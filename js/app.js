@@ -217,6 +217,7 @@ window.App = (() => {
       await window.AT_SYNC.flushSessionChanges(false);
     }
     window.AT_SYNC?.stopListeners?.();
+    window.AT_MAIL?.disconnectBridge?.();
     window.currentUser = null;
     sessionStorage.removeItem(window.AT_CONFIG.sessionKey);
     toggleSidebar(false);

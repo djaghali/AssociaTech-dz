@@ -224,8 +224,6 @@ window.AT_SEED = (() => {
       enforceAgeAppealLock: base.enforceAgeAppealLock !== false,
       enforceSixDocsLock: base.enforceSixDocsLock !== false,
       enableExtendedWilayas: base.enableExtendedWilayas !== false,
-      bridgeUrl: base.bridgeUrl || "",
-      bridgeKey: base.bridgeKey || "ATDZ-2026-SECRET",
       centralEmail: base.centralEmail || DEFAULT_CENTRAL_EMAIL,
       firebaseProjectId: base.firebaseProjectId || DEFAULT_FB_PROJECT_ID,
       firebaseAuthDomain: base.firebaseAuthDomain || DEFAULT_FB_AUTH_DOMAIN,

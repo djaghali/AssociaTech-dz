@@ -32,46 +32,79 @@ window.AT_MAIL = (() => {
       : (s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL);
   }
 
-  /* إرسال صريح يتطلب استجابة JSON مؤكدة من Apps Script (بدون no-cors الوهمي) */
-  async function bridgePost(payload) {
-    const s = settings();
-    const url = s.bridgeUrl || window.AT_CONFIG?.bridgeUrl;
-    if (!url) return { ok: false, confirmed: false, error: "BRIDGE_URL_MISSING" };
+  let bridgeCredential = "";
+  let bridgeIdentity = null;
 
-    const central = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
-    const bodyPayload = {
-      ...payload,
-      key: s.bridgeKey || window.AT_CONFIG?.bridgeKey,
-      central
-    };
-
+  async function callStaticBridge(payload, user, credential) {
+    const url = window.AT_CONFIG?.staticBridgeUrl;
+    if (!url) return { ok: false, error: "BRIDGE_URL_MISSING" };
     try {
-      const r = await fetch(url, {
+      const response = await fetch(url, {
         method: "POST",
+        credentials: "omit",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(bodyPayload)
+        body: JSON.stringify({
+          ...payload,
+          portalAuth: { credential, role: user.role, username: user.username }
+        })
       });
-      if (!r.ok) {
-        return { ok: false, confirmed: false, error: `HTTP_${r.status}` };
-      }
-      const j = await r.json();
-      if (!j || !j.ok) {
-        return { ...(j || {}), ok: false, confirmed: false, error: j?.error || "BRIDGE_REJECTED" };
-      }
-      return { ...j, ok: true, confirmed: true };
-    } catch (err) {
-      return { ok: false, confirmed: false, error: err?.message || "NETWORK_OR_CORS_ERROR" };
+      if (!response.ok) return { ok: false, error: `HTTP_${response.status}` };
+      const result = await response.json();
+      return { ...result, confirmed: result?.ok === true };
+    } catch {
+      return { ok: false, confirmed: false, error: "BRIDGE_NETWORK_ERROR" };
     }
   }
 
-  async function bridgeGet(params) {
-    const s = settings();
-    const url = s.bridgeUrl || window.AT_CONFIG?.bridgeUrl;
-    if (!url) throw new Error("BRIDGE_URL_MISSING");
-    const q = new URLSearchParams({ ...params, key: s.bridgeKey || window.AT_CONFIG?.bridgeKey || "" });
-    const r = await fetch(`${url}?${q}`);
-    if (!r.ok) throw new Error(`HTTP_${r.status}`);
-    return r.json();
+  async function connectBridge() {
+    const user = window.currentUser;
+    if (!user) return;
+    const input = await window.UI.formModal({
+      title: "ربط البريد والملفات",
+      desc: "أدخل اعتماد الجسر الذي سلّمك إياه مسؤول المنصة لهذا الحساب.",
+      ok: "ربط",
+      fields: [{ id: "bridgeCredential", label: "اعتماد الجسر", type: "password", required: true }]
+    });
+    if (!input || user !== window.currentUser) return;
+    const credential = input.bridgeCredential;
+    const result = await callStaticBridge({ action: "authorize" }, user, credential);
+    if (user !== window.currentUser) return;
+    if (!result.ok) {
+      window.UI.toast(`تعذّر ربط البريد والملفات (${result.error}).`, "err");
+      return;
+    }
+    bridgeCredential = credential;
+    bridgeIdentity = user;
+    window.UI.toast("تم ربط البريد والملفات لهذا الحساب.", "ok");
+  }
+
+  function disconnectBridge() {
+    bridgeCredential = "";
+    bridgeIdentity = null;
+  }
+
+  async function bridgeRequest(payload) {
+    if (!bridgeCredential || bridgeIdentity !== window.currentUser) {
+      return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
+    }
+    const identity = bridgeIdentity;
+    const result = await callStaticBridge(payload, identity, bridgeCredential);
+    if (identity === bridgeIdentity && result.error === "BRIDGE_CREDENTIAL_REJECTED") {
+      bridgeCredential = "";
+      bridgeIdentity = null;
+    }
+    return result;
+  }
+
+  async function bridgePost(payload) {
+    const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
+    const testRecipient = payload.testRouting && Object.hasOwn(test, payload.routeKind) && typeof test[payload.routeKind] === "string"
+      ? test[payload.routeKind] : null;
+    return bridgeRequest({ ...payload, to: testRecipient ?? payload.to, action: payload.type === "FILE" ? "upload" : "mail" });
+  }
+
+  function bridgeGet(params) {
+    return bridgeRequest(params);
   }
 
   function sendMail(subject, body, target, type = "NOTICE") {
@@ -657,6 +690,8 @@ window.AT_MAIL = (() => {
 
   return {
     effectiveMail,
+    connectBridge,
+    disconnectBridge,
     bridgePost,
     bridgeGet,
     sendMail,

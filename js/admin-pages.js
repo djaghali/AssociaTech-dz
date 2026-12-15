@@ -130,14 +130,7 @@ window.AT_ADMIN_PAGES = (() => {
         <h3>إعدادات جسر البريد (Google Apps Script) وFirebase Realtime DB</h3>
         <form onsubmit="AT_ADMIN_PAGES.saveBridgeSettings(event)">
           <div class="grid2">
-            <div class="form-group">
-              <label class="form-label" for="set_bridgeUrl">رابط جسر البريد (Apps Script Web App URL)</label>
-              <input class="form-input ltr" id="set_bridgeUrl" value="${U.esc(s.bridgeUrl)}">
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="set_bridgeKey">مفتاح الأمان للجسر (Bridge Key)</label>
-              <input class="form-input ltr" id="set_bridgeKey" value="${U.esc(s.bridgeKey)}">
-            </div>
+            <p class="small muted grid-span-2">يُحفظ اعتماد كل حساب في Apps Script على شكل بصمة. استخدم زر «ربط البريد والملفات» لربط حسابك.</p>
             <div class="form-group grid-span-2">
               <label class="form-label" for="set_driveSyncUrl">رابط النسخ الاحتياطي المقيّد بحساب المالك (Apps Script)</label>
               <input class="form-input ltr" id="set_driveSyncUrl" type="url" value="${U.esc(driveSyncUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
@@ -366,9 +359,7 @@ window.AT_ADMIN_PAGES = (() => {
     const s = window.state.settings;
     const oldProj = s.firebaseProjectId;
     const oldDbUrl = s.firebaseDatabaseURL;
-    s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
     s.driveSyncUrl = U.$("set_driveSyncUrl").value.trim();
-    s.bridgeKey = U.$("set_bridgeKey").value.trim();
     s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
     s.mailMode = U.$("set_mailMode").value;
     s.firebaseProjectId = U.$("set_fbProject").value.trim() || DEFAULT_FB_PROJECT_ID;
