@@ -6,7 +6,7 @@
 
 const PROJECT_ID = "associatech-dz-djf";
 const RTDB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-const BRIDGE_KEY = "ATDZ-2026-SECRET";
+const BRIDGE_HASH_PROPERTY = "PORTAL_BRIDGE_SECRET_SHA256";
 const CENTRAL_EMAIL = "djaghalifateh@gmail.com";
 const TEST_MAIL_ROUTING = {
   central: "djaghalifateh@gmail.com",
@@ -115,10 +115,46 @@ function jsonOut_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet(e) {
-  const p = (e && e.parameter) || {};
-  if (p.key !== BRIDGE_KEY) return jsonOut_({ ok: false, error: "INVALID_KEY" });
+function validBridgeKey_(key) {
+  const expected = PropertiesService.getScriptProperties().getProperty(BRIDGE_HASH_PROPERTY);
+  if (!/^[a-f0-9]{64}$/.test(expected || "") || !/^[A-Za-z0-9_-]{43}$/.test(key || "")) return false;
+  const actual = bridgeDigest_(key);
+  let difference = 0;
+  for (let i = 0; i < actual.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return difference === 0;
+}
 
+function storeScope_(file, scope) {
+  file.setDescription(JSON.stringify({
+    associatechScope: true,
+    wilaya: scope.wilaya === "*" ? "00" : scope.wilaya,
+    assocId: scope.assocId || ""
+  }));
+}
+
+function canReadFile_(file, scope) {
+  const folders = file.getParents();
+  const allowedFolders = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
+  const ids = {};
+  while (allowedFolders.hasNext()) ids[allowedFolders.next().getId()] = true;
+  let managed = false;
+  while (folders.hasNext()) if (ids[folders.next().getId()]) managed = true;
+  if (!managed || !scope) return false;
+  if (scope.wilaya === "*") return true;
+  try {
+    const saved = JSON.parse(file.getDescription() || "{}");
+    return saved.associatechScope === true && saved.wilaya === scope.wilaya &&
+      (!scope.assocId || saved.assocId === scope.assocId);
+  } catch (error) {
+    return false;
+  }
+}
+
+function doGet() {
+  return jsonOut_({ ok: false, error: "USE_GATEWAY" });
+}
+
+function handleRead_(p) {
   const action = String(p.action || "ping");
   if (action === "ping") {
     return jsonOut_({
@@ -136,6 +172,7 @@ function doGet(e) {
     if (!fileId) return jsonOut_({ ok: false, error: "MISSING_FILE_ID" });
     try {
       const f = DriveApp.getFileById(fileId);
+      if (!canReadFile_(f, p.scope)) return jsonOut_({ ok: false, error: "FILE_SCOPE_FORBIDDEN" });
       const b64 = Utilities.base64Encode(f.getBlob().getBytes());
       return jsonOut_({
         ok: true,
@@ -151,6 +188,11 @@ function doGet(e) {
   }
 
   if (action === "inbox") {
+    const allowed = Array.isArray(p.senders) ? p.senders : [];
+    const unrestricted = p.inboxAll === true && p.scope && p.scope.wilaya === "*";
+    if (!p.scope || (!unrestricted && !allowed.length)) {
+      return jsonOut_({ ok: false, error: "INBOX_SCOPE_FORBIDDEN" });
+    }
     return withScriptLock_(function() {
       try {
         const query = "in:inbox -label:" + PROCESSED_LABEL + ' (subject:"[CAND:" OR subject:"[APPEAL:" OR has:attachment)';
@@ -171,10 +213,13 @@ function doGet(e) {
             const subj = m.getSubject() || "";
             const body = m.getPlainBody() || "";
             const from = m.getFrom() || "";
+            const sender = (from.match(/<([^<>]+)>/) || [null, from])[1].trim().toLowerCase();
+            if (!unrestricted && allowed.indexOf(sender) < 0) return;
             const parsed = extractInboundMeta_(subj, body, from);
 
             const atts = m.getAttachments().map(function(att) {
               const saved = folder.createFile(att.copyBlob());
+              storeScope_(saved, p.scope);
               return {
                 id: saved.getId(),
                 name: att.getName(),
@@ -205,7 +250,7 @@ function doGet(e) {
             threadProcessedAny = true;
           });
 
-          if (threadProcessedAny) {
+          if (threadProcessedAny && t.getMessages().every(function(m) { return processedSet[m.getId()]; })) {
             t.addLabel(label);
           }
         });
@@ -226,27 +271,125 @@ function doGet(e) {
   return jsonOut_({ ok: false, error: "UNKNOWN_ACTION" });
 }
 
+function bridgeDigest_(key) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key, Utilities.Charset.UTF_8)
+    .map(function(byte) { return ("0" + (byte & 255).toString(16)).slice(-2); }).join("");
+}
+
+function staticBridgeRequest_(request) {
+  const auth = request.portalAuth;
+  if (!auth || typeof auth.credential !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(auth.credential)) {
+    return { error: "BRIDGE_CREDENTIAL_REJECTED" };
+  }
+  const props = PropertiesService.getScriptProperties();
+  let grants;
+  try {
+    grants = JSON.parse(props.getProperty("PORTAL_STATIC_BRIDGE_GRANTS") || "[]");
+  } catch (error) {
+    return { error: "BRIDGE_CONFIGURATION_INVALID" };
+  }
+  if (!Array.isArray(grants)) return { error: "BRIDGE_CONFIGURATION_INVALID" };
+
+  const digest = bridgeDigest_(auth.credential);
+  const grant = grants.find(function(entry) {
+    return entry && entry.tokenHash === digest && entry.username === auth.username && entry.role === auth.role &&
+      (!entry.expiresAt || Date.parse(entry.expiresAt) > Date.now());
+  });
+  const national = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(grant.role) >= 0;
+  const validRole = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(grant.role) >= 0;
+  const identifier = /^[A-Za-z0-9_-]{1,180}$/;
+  if (!grant || !validRole || !Array.isArray(grant.allow) ||
+      (national ? grant.wilaya !== "*" : !/^[0-9]{2}$/.test(grant.wilaya || "")) ||
+      (grant.assocId && !identifier.test(grant.assocId)) ||
+      (["CLUB", "REP"].indexOf(grant.role) >= 0 && !grant.assocId)) {
+    return { error: "BRIDGE_CREDENTIAL_REJECTED" };
+  }
+  const action = request.action;
+  if (action === "authorize") return { action: action };
+  if (grant.allow.indexOf(action) < 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
+
+  const scope = { wilaya: grant.wilaya, assocId: grant.assocId || "" };
+  if (action === "ping") return { action: action };
+  if (action === "file") return identifier.test(request.id || "") ?
+    { action: action, id: request.id, scope: scope } : { error: "BRIDGE_PAYLOAD_REJECTED" };
+  if (action === "inbox") {
+    const senders = normalizedBridgeAddresses_(grant.inboxSenders);
+    const inboxAll = national && grant.inboxAll === true;
+    return senders.length || inboxAll ?
+      { action: action, scope: scope, senders: senders, inboxAll: inboxAll } :
+      { error: "INBOX_SCOPE_FORBIDDEN" };
+  }
+
+  if (["upload", "mail"].indexOf(action) < 0) return { error: "UNKNOWN_ACTION" };
+  const to = Array.isArray(request.to) ? request.to : request.to ? [request.to] : [];
+  const allowed = normalizedBridgeAddresses_(grant.recipients);
+  if (to.length > 50 || !to.every(function(value) {
+    return typeof value === "string" && allowed.indexOf(value.toLowerCase()) >= 0;
+  })) return { error: "BRIDGE_RECIPIENT_FORBIDDEN" };
+
+  if (typeof request.subject !== "string" || request.subject.length > 350 ||
+      typeof request.body !== "string" || request.body.length > 24000) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+  const payload = { action: action, to: to, testRouting: false, subject: request.subject, body: request.body };
+  if (action === "mail") return to.length && request.subject ?
+    Object.assign(payload, { type: "NOTICE" }) : { error: "BRIDGE_PAYLOAD_REJECTED" };
+
+  const maxKB = Number(grant.maxFileKB || 700);
+  if (!Number.isInteger(maxKB) || maxKB < 1 || maxKB > 7168 ||
+      typeof request.fileName !== "string" || !request.fileName.trim() || request.fileName.length > 200 ||
+      typeof request.dataBase64 !== "string" || request.dataBase64.length > Math.ceil(maxKB * 1024 / 3) * 4 ||
+      request.dataBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(request.dataBase64)) {
+    return { error: "BRIDGE_PAYLOAD_REJECTED" };
+  }
+  const bytes = request.dataBase64.length / 4 * 3 - (request.dataBase64.endsWith("==") ? 2 : request.dataBase64.endsWith("=") ? 1 : 0);
+  if (bytes > maxKB * 1024) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+  const meta = request.meta || {};
+  if (national) scope.wilaya = /^[0-9]{2}$/.test(meta.wilaya || "") ? meta.wilaya : "00";
+  if (!scope.assocId && identifier.test(meta.assocId || "")) scope.assocId = meta.assocId;
+  return Object.assign(payload, {
+    type: "FILE", scope: scope, fileName: request.fileName,
+    mimeType: typeof request.mimeType === "string" ? request.mimeType.slice(0, 120) : "application/octet-stream",
+    dataBase64: request.dataBase64
+  });
+}
+
+function normalizedBridgeAddresses_(values) {
+  return Array.isArray(values) ? values.filter(function(value) {
+    return typeof value === "string" && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value);
+  }).map(function(value) { return value.toLowerCase(); }) : [];
+}
+
 function doPost(e) {
+  let data;
+  try {
+    data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+  } catch (error) {
+    return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  }
+  if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if (data.portalAuth) {
+    data = staticBridgeRequest_(data);
+    if (data.error) return jsonOut_({ ok: false, error: data.error });
+    if (data.action === "authorize") return jsonOut_({ ok: true });
+  } else if (!validBridgeKey_(data.key)) {
+    return jsonOut_({ ok: false, error: "INVALID_KEY" });
+  }
+  if (["ping", "file", "inbox"].indexOf(data.action) >= 0) return handleRead_(data);
+  if (["upload", "mail"].indexOf(data.action) < 0) return jsonOut_({ ok: false, error: "UNKNOWN_ACTION" });
   return withScriptLock_(function() {
     try {
-      const rawBody = (e && e.postData && e.postData.contents) || "{}";
-      const data = JSON.parse(rawBody);
-      if (!data || data.key !== BRIDGE_KEY) {
-        return jsonOut_({ ok: false, error: "INVALID_KEY" });
-      }
-
       let driveId = "";
       let driveUrl = "";
       let attachedViaDriveLink = false;
       const options = {};
 
       if (data.type === "FILE") {
-        if (!data.dataBase64 || !data.fileName) {
+        if (!data.dataBase64 || !data.fileName || !data.scope) {
           return jsonOut_({ ok: false, error: "MISSING_FILE_PAYLOAD" });
         }
         const bytes = Utilities.base64Decode(data.dataBase64);
         const blob = Utilities.newBlob(bytes, data.mimeType || "application/octet-stream", String(data.fileName));
         const file = getOrCreateFolder_().createFile(blob);
+        storeScope_(file, data.scope);
         driveId = file.getId();
         driveUrl = file.getUrl();
         if (bytes.length <= MAX_EMAIL_ATTACHMENT_BYTES) {

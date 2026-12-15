@@ -81,9 +81,104 @@ function getDriveState_() {
   };
 }
 
+function backupConsole_() {
+  return HtmlService.createHtmlOutput(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;margin:3rem auto;padding:0 1.2rem;max-width:42rem;color:#153329;line-height:1.7}
+section{border:1px solid #d9e8df;padding:1rem 1.4rem;border-radius:.75rem;margin:1rem 0}
+button{padding:.55rem 1.1rem;margin:.5rem 0;border-radius:.4rem;border:1px solid #146445;color:#fff;background:#146445;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait} input{display:block;margin:.7rem 0} #status{min-height:2rem}
+</style></head>
+<body>
+<h1>النسخ الاحتياطي لـ AssociaTech-DZ</h1>
+<section>
+<h2>تنزيل نسخة Drive</h2>
+<button id="download" type="button">تنزيل آخر نسخة</button>
+</section>
+<section>
+<h2>حفظ بيانات المنصة في Drive</h2>
+<p>اختر ملف JSON الذي نزّلته من المنصة. سيُحفظ إصدار جديد في Drive.</p>
+<label for="source">ملف بيانات المنصة</label><input type="file" id="source" accept=".json,application/json">
+<button id="save" type="button">حفظ نسخة</button>
+</section>
+<p id="status" role="status"></p>
+<script>
+const status = document.getElementById('status');
+const download = document.getElementById('download');
+const save = document.getElementById('save');
+const source = document.getElementById('source');
+function busy(value, message) {
+  download.disabled = value;
+  save.disabled = value;
+  if (message) status.textContent = message;
+}
+function failure(error) {
+  busy(false, 'تعذرت العملية. ' + (error && error.message ? error.message : ''));
+}
+download.addEventListener('click', function() {
+  busy(true, 'جارٍ تحميل النسخة…');
+  google.script.run.withFailureHandler(failure).withSuccessHandler(function(result) {
+    if (!result.ok || !result.rev) return busy(false, 'لا توجد نسخة محفوظة بعد.');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result.state, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'associatech-drive-backup-r' + result.rev + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+    busy(false, 'تم تجهيز النسخة رقم ' + result.rev + ' للتنزيل.');
+  }).ownerBackupRead();
+});
+save.addEventListener('click', async function() {
+  const file = source.files[0];
+  if (!file) return busy(false, 'اختر ملف JSON أولاً.');
+  busy(true, 'جارٍ حفظ النسخة…');
+  try {
+    const value = JSON.parse(await file.text());
+    if (!value || typeof value !== 'object' || !Array.isArray(value.associations) || !value.settings) {
+      return busy(false, 'صيغة الملف لا تطابق نسخة المنصة.');
+    }
+    google.script.run.withFailureHandler(failure).withSuccessHandler(function(result) {
+      if (!result.ok) return failure({message:result.error});
+      source.value = '';
+      busy(false, 'حُفظت النسخة رقم ' + result.rev + ' في Drive.');
+    }).ownerBackupWrite(value);
+  } catch (error) {
+    failure(error);
+  }
+});
+</script>
+</body>
+</html>`).setTitle("النسخ الاحتياطي AssociaTech-DZ");
+}
+
+function ownerBackupRead() {
+  requireOwner_();
+  return getDriveState_();
+}
+
+function ownerBackupWrite(snapshot) {
+  requireOwner_();
+  if (!snapshot || !Array.isArray(snapshot.associations) || !snapshot.settings) {
+    return { ok: false, error: "INVALID_BACKUP_PAYLOAD" };
+  }
+  delete snapshot.settings.bridgeKey;
+  delete snapshot.settings.bridgeUrl;
+  const result = doPost({ postData: { contents: JSON.stringify({
+    action: "push",
+    payload: snapshot,
+    opId: Utilities.getUuid()
+  }) } });
+  return JSON.parse(result.getContent());
+}
+
 function doGet(e) {
   try {
     requireOwner_();
+    if (e && e.parameter && e.parameter.action === "manage") return backupConsole_();
     return jsonResponse(getDriveState_());
   } catch (err) {
     return jsonResponse({
