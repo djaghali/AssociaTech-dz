@@ -112,7 +112,7 @@ window.AT_ADMIN_PAGES = (() => {
   function renderBridgeTab(s) {
     const gh = /github\.io$/.test(location.hostname);
     const d = window.state.sessionDirty || S.emptyDirty();
-    const qCount = Number(d.count || 0) + S.getSyncQueue().length;
+    const qCount = Number(d.count || 0) + window.AT_SYNC.getDataSyncQueue().length;
     const projectId = s.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
     const authDomain = s.firebaseAuthDomain || window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN;
     const dbUrl = s.firebaseDatabaseURL || window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL;

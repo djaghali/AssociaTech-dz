@@ -76,6 +76,14 @@ window.AT_SYNC = (() => {
     return window.FB.query(nodeRef, window.FB.orderByChild("wilaya"), window.FB.equalTo(String(wilaya)));
   }
 
+  function getDataSyncQueue() {
+    return window.AT_STATE.getSyncQueue().filter(op => op.kind !== "EMAIL_NOTICE");
+  }
+
+  function getNoticeQueue() {
+    return window.AT_STATE.getSyncQueue().filter(op => op.kind === "EMAIL_NOTICE");
+  }
+
   function setCloud(ok, label = "") {
     const el = U.$("cloudStatus");
     if (!el) return;
@@ -84,7 +92,7 @@ window.AT_SYNC = (() => {
       return;
     }
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
-    const queueCount = window.AT_STATE.getSyncQueue().length;
+    const queueCount = getDataSyncQueue().length;
     const mode = window.AT_PERMS.getSettings().syncMode || "realtime";
 
     if (!ok) {
@@ -751,20 +759,38 @@ window.AT_SYNC = (() => {
       ? await window.AT_MAIL.retryPendingFiles()
       : { total: 0, succeeded: 0 };
 
-    const noticeOps = window.AT_STATE.getSyncQueue().filter(x => x.kind === "EMAIL_NOTICE" && x.payload);
-    let noticesOk = 0;
-    for (const op of noticeOps) {
-      const r = await window.AT_MAIL.bridgePost(op.payload);
-      if (r.ok && r.confirmed) {
-        window.AT_STATE.dequeueSyncOp(op.id);
-        noticesOk++;
-      }
-    }
-
     setCloud(Boolean(window.FB && fsOk));
     window.App?.render?.();
-    const msg = `Firebase Realtime DB: ${fsOk ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total} | البريد: ${noticesOk}/${noticeOps.length}`;
+    const msg = `Firebase Realtime DB: ${fsOk ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total}`;
     window.UI?.toast?.(msg, fsOk && mailRes.succeeded === mailRes.total ? "ok" : "warn");
+  }
+
+  let retryingNotices = false;
+
+  async function retryEmailNotices() {
+    if (retryingNotices || !window.AT_MAIL?.canRetryNotices()) return;
+    const user = window.currentUser;
+    const noticeOps = getNoticeQueue().filter(op => op.payload);
+    let noticesOk = 0;
+    retryingNotices = true;
+    try {
+      for (const op of noticeOps) {
+        if (user !== window.currentUser || !window.AT_MAIL.canRetryNotices()) break;
+        const result = await window.AT_MAIL.bridgePost(op.payload);
+        if (user !== window.currentUser) return;
+        if (result.ok && result.confirmed) {
+          window.AT_STATE.dequeueSyncOp(op.id);
+          noticesOk++;
+        } else {
+          window.AT_STATE.enqueueSyncOp({ ...op, lastError: result.error || "تعذّر تأكيد إرسال البريد" });
+          if (result.error === "BRIDGE_OPERATION_FORBIDDEN" || result.error === "INVALID_KEY") break;
+        }
+      }
+    } finally {
+      retryingNotices = false;
+    }
+    openSyncQueueModal();
+    window.UI?.toast?.(`تأكّد إرسال ${noticesOk} من ${noticeOps.length} إشعارًا بالبريد.`, noticesOk === noticeOps.length ? "ok" : "warn");
   }
 
   async function clearCloudDemoData() {
@@ -784,17 +810,21 @@ window.AT_SYNC = (() => {
   }
 
   function openSyncQueueModal() {
-    const queue = window.AT_STATE.getSyncQueue();
+    const queue = getDataSyncQueue();
+    const notices = getNoticeQueue();
+    const driveOnly = window.AT_MAIL?.isDriveOnly();
+    const canRetryNotices = window.AT_MAIL?.canRetryNotices();
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
     const mode = window.AT_PERMS.getSettings().syncMode || "realtime";
     const scope = getActiveScope();
 
-    const rows = queue.map(q => `<tr>
+    const renderRow = q => `<tr>
       <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div></td>
       <td class="small">${U.esc(q.lastError || "—")}</td>
       <td>${Number(q.retries || 1)}</td>
       <td class="small">${U.esc((q.updatedAt || "").replace("T", " ").slice(0, 19))}</td>
-    </tr>`);
+    </tr>`;
+    const columns = ["العملية / الملف", "آخر خطأ مسجّل", "المحاولات", "آخر محاولة"];
 
     window.UI.openModal(
       "حالة المزامنة وطابور العمليات",
@@ -810,9 +840,15 @@ window.AT_SYNC = (() => {
         <b>آخر مزامنة ناجحة:</b> ${U.esc(lastSyncTime || "عند الفتح")}
         ${lastSyncError ? `<br><span style="color:var(--danger)"><b>آخر خطأ:</b> ${U.esc(lastSyncError)}</span>` : ""}
       </div>
-      ${window.UI.table(["العملية / الملف", "تفاصيل الخطأ", "المحاولات", "آخر محاولة"], rows, "طابور إعادة المحاولة فارغ — جميع العمليات متزامنة.")}
+      ${window.UI.table(columns, queue.map(renderRow), "لا توجد عمليات بيانات أو ملفات في طابور إعادة المحاولة.")}
+      ${notices.length ? `
+        <h3>إشعارات البريد غير المرسلة (${notices.length})</h3>
+        <p class="small muted">${driveOnly ? "الإرسال بالبريد معطّل لهذا الحساب. بقيت هذه الإشعارات للمراجعة." : canRetryNotices ? "يمكن إعادة محاولة إرسال الإشعارات من الزر أدناه." : "إعادة إرسال الإشعارات تتطلّب ربط اعتماد جسر يتيح البريد."}</p>
+        ${window.UI.table(columns, notices.map(renderRow))}
+      ` : ""}
       <div class="modal-actions">
-        <button type="button" class="btn btn-primary" onclick="AT_SYNC.retrySyncQueue()"><i class="fas fa-rotate"></i> إعادة محاولة المزامنة الآن</button>
+        <button type="button" class="btn btn-primary" onclick="AT_SYNC.retrySyncQueue()"><i class="fas fa-rotate"></i> مزامنة البيانات والملفات</button>
+        ${canRetryNotices && notices.some(op => op.payload) ? '<button type="button" class="btn" onclick="AT_SYNC.retryEmailNotices()">إعادة إرسال إشعارات البريد</button>' : ""}
         <button type="button" class="btn" onclick="UI.closeModal()">إغلاق</button>
       </div>`,
       true
@@ -830,7 +866,9 @@ window.AT_SYNC = (() => {
     stopListeners,
     onSessionOpened,
     startRealtime,
+    getDataSyncQueue,
     retrySyncQueue,
+    retryEmailNotices,
     clearCloudDemoData,
     openSyncQueueModal
   };

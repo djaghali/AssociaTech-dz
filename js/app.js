@@ -204,7 +204,7 @@ window.App = (() => {
     const ok = dirty > 0
       ? await window.AT_SYNC.flushSessionChanges?.(false)
       : await window.AT_SYNC.pullFromCloudOnStartup?.();
-    if (window.AT_STATE.getSyncQueue().length > 0 && typeof window.AT_SYNC.retrySyncQueue === "function") {
+    if (window.AT_SYNC.getDataSyncQueue().length > 0) {
       await window.AT_SYNC.retrySyncQueue();
     } else {
       window.UI.toast(ok ? "تمت المزامنة بنجاح." : "تعذر الاتصال بالسحابة؛ البيانات محفوظة محلياً.", ok ? "ok" : "warn");
@@ -423,7 +423,7 @@ window.App = (() => {
     bindStoreSubscriptions();
 
     window.addEventListener("online", () => {
-      if ((Number(window.state?.sessionDirty?.count || 0) > 0 || S.getSyncQueue().length > 0) && window.AT_SYNC?.retrySyncQueue) {
+      if (window.AT_SYNC && (Number(window.state?.sessionDirty?.count || 0) > 0 || window.AT_SYNC.getDataSyncQueue().length > 0)) {
         window.AT_SYNC.retrySyncQueue();
       }
     });
