@@ -66,6 +66,7 @@
           <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
         </div>
         <button type="button" class="btn btn-sm top-btn" onclick="App.syncNow()" title="مزامنة فورية مع السحابة"><i class="fas fa-rotate"></i> مزامنة</button>
+        <button type="button" class="btn btn-sm top-btn" onclick="AT_MAIL.connectBridge()">ربط البريد والملفات</button>
         <button type="button" class="btn btn-sm top-btn" onclick="App.logout()"><i class="fas fa-right-from-bracket"></i> خروج</button>
       </div>
     </header>
@@ -122,7 +123,13 @@
       window.dispatchEvent(new Event("fb-ready"));
       return window.FB;
     };
-    window.initFirebaseClient(window.AT_CONFIG.firebase);
+    const savedSettings = window.AT_PERMS.getSettings(window.AT_STATE.loadLocal().settings);
+    window.initFirebaseClient({
+      ...window.AT_CONFIG.firebase,
+      projectId: savedSettings.firebaseProjectId,
+      authDomain: savedSettings.firebaseAuthDomain,
+      databaseURL: savedSettings.firebaseDatabaseURL
+    });
   </script>
 
   <!-- الوحدات البرمجية بالترتيب -->
