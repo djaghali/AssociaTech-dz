@@ -305,7 +305,9 @@ function staticBridgeRequest_(request) {
     return { error: "BRIDGE_CREDENTIAL_REJECTED" };
   }
   const action = request.action;
-  if (action === "authorize") return { action: action };
+  const driveOnly = grant.driveOnly === true;
+  if (action === "authorize") return { action: action, driveOnly: driveOnly };
+  if (driveOnly && ["mail", "inbox"].indexOf(action) >= 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
   if (grant.allow.indexOf(action) < 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
 
   const scope = { wilaya: grant.wilaya, assocId: grant.assocId || "" };
@@ -321,7 +323,7 @@ function staticBridgeRequest_(request) {
   }
 
   if (["upload", "mail"].indexOf(action) < 0) return { error: "UNKNOWN_ACTION" };
-  const to = Array.isArray(request.to) ? request.to : request.to ? [request.to] : [];
+  const to = driveOnly ? [] : Array.isArray(request.to) ? request.to : request.to ? [request.to] : [];
   const allowed = normalizedBridgeAddresses_(grant.recipients);
   if (to.length > 50 || !to.every(function(value) {
     return typeof value === "string" && allowed.indexOf(value.toLowerCase()) >= 0;
@@ -369,7 +371,7 @@ function doPost(e) {
   if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
-    if (data.action === "authorize") return jsonOut_({ ok: true });
+    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly });
   } else if (!validBridgeKey_(data.key)) {
     return jsonOut_({ ok: false, error: "INVALID_KEY" });
   }
@@ -426,6 +428,7 @@ function doPost(e) {
         id: driveId,
         url: driveUrl,
         attachedViaDriveLink: attachedViaDriveLink,
+        mailSent: Boolean(recipients),
         sentAt: new Date().toISOString()
       });
     } catch (err) {
