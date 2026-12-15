@@ -227,6 +227,7 @@ window.AT_STATE = (() => {
       firebaseAuthDomain: s.settings?.firebaseAuthDomain || U.DEFAULT_FB_AUTH_DOMAIN,
       firebaseDatabaseURL: s.settings?.firebaseDatabaseURL || U.DEFAULT_FB_DB_URL
     };
+    s.settings = window.AT_PERMS.withoutBridgeSecrets(s.settings);
     s.permissions = { ...defPerms, ...(s.permissions || {}) };
     s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
     s.sessionDirty = { ...emptyDirty(), ...(s.sessionDirty || {}) };
@@ -261,7 +262,10 @@ window.AT_STATE = (() => {
   }
 
   function persistLocal() {
-    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(window.state)); } catch {}
+    try {
+      const settings = window.AT_PERMS.withoutBridgeSecrets(window.state.settings);
+      localStorage.setItem(LOCAL_KEY, JSON.stringify({ ...window.state, settings }));
+    } catch {}
   }
 
   /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */

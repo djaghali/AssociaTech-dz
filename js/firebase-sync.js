@@ -141,7 +141,7 @@ window.AT_SYNC = (() => {
       },
       clubsByWilaya,
       heldByWilaya,
-      settings: window.state.settings
+      settings: window.AT_PERMS.withoutBridgeSecrets(window.state.settings)
     });
   }
 
@@ -269,7 +269,7 @@ window.AT_SYNC = (() => {
             directorates: isNatScope ? window.state.directorates : window.state.directorates.filter(d => d.wilaya === w),
             representatives: isNatScope ? window.state.representatives : window.state.representatives.filter(r => r.wilaya === w),
             notifications: window.state.notifications.slice(0, 150),
-            settings: window.state.settings,
+            settings: window.AT_PERMS.withoutBridgeSecrets(window.state.settings),
             permissions: window.state.permissions,
             updatedAt: nowIso,
             rev: nextRev,
@@ -429,7 +429,7 @@ window.AT_SYNC = (() => {
       if (Array.isArray(g.representatives)) g.representatives.forEach(r => r?.id && repMap.set(r.id, r));
       if (Array.isArray(g.notifications)) g.notifications.forEach(n => n?.id && nMap.set(n.id, n));
       if (g.scope === "national_summary" || idKey === "national_summary") {
-        if (g.settings) window.state.settings = { ...window.state.settings, ...g.settings };
+        if (g.settings) window.state.settings = { ...window.state.settings, ...window.AT_PERMS.withoutBridgeSecrets(g.settings) };
         if (g.permissions) window.state.permissions = { ...window.state.permissions, ...g.permissions };
       }
     };
@@ -576,7 +576,7 @@ window.AT_SYNC = (() => {
         const sum = stateSnap.val().summary;
         window.state.cloudSummary = sum;
         if (sum.rev) window.state.meta.rev = Math.max(Number(window.state.meta.rev || 1), Number(sum.rev));
-        if (sum.settings) window.state.settings = { ...window.state.settings, ...sum.settings };
+        if (sum.settings) window.state.settings = { ...window.state.settings, ...window.AT_PERMS.withoutBridgeSecrets(sum.settings) };
       }
 
       if (scope.preLogin) {
@@ -682,7 +682,7 @@ window.AT_SYNC = (() => {
           const sum = snap.val()?.summary;
           if (!sum || sum.originDevice === U.getDeviceId()) return;
           window.state.cloudSummary = sum;
-          if (sum.settings) window.state.settings = { ...window.state.settings, ...sum.settings };
+          if (sum.settings) window.state.settings = { ...window.state.settings, ...window.AT_PERMS.withoutBridgeSecrets(sum.settings) };
           onRemoteChange();
         })
       );

@@ -102,27 +102,30 @@ window.AT_PERMS = (() => {
     enforceAgeAppealLock: true,
     enforceSixDocsLock: true,
     enableExtendedWilayas: true,
-    bridgeUrl: window.AT_CONFIG?.bridgeUrl || "",
     driveSyncUrl: window.AT_CONFIG?.driveSyncUrl || "",
-    bridgeKey: window.AT_CONFIG?.bridgeKey || "ATDZ-2026-SECRET",
     centralEmail: window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL,
     firebaseProjectId: window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID,
     firebaseAuthDomain: window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN,
     firebaseDatabaseURL: window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL
   };
 
-  function getSettings() {
-    const saved = window.state?.settings || {};
+  function withoutBridgeSecrets(saved = {}) {
+    const copy = { ...saved };
+    delete copy.bridgeUrl;
+    delete copy.bridgeKey;
+    return copy;
+  }
+
+  function getSettings(saved = window.state?.settings || {}) {
     const settings = {
       ...DEFAULT_SETTINGS,
-      ...saved,
+      ...withoutBridgeSecrets(saved),
       centralEmail: saved.centralEmail || DEFAULT_SETTINGS.centralEmail,
       firebaseProjectId: saved.firebaseProjectId || DEFAULT_SETTINGS.firebaseProjectId,
       firebaseAuthDomain: saved.firebaseAuthDomain || DEFAULT_SETTINGS.firebaseAuthDomain,
       firebaseDatabaseURL: saved.firebaseDatabaseURL || DEFAULT_SETTINGS.firebaseDatabaseURL
     };
     const previousIntegrations = {
-      bridgeUrl: "https://script.google.com/macros/s/AKfycbzS58QUlL4boVFNPj9B6np9FaaB9G6P7CCPW5_gX6xDlA-V2hJ18pmjdS1PV90Zo38/exec",
       driveSyncUrl: "",
       centralEmail: "billallouaar81@gmail.com",
       firebaseProjectId: "associatech-web",
@@ -173,6 +176,7 @@ window.AT_PERMS = (() => {
     DEFAULT_PERMISSIONS,
     DEFAULT_SETTINGS,
     getSettings,
+    withoutBridgeSecrets,
     getPermissionsMatrix,
     hasPerm,
     cloneDefaults
