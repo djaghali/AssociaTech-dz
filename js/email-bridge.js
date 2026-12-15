@@ -35,6 +35,7 @@ window.AT_MAIL = (() => {
   let bridgeCredential = "";
   let bridgeDriveOnly = false;
   let bridgeIdentity = null;
+  let noticeMode = "demo";
 
   async function callStaticBridge(payload, user, credential) {
     const url = window.AT_CONFIG?.staticBridgeUrl;
@@ -88,12 +89,11 @@ window.AT_MAIL = (() => {
   }
 
   function canRetryNotices() {
-    return Boolean(window.currentUser && !isDriveOnly() &&
-      (usesDemoNoticeRouting() || (bridgeCredential && bridgeIdentity === window.currentUser)));
+    return Boolean(window.currentUser && !isDriveOnly());
   }
 
   function usesDemoNoticeRouting() {
-    return window.AT_CONFIG?.testMailRouting?.enabled === true;
+    return noticeMode === "demo";
   }
 
   function disconnectBridge() {
@@ -125,17 +125,37 @@ window.AT_MAIL = (() => {
     return bridgeRequest(params);
   }
 
-  function postNotice(payload, noticeId) {
-    if (!window.currentUser || isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
-    const routeByType = { INVITES: "members", REP_ASSIGN: "inspection", GA_REQUEST: "association", PV_ACCREDITED: "association" };
-    const routeKind = payload.type === "NOTICE" ? payload.routeKind : routeByType[payload.type];
-    if (usesDemoNoticeRouting() && ["members", "inspection", "association"].includes(routeKind)) {
-      return callStaticBridge({ action: "demoNotice", noticeId, routeKind, subject: payload.subject, body: payload.body });
-    }
-    return bridgePost(payload);
+  async function getNoticeRouting() {
+    const result = await callStaticBridge({ action: "noticeRouting" });
+    if (result.ok && ["demo", "registered"].includes(result.mode)) noticeMode = result.mode;
+    return result;
   }
 
-  function sendMail(subject, body, target, type = "NOTICE") {
+  async function noticeSettings(settings) {
+    const result = await bridgeRequest({ action: "noticeSettings", settings });
+    if (result.ok) noticeMode = result.routing.mode;
+    return result;
+  }
+
+  async function postNotice(payload, noticeId) {
+    if (!window.currentUser || isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
+    const routeByType = { INVITES: "members", REP_ASSIGN: "representative", GA_REQUEST: "association", PV_ACCREDITED: "association" };
+    const routeKind = payload.recipient?.kind || routeByType[payload.type] || payload.routeKind;
+    if (!routeKind) return bridgePost(payload);
+    const routing = payload.mode ? { ok: true, mode: payload.mode } : await getNoticeRouting();
+    if (!routing.ok) return routing;
+    const request = {
+      mode: routing.mode, noticeId, routeKind, subject: payload.subject, body: payload.body
+    };
+    const publicNotice = ["NOTICE", "INVITES", "REP_ASSIGN", "GA_REQUEST"].includes(payload.type);
+    if (routing.mode === "demo" && publicNotice && !payload.reportId) {
+      return callStaticBridge({ action: "demoNotice", ...request });
+    }
+    if (!payload.recipient) return { ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" };
+    return bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId });
+  }
+
+  function sendMail(subject, body, target, type = "NOTICE", options = {}) {
     if (isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
     const to = effectiveMail(target);
     const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
@@ -145,7 +165,10 @@ window.AT_MAIL = (() => {
       routeKind: target?.routeKind || (target?.forceEmail ? "" : routeKindFor(target)),
       testRouting: test.enabled === true && !target?.forceEmail,
       subject: `[AssociaTech-DZ] ${subject}`,
-      body
+      body,
+      recipient: target?.recipient,
+      mode: options.mode,
+      reportId: options.reportId
     };
     const noticeId = U.uid("MAIL-NOTICE");
     return postNotice(payload, noticeId).then(res => {
@@ -725,6 +748,8 @@ window.AT_MAIL = (() => {
     isDriveOnly,
     canRetryNotices,
     usesDemoNoticeRouting,
+    getNoticeRouting,
+    noticeSettings,
     disconnectBridge,
     bridgePost,
     postNotice,

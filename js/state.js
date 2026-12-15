@@ -285,7 +285,8 @@ window.AT_STATE = (() => {
     };
     if (idx >= 0) q[idx] = nextItem;
     else q.unshift(nextItem);
-    window.state.pendingQueue = q.slice(0, 60);
+    let otherCount = 0;
+    window.state.pendingQueue = q.filter(item => item.kind === "EMAIL_NOTICE" || ++otherCount <= 60);
     persistLocal();
     emit("sync:queue", window.state.pendingQueue);
     window.AT_SYNC?.setCloud?.(Boolean(window.FB));

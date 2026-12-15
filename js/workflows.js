@@ -11,6 +11,33 @@ window.AT_FLOWS = (() => {
   const busyActions = new Set();
 
   const findA = id => window.state?.associations?.find(a => a.id === id);
+  const noticeTarget = (kind, record, extra = {}) => ({
+    email: record?.email,
+    routeKind: kind,
+    recipient: { kind, id: record?.id, wilaya: record?.wilaya, ...extra }
+  });
+  const entityNoticeKind = { INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" };
+
+  async function editRegisteredEmail(kind, id) {
+    const list = kind === "association" ? window.state.associations
+      : kind === "representative" ? window.state.representatives : window.state.entities;
+    if (!P.hasPerm(kind === "association" ? "assoc.create" : "entities.manage")) return;
+    const record = window.App.vis(list).find(item => item.id === id);
+    if (!record) return;
+    const values = await window.UI.formModal({
+      title: `تعديل البريد — ${record.name || record.fullName}`,
+      fields: [{ id: "email", label: "البريد الإلكتروني", type: "email", required: true, value: record.email || "" }]
+    });
+    if (!values || !list.includes(record)) return;
+    record.email = values.email.trim();
+    record.mailUpdatedAt = new Date().toISOString();
+    S.logAudit("تعديل بريد جهة", record.name || record.fullName, record.wilaya);
+    await S.saveState(kind === "association"
+      ? { clubId: record.id, audit: true }
+      : { wilaya: "00", governance: true, audit: true });
+    window.App.render();
+    window.UI.toast("حُفظ البريد المسجّل.", "ok");
+  }
 
   function getSettingsSafe() {
     return P?.getSettings ? P.getSettings() : {};
@@ -52,22 +79,22 @@ window.AT_FLOWS = (() => {
       const id = `club-${w}-${String(n).padStart(2, "0")}-${Math.random().toString(36).slice(2, 4)}`;
       const code = U.genCode(`CLB${w}`);
 
-      window.state.associations.push({
+      const association = {
         id, wilaya: w, name: v.name, level: v.level, accreditation: v.acc,
         accessCode: code, email: v.email, status: "نشطة", driveAttachments: []
-      });
+      };
+      window.state.associations.push(association);
       window.state.accounts.push({
         username: id, code, role: "CLUB", wilaya: w, name: `جمعية ${v.name}`, assocId: id
       });
 
       S.logAudit("تسجيل جمعية", `${v.name} (${U.wName(w)})`, w);
-      M.sendMail("تسجيل جمعيتكم في AssociaTech-DZ", `الجمعية: ${v.name}\nرمز الدخول السري: ${code}`, { email: v.email, routeKind: "association" }, "ENTITY_REGISTERED");
       await S.saveState({ clubId: id, wilaya: w, governance: true, audit: true });
+      const delivery = await M.sendMail("تسجيل جمعيتكم في AssociaTech-DZ", `الجمعية: ${v.name}\nرمز الدخول السري: ${code}`, noticeTarget("association", association), "ENTITY_REGISTERED");
       window.App.render();
       window.UI.openModal(
         "تم تسجيل الجمعية بنجاح",
-        `<div class="alert alert-ok">المعرّف: <b class="ltr">${U.esc(id)}</b><br>تم إخفاء رمز الدخول وإرساله إلى البريد المسجل.</div>
-         <p class="small muted">أُرسلت بيانات الدخول إلى <b class="ltr">${U.esc(M.effectiveMail({ email: v.email }))}</b>.</p>`
+        `<div class="alert ${delivery.ok ? "alert-ok" : "alert-warn"}">المعرّف: <b class="ltr">${U.esc(id)}</b><br>${delivery.ok ? "أكّد الجسر إرسال رمز الدخول." : "حُفظ الحساب وتعذّر تأكيد إرسال رمز الدخول."}</div>`
       );
     });
   }
@@ -106,10 +133,10 @@ window.AT_FLOWS = (() => {
       const acc = window.state.accounts.find(x => x.assocId === id);
       if (acc) acc.code = code;
       S.logAudit("تجديد رمز جمعية", a.name, a.wilaya);
-      M.sendMail(`تجديد رمز الدخول — ${a.name}`, `رمز الدخول الجديد: ${code}`, { email: a.email }, "CODE_REGEN");
       await S.saveState({ clubId: id, wilaya: a.wilaya, governance: true, audit: true });
+      const delivery = await M.sendMail(`تجديد رمز الدخول — ${a.name}`, `رمز الدخول الجديد: ${code}`, noticeTarget("association", a), "CODE_REGEN");
       window.App.render();
-      window.UI.openModal("تم تجديد رمز الدخول", `<div class="alert alert-ok">تم توليد رمز جديد وإرساله إلى البريد المسجل للجمعية.</div>`);
+      window.UI.toast(delivery.ok ? "تم تجديد رمز الدخول وإرساله." : "تم تجديد الرمز وتعذّر تأكيد إرساله.", delivery.ok ? "ok" : "warn");
     });
   }
 
@@ -150,7 +177,8 @@ window.AT_FLOWS = (() => {
           : U.badge(m.paid ? "مسدد" : "غير مسدد", m.paid ? "ok" : "danger");
       return `<tr>
         <td>${P.hasPerm("members.remove") && membersEditable ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(lastD.id)}',${index})">شطب مسبب</button>` : "—"}</td>
-        <td><b>${U.esc(m.name)}</b></td>
+        <td><b>${U.esc(m.name)}</b>${m.email ? `<div class="small ltr">${U.esc(m.email)}</div>` : ""}
+          ${P.hasPerm("members.add") && membersEditable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(lastD.id)}',${index})">تعديل البريد</button>` : ""}</td>
         <td class="ltr">${U.esc(U.maskNin(m.nin))}</td>
         <td>${U.esc(m.position)} ${U.badge(category.label.split("(")[0].trim(), category.badgeClass)}</td>
         <td>${paid}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
@@ -167,7 +195,8 @@ window.AT_FLOWS = (() => {
         <dt>الاعتماد</dt><dd class="ltr">${U.esc(a.accreditation)}</dd>
         <dt>الحالة</dt><dd>${U.badge(sl, sc)}</dd>
         ${a.electionRequired ? `<dt>وضع المكتب المسير</dt><dd>${U.badge("استقالة واجبة — جمعية انتخابية مطلوبة", "danger")}</dd>` : a.executiveBoardStatus === "RENEWED" ? `<dt>وضع المكتب المسير</dt><dd>${U.badge("مكتب جديد معتمد", "ok")}</dd>` : ""}
-        <dt>البريد</dt><dd class="ltr">${U.esc(a.email)}</dd>
+        <dt>البريد</dt><dd><span class="ltr">${U.esc(a.email)}</span>
+          ${P.hasPerm("assoc.create") ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('association','${U.esc(a.id)}')">تعديل البريد</button>` : ""}</dd>
       </dl>
       <div class="quorum-box" style="margin-top:12px">
         <b>ملخص النصاب (${q.ratioLabel}):</b> مصوّتون مسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب المطلوب: <b>${q.quorumRequired}</b> (حاضرون دون تصويت مستثنون: ${q.nonVotingCount})
@@ -216,6 +245,7 @@ window.AT_FLOWS = (() => {
         fields: [
           { id: "n", label: "الاسم الكامل", required: true },
           { id: "nin", label: "رقم التعريف الوطني (NIN)", required: true },
+          { id: "email", label: "البريد الإلكتروني للعضو", type: "email" },
           { id: "cat", label: "الفئة", type: "select", options: [
             ["GENERAL", "عضو جمعية عامة (مصوّت)"],
             ["EXECUTIVE", "عضو مكتب تنفيذي (مصوّت)"],
@@ -227,13 +257,29 @@ window.AT_FLOWS = (() => {
         ]
       });
       if (!v) return;
-      d.members.push({ name: v.n, nin: v.nin, category: v.cat, position: v.p, paid: v.paid });
+      d.members.push({ mailId: U.uid("MEM"), name: v.n, nin: v.nin, email: (v.email || "").trim(), category: v.cat, position: v.p, paid: v.paid });
       S.logAudit("إضافة عضو", `${v.n} (${v.cat}) — ${d.assocName}`, d.wilaya, v.r);
       await S.saveState({ clubId: aid, dossierId: d.id, audit: true });
       window.App.render();
       viewAssoc(aid);
       window.UI.toast("تمت إضافة العضو وتحديث النصاب القانوني.", "ok");
     });
+  }
+
+  async function editMemberEmail(did, index) {
+    if (!P.hasPerm("members.add")) return;
+    const dossier = window.App.vis(window.state.dossiers).find(row => row.id === did);
+    const member = dossier?.members?.[index];
+    if (!member || ["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(dossier.status)) return;
+    const values = await window.UI.formModal({
+      title: `بريد العضو — ${member.name}`,
+      fields: [{ id: "email", label: "البريد الإلكتروني", type: "email", value: member.email || "" }]
+    });
+    if (!values || dossier.members[index] !== member) return;
+    member.mailId ||= U.uid("MEM");
+    member.email = (values.email || "").trim();
+    await S.saveState({ clubId: dossier.assocId, dossierId: dossier.id });
+    viewAssoc(dossier.assocId);
   }
 
   async function removeMember(did, idx) {
@@ -293,7 +339,7 @@ window.AT_FLOWS = (() => {
       if (!d) return;
       const v = await window.UI.formModal({
         title: `استيراد قائمة أعضاء — ${d.assocName}`,
-        desc: "ارفع ملف CSV أو JSON، أو الصق الأسطر بالصيغة: الاسم,NIN,الفئة(EXECUTIVE/GENERAL/NON_VOTING),الصفة,مسدد(1/0)",
+        desc: "الحقول بالترتيب: الاسم، NIN، الفئة، الصفة، حالة التسديد، البريد الإلكتروني (اختياري). يدعم JSON حقل email.",
         ok: "استيراد وتحديث النصاب",
         fields: [
           { id: "file", label: "ملف CSV أو JSON (اختياري)", type: "file", accept: ".csv,.txt,.json" },
@@ -319,7 +365,8 @@ window.AT_FLOWS = (() => {
             nin: String(x.nin || "").trim(),
             category: ["EXECUTIVE", "GENERAL", "NON_VOTING"].includes(x.category) ? x.category : "GENERAL",
             position: String(x.position || "عضو جمعية عامة").trim(),
-            paid: Boolean(x.paid)
+            paid: Boolean(x.paid),
+            email: String(x.email || "").trim()
           }));
         } else {
           rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((line, idx) => {
@@ -334,7 +381,8 @@ window.AT_FLOWS = (() => {
               nin: cols[1] || "—",
               category,
               position: cols[3] || (category === "NON_VOTING" ? "حاضر دون تصويت" : "عضو جمعية عامة"),
-              paid: ["1", "true", "yes", "نعم", "مسدد"].includes(paidRaw)
+              paid: ["1", "true", "yes", "نعم", "مسدد"].includes(paidRaw),
+              email: cols[5] || ""
             });
           });
         }
@@ -345,6 +393,11 @@ window.AT_FLOWS = (() => {
       parsed = parsed.filter(m => m.name);
       if (!parsed.length) return window.UI.toast("لم يتم العثور على أي عضو صالح للاستيراد.", "err");
 
+      parsed.forEach(member => {
+        const previous = v.replace && member.nin !== "—" && d.members.find(item => item.nin === member.nin);
+        member.mailId = previous?.mailId || U.uid("MEM");
+        member.email ||= previous?.email || "";
+      });
       if (v.replace) d.members = parsed;
       else d.members.push(...parsed);
 
@@ -440,7 +493,7 @@ window.AT_FLOWS = (() => {
       const q = S.calculateQuorum(last?.members || []);
       S.notify("طلب جمعية عامة جديد", `${a.name} — ${U.gaType(v.t)} بتاريخ ${v.d} (النصاب المطلوب: ${q.quorumRequired})`, a.wilaya);
       S.logAudit("طلب جمعية عامة", `${a.name}: ${U.gaType(v.t)}`, a.wilaya);
-      M.sendMail(`طلب جمعية عامة — ${a.name}`, `النوع: ${U.gaType(v.t)}\nالتاريخ: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${q.quorumRequired}`, a, "GA_REQUEST");
+      M.sendMail(`طلب جمعية عامة — ${a.name}`, `النوع: ${U.gaType(v.t)}\nالتاريخ: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${q.quorumRequired}`, noticeTarget("association", a), "GA_REQUEST");
       await S.saveState({ clubId: a.id, dossierId: id, files: Boolean(up), audit: true });
       window.App.render();
       window.UI.toast("تم إيداع طلب الجمعية العامة مع الوثائق المرفقة.", "ok");
@@ -477,7 +530,7 @@ window.AT_FLOWS = (() => {
 
       S.notify("قبول وبرمجة جمعية عامة", `${d.assocName}: ${v.d} ${v.tm} — ${v.p}`, d.assocId);
       if (rep) {
-        M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`, `الموعد: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${S.calculateQuorum(d).quorumRequired}`, rep, "REP_ASSIGN");
+        M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`, `الموعد: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${S.calculateQuorum(d).quorumRequired}`, noticeTarget("representative", rep), "REP_ASSIGN");
       }
       S.logAudit("قبول جمعية عامة", `${d.assocName} (${v.d})`, d.wilaya);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
@@ -590,20 +643,31 @@ window.AT_FLOWS = (() => {
         return window.UI.toast("قفل الجمعية الانتخابية (AGE): لا يمكن إرسال الاستدعاءات أو حزمة الممثل ما دام هناك طعن قيد الانتظار.", "err");
       }
       const q = S.calculateQuorum(d);
-      const a = findA(d.assocId);
-      d.initialInviteSent = true;
-      if (Number(d.convocationRound || 1) >= 2) d.secondConvocationSentAt = U.today();
-      M.sendMail(
-        `الاستدعاءات الإلكترونية والتذكيرات المالية — ${d.assocName}`,
-        `التاريخ: ${d.submittedAt} ${d.time} — المكان: ${d.place}\nالمصوتون المسددون (استدعاء رسمي): ${q.paidVotingCount}\nغير المسددين (تذكير مالي): ${q.unpaidVotingCount}\nالنصاب المطلوب: ${q.quorumRequired}\nجدول الأعمال:\n${d.agenda.join("\n")}`,
-        a,
-        "INVITES"
-      );
+      const members = (d.members || []).filter(member => member.category !== "NON_VOTING");
+      if (!members.length) return window.UI.toast("لا توجد استدعاءات أو تذكيرات لإرسالها في قائمة هذا الملف.", "info");
+      members.forEach(member => { member.mailId ||= U.uid("MEM"); });
+      const routing = await M.getNoticeRouting();
+      if (!routing.ok) return window.UI.toast(`تعذّر تحديد وضع إرسال الاستدعاءات (${routing.error}).`, "err");
       S.notify("استدعاءات وتذكيرات مالية", `${d.assocName}: ${q.paidVotingCount} استدعاء إلكتروني و${q.unpaidVotingCount} تذكير مالي`, d.assocId);
       S.logAudit("إرسال الاستدعاءات والتذكيرات", `${d.assocName} (استدعاء: ${q.paidVotingCount}، تذكير: ${q.unpaidVotingCount})`, d.wilaya);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      let confirmed = 0;
+      for (const member of members) {
+        const subject = member.paid ? "استدعاء لحضور الجمعية العامة" : "تذكير بتسوية الاشتراك السنوي";
+        const body = member.paid
+          ? `الموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nجدول الأعمال:\n${(d.agenda || []).join("\n")}`
+          : "يرجى تسوية اشتراكك السنوي لدى الجمعية.";
+        const recipient = noticeTarget("members", member, { id: member.mailId, assocId: d.assocId, dossierId: d.id, wilaya: d.wilaya });
+        const result = await M.sendMail(`${subject} — ${d.assocName}`, body, recipient, "INVITES", { mode: routing.mode });
+        if (result.ok) confirmed++;
+      }
+      if (confirmed && confirmed === members.length) {
+        d.initialInviteSent = true;
+        if (Number(d.convocationRound || 1) >= 2) d.secondConvocationSentAt = U.today();
+        await S.saveState({ clubId: d.assocId, dossierId: d.id });
+      }
       window.App.render();
-      window.UI.toast(`أُرسلت ${q.paidVotingCount} دعوة إلكترونية و${q.unpaidVotingCount} تذكير مالي.`, "ok");
+      window.UI.toast(`تأكّد إرسال ${confirmed} من ${members.length} رسالة. تظهر المحاولات المتعذّرة في طابور البريد.`, confirmed === members.length ? "ok" : "warn");
     });
   }
 
@@ -1308,19 +1372,21 @@ window.AT_FLOWS = (() => {
         }
       }
 
-      M.sendMail(
-        `اعتماد رسمي لمحضر الجمعية العامة — ${r.assocName} (${visa})`,
-        `تأشيرة المفتشية: ${visa} بتاريخ ${visaDate}\nبيانات QR:\n${qrPayload}\nالخلاصة: ${r.summary}`,
-        assoc,
-        "PV_ACCREDITED"
-      );
       S.notify("اعتماد وأرشفة محضر رسمي", `${r.assocName} — تأشيرة ${visa}. تم توليد رمز QR والرفع للوزارة.`, r.assocId);
       S.logAudit("اعتماد المفتشية وأرشفة المحضر", `${r.assocName} — تأشيرة ${visa}`, r.wilaya);
       await S.saveState({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archive: true, files: true, audit: true });
+      const archivedReport = window.state.archive.find(item => item.pvId === r.id);
+      const delivery = archivedReport && await M.sendMail(
+        `اعتماد رسمي لمحضر الجمعية العامة — ${r.assocName} (${visa})`,
+        `تأشيرة المفتشية: ${visa} بتاريخ ${visaDate}\nالخلاصة: ${r.summary}`,
+        noticeTarget("association", assoc),
+        "PV_ACCREDITED",
+        { reportId: archivedReport.id }
+      );
 
       window.UI.closeModal();
       window.App.render();
-      window.UI.toast(`تم الاعتماد بالتأشيرة ${visa} وتوليد رمز QR والأرشفة الدائمة.`, "ok");
+      window.UI.toast(delivery?.ok ? `أُرشف المحضر بالتأشيرة ${visa} وأُرسل إلى الجمعية.` : `أُرشف المحضر بالتأشيرة ${visa} وتعذّر تأكيد الإرسال.`, delivery?.ok ? "ok" : "warn");
     });
   }
 
@@ -1604,11 +1670,11 @@ window.AT_FLOWS = (() => {
       window.state.accounts.push({
         username: `REP-${w}-${id}`, code: accessCode, role: "REP", wilaya: w, name: v.name, entityId: id
       });
-      M.sendMail("تسجيلكم كممثل لمديرية الشباب والرياضة", `تم تسجيلكم كممثل معتمد للجمعيات العامة.\nرمز التطبيق المرافق: ${accessCode}`, { ...rep, routeKind: "representative" }, "REP_APPROVED");
       S.logAudit("تسجيل ممثل مديرية", `${v.name} — ${U.wName(w)}`, w);
       await S.saveState({ wilaya: w, governance: true, audit: true });
+      const delivery = await M.sendMail("تسجيلكم كممثل لمديرية الشباب والرياضة", `تم تسجيلكم كممثل معتمد للجمعيات العامة.\nرمز التطبيق المرافق: ${accessCode}`, noticeTarget("representative", rep), "REP_APPROVED");
       window.App.render();
-      window.UI.openModal("تم تسجيل الممثل بنجاح", `<div class="alert alert-ok">الممثل: <b>${U.esc(v.name)}</b><br>تم إرسال رمز التطبيق إلى البريد المسجل.</div>`);
+      window.UI.toast(delivery.ok ? "تم تسجيل الممثل وإرسال رمز التطبيق." : "تم تسجيل الممثل وتعذّر تأكيد إرسال رمز التطبيق.", delivery.ok ? "ok" : "warn");
     });
   }
 
@@ -1638,7 +1704,7 @@ window.AT_FLOWS = (() => {
       }
       S.logAudit("اعتماد ممثل مديرية", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya);
       await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
-      const mailResult = await M.sendMail("اعتمادكم كممثل لمديرية الشباب والرياضة", `تم اعتماد طلب تسجيلكم كممثل للمديرية.\nرمز الدخول للتطبيق: ${rep.accessCode}`, { ...rep, routeKind: "representative" }, "REP_APPROVED");
+      const mailResult = await M.sendMail("اعتمادكم كممثل لمديرية الشباب والرياضة", `تم اعتماد طلب تسجيلكم كممثل للمديرية.\nرمز الدخول للتطبيق: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_APPROVED");
       window.App.render();
       window.UI.toast(mailResult?.ok ? "تم اعتماد الممثل وإرسال رمز الدخول." : "تم اعتماد الممثل، لكن تعذر تأكيد إرسال البريد الإلكتروني.", mailResult?.ok ? "ok" : "warn");
     });
@@ -1664,7 +1730,7 @@ window.AT_FLOWS = (() => {
       window.state.accounts = window.state.accounts.filter(a => a.entityId !== rep.id);
       S.logAudit("رفض طلب ممثل مديرية", `${rep.fullName}: ${reason}`, rep.wilaya);
       await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
-      const mailResult = await M.sendMail("نتيجة طلب تسجيل ممثل المديرية", `تم رفض طلب تسجيلكم.\nالتعليل: ${reason}`, { ...rep, routeKind: "representative" }, "REP_REJECTED");
+      const mailResult = await M.sendMail("نتيجة طلب تسجيل ممثل المديرية", `تم رفض طلب تسجيلكم.\nالتعليل: ${reason}`, noticeTarget("representative", rep), "REP_REJECTED");
       window.App.render();
       window.UI.toast(mailResult?.ok ? "تم حفظ قرار الرفض وإبلاغ مقدم الطلب." : "تم حفظ قرار الرفض، لكن تعذر تأكيد إرسال البريد الإلكتروني.", mailResult?.ok ? "ok" : "warn");
     });
@@ -1697,17 +1763,14 @@ window.AT_FLOWS = (() => {
       const code = U.genCode(`${T.prefix}-${w}`);
       const id = U.uid("ENT");
 
-      window.state.entities.push({ id, type: v.t, wilaya: w, name: v.n, email: v.e, username, code, active: true, createdAt: U.today() });
+      const entity = { id, type: v.t, wilaya: w, name: v.n, email: v.e, username, code, active: true, createdAt: U.today() };
+      window.state.entities.push(entity);
       window.state.accounts.push({ username, code, role: T.role, wilaya: w, name: v.n, entityId: id });
       S.logAudit("تسجيل جهة ولائية", `${T.label}: ${v.n} (${U.wName(w)})`, w);
-      M.sendMail(`حساب ${T.label} في AssociaTech-DZ`, `الجهة: ${v.n}\nالولاية: ${U.wName(w)}\nرمز الدخول السري: ${code}`, { email: v.e, forceEmail: true }, "ENTITY_REGISTERED");
       await S.saveState({ wilaya: "00", governance: true, audit: true });
+      const delivery = await M.sendMail(`حساب ${T.label} في AssociaTech-DZ`, `الجهة: ${v.n}\nالولاية: ${U.wName(w)}\nرمز الدخول السري: ${code}`, noticeTarget(entityNoticeKind[entity.type], entity), "ENTITY_REGISTERED");
       window.App.render();
-      window.UI.openModal(
-        "تم إنشاء الحساب وإرسال البيانات",
-        `<div class="alert alert-ok">اسم المستخدم: <b class="ltr">${U.esc(username)}</b><br>تم إخفاء رمز الدخول وإرساله إلى البريد المسجل للجهة.</div>
-         <p class="small muted">البريد المسجل: <b class="ltr">${U.esc(v.e)}</b></p>`
-      );
+      window.UI.toast(delivery.ok ? "تم إنشاء الحساب وإرسال بيانات الدخول." : "تم إنشاء الحساب وتعذّر تأكيد إرسال بيانات الدخول.", delivery.ok ? "ok" : "warn");
     });
   }
 
@@ -1731,10 +1794,10 @@ window.AT_FLOWS = (() => {
       e.code = U.genCode(`${window.AT_CONST.ENTITY_TYPES[e.type].prefix}-${e.wilaya}`);
       window.state.accounts.filter(a => a.entityId === id).forEach(a => { a.code = e.code; });
       S.logAudit("تجديد رمز جهة", e.name, e.wilaya);
-      M.sendMail(`تجديد رمز الدخول — ${e.name}`, `رمز الدخول الجديد: ${e.code}`, { email: e.email, forceEmail: true }, "ENTITY_CODE_REGEN");
       await S.saveState({ wilaya: "00", governance: true, audit: true });
+      const delivery = await M.sendMail(`تجديد رمز الدخول — ${e.name}`, `رمز الدخول الجديد: ${e.code}`, noticeTarget(entityNoticeKind[e.type], e), "ENTITY_CODE_REGEN");
       window.App.render();
-      window.UI.toast(`تم توليد رمز جديد وإرساله إلى البريد المسجل للجهة: ${e.email}`, "ok");
+      window.UI.toast(delivery.ok ? "تم تجديد رمز الجهة وإرساله." : "تم تجديد الرمز وتعذّر تأكيد الإرسال.", delivery.ok ? "ok" : "warn");
     });
   }
 
@@ -1747,24 +1810,31 @@ window.AT_FLOWS = (() => {
       const repAccounts = window.state.accounts.filter(a => a.entityId === rep.id || (a.role === "REP" && a.wilaya === rep.wilaya && a.name === rep.fullName));
       if (repAccounts.length) repAccounts.forEach(a => { a.code = rep.accessCode; });
       else window.state.accounts.push({ username: `REP-${rep.wilaya}-${rep.id}`, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, name: rep.fullName, entityId: rep.id });
-      M.sendMail("تجديد رمز تطبيق الممثل", `تم تجديد رمز الدخول الخاص بكم للتطبيق المرافق.\nرمز الدخول الجديد: ${rep.accessCode}`, { email: rep.email, forceEmail: true }, "REP_CODE_REGEN");
       S.logAudit("تجديد رمز ممثل", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya);
       await S.saveState({ wilaya: "00", governance: true, audit: true });
+      const delivery = await M.sendMail("تجديد رمز تطبيق الممثل", `تم تجديد رمز الدخول الخاص بكم للتطبيق المرافق.\nرمز الدخول الجديد: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_CODE_REGEN");
       window.App.render();
-      window.UI.toast(`تم توليد رمز جديد وإرساله إلى البريد المسجل للممثل: ${rep.email}`, "ok");
+      window.UI.toast(delivery.ok ? "تم تجديد رمز الممثل وإرساله." : "تم تجديد الرمز وتعذّر تأكيد الإرسال.", delivery.ok ? "ok" : "warn");
     });
   }
 
   function noticeTargets(category) {
-    if (["DJS-DIRECTOR", "INSPECTION", "DJS-BUREAU"].includes(window.App.role()) && !window.App.isNat()) {
-      return window.App.vis(window.state.associations).filter(a => a.wilaya === window.currentUser.wilaya);
+    if (category === "MEMBERS") {
+      const latest = new Map(window.App.vis(window.state.dossiers).map(dossier => [dossier.assocId, dossier]));
+      return [...latest.values()].flatMap(dossier => (dossier.members || []).map((member, index) => ({
+        id: `${dossier.id}:${index}`, name: `${member.name} — ${dossier.assocName}`, wilaya: dossier.wilaya,
+        email: member.email, member, dossier
+      })));
     }
+    if (category === "ASSOCIATIONS") {
+      return window.App.vis(window.state.associations)
+        .filter(assoc => window.App.isNat() || assoc.wilaya === window.currentUser.wilaya);
+    }
+    if (!window.App.isNat()) return [];
+    if (category === "REP") return window.state.representatives.filter(row => row.status === "APPROVED");
     const typeByRole = { "DJS-DIRECTOR": "DIRECTORATE", INSPECTION: "INSPECTION", "DJS-BUREAU": "BUREAU" };
-    const byWilaya = new Map();
-    window.state.entities.filter(e => e.type === typeByRole[category] && e.active !== false)
-      .sort((a, b) => Number(a.wilaya) - Number(b.wilaya))
-      .forEach(e => { if (!byWilaya.has(String(e.wilaya))) byWilaya.set(String(e.wilaya), e); });
-    return [...byWilaya.values()];
+    return window.state.entities.filter(e => e.type === typeByRole[category] && e.active !== false)
+      .sort((a, b) => Number(a.wilaya) - Number(b.wilaya));
   }
 
   function refreshNoticeRecipients() {
@@ -1802,8 +1872,8 @@ window.AT_FLOWS = (() => {
     noticeSelection = new Set();
     const national = window.App.isNat();
     const categories = national
-      ? [["DJS-DIRECTOR", "المدراء الولائيون"], ["INSPECTION", "المفتشيات"], ["DJS-BUREAU", "مكاتب الجمعيات"]]
-      : [["ASSOCIATIONS", "الجمعيات المسجلة في ولايتك"]];
+      ? [["DJS-DIRECTOR", "المديريات الولائية"], ["INSPECTION", "المفتشيات"], ["DJS-BUREAU", "مكاتب الجمعيات"], ["REP", "الممثلون المعتمدون"], ["ASSOCIATIONS", "الجمعيات"], ["MEMBERS", "أعضاء الجمعيات"]]
+      : [["ASSOCIATIONS", "الجمعيات المسجلة في ولايتك"], ["MEMBERS", "أعضاء الجمعيات في ولايتك"]];
     window.UI.openModal("إرسال إشعار", `<form onsubmit="AT_FLOWS.submitNotice(event)">
       <div class="form-group"><label class="form-label" for="noticeCategory">الفئة المستقبلة</label><select id="noticeCategory" class="form-input" onchange="AT_FLOWS.changeNoticeCategory()">${categories.map(([v,l]) => `<option value="${U.esc(v)}">${U.esc(l)}</option>`).join("")}</select></div>
       <div class="form-group"><label class="form-label" for="noticeSearch">بحث بالاسم أو الولاية</label><input id="noticeSearch" class="form-input" oninput="AT_FLOWS.refreshNoticeRecipients()" placeholder="اكتب للبحث"></div>
@@ -1884,35 +1954,43 @@ window.AT_FLOWS = (() => {
   async function submitNotice(event) {
     event.preventDefault();
     return runGuarded("submitNotice", async () => {
+      if (!P.hasPerm("notices.send")) return;
       const category = U.$("noticeCategory")?.value;
       const selected = noticeTargets(category).filter(x => noticeSelection.has(x.id));
       const title = (U.$("noticeTitle")?.value || "").trim();
       const body = (U.$("noticeBody")?.value || "").trim();
       if (!selected.length || !title || !body) return window.UI.toast("حدد جهة مستقبلة واحدة على الأقل وأدخل العنوان والنص.", "err");
-      const localAssoc = !window.App.isNat();
-      const mailResults = [];
-      const withoutEmail = selected.filter(x => !x.email).length;
-      for (const recipient of selected) {
-        const target = localAssoc ? `ASSOC:${recipient.id}` : `ROLE:${window.AT_CONST.ENTITY_TYPES[recipient.type]?.role}:W:${recipient.wilaya}`;
+      const routing = await M.getNoticeRouting();
+      if (!routing.ok) return window.UI.toast(`تعذّر تحديد وضع البريد (${routing.error}).`, "err");
+      const isMember = category === "MEMBERS";
+      const clubs = isMember ? [...new Set(selected.map(row => row.dossier.assocId))] : [];
+      if (isMember) selected.forEach(row => { row.member.mailId ||= U.uid("MEM"); });
+      const targets = isMember ? []
+        : selected.map(recipient => category === "ASSOCIATIONS" ? `ASSOC:${recipient.id}` : `ENTITY:${recipient.id}`);
+      for (const target of targets) {
         S.notify(title, body, target);
-        if (recipient.email) {
-          const routeKind = localAssoc ? "association" : recipient.type === "INSPECTION" ? "inspection" : "";
-          mailResults.push(M.sendMail(title, body, { email: recipient.email, forceEmail: true, routeKind }, "NOTICE"));
-        }
       }
       S.logAudit("إرسال إشعارات مستهدفة", `${title} — عدد الجهات: ${selected.length}`, window.currentUser.wilaya);
-      await S.saveState({ governance: true, audit: true });
-      const mailStatus = await Promise.all(mailResults);
+      await S.saveState({ clubs, governance: true, audit: true });
+      let failures = 0;
+      for (const recipient of selected) {
+        const kind = category === "ASSOCIATIONS" ? "association" : category === "REP" ? "representative" : entityNoticeKind[recipient.type];
+        const target = isMember ? noticeTarget("members", recipient.member, {
+          id: recipient.member.mailId, assocId: recipient.dossier.assocId, dossierId: recipient.dossier.id, wilaya: recipient.wilaya
+        }) : noticeTarget(kind, recipient);
+        const result = await M.sendMail(title, body, target, "NOTICE", { mode: routing.mode });
+        if (!result.ok) failures++;
+      }
       window.UI.closeModal();
       window.App.render();
-      const failures = mailStatus.filter(x => !x?.ok).length + withoutEmail;
       window.UI.toast(failures ? `حُفظ الإشعار وأُرسل إلى ${selected.length - failures} من ${selected.length} جهة؛ تعذر تأكيد ${failures} رسالة بسبب غياب البريد أو تعذر الإرسال.` : `أُرسل الإشعار إلى ${selected.length} جهة مستهدفة.`, failures ? "warn" : "ok");
     });
   }
 
   return {
     createAssoc, setAssocStatus, regenCode, deleteAssoc, viewAssoc,
-    addMember, removeMember, togglePaid, importMembers,
+    editRegisteredEmail,
+    addMember, editMemberEmail, removeMember, togglePaid, importMembers,
     requestGA, approveGA, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
     openInspectionWorkbench, confirmAccreditation, viewPV, switchPvSection, printPV, verifyVoteCode,

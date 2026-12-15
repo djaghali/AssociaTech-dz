@@ -767,10 +767,10 @@ window.AT_SYNC = (() => {
 
   let retryingNotices = false;
 
-  async function retryEmailNotices() {
+  async function retryEmailNotices(noticeId = "") {
     if (retryingNotices || !window.AT_MAIL?.canRetryNotices()) return;
     const user = window.currentUser;
-    const noticeOps = getNoticeQueue().filter(op => op.payload);
+    const noticeOps = getNoticeQueue().filter(op => op.payload && (!noticeId || noticeId === op.id));
     let noticesOk = 0;
     retryingNotices = true;
     try {
@@ -783,7 +783,6 @@ window.AT_SYNC = (() => {
           noticesOk++;
         } else {
           window.AT_STATE.enqueueSyncOp({ ...op, lastError: result.error || "تعذّر تأكيد إرسال البريد" });
-          if (result.error === "BRIDGE_OPERATION_FORBIDDEN" || result.error === "INVALID_KEY") break;
         }
       }
     } finally {
@@ -818,12 +817,20 @@ window.AT_SYNC = (() => {
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
     const mode = window.AT_PERMS.getSettings().syncMode || "realtime";
     const scope = getActiveScope();
+    const mailErrors = {
+      MAIL_ADDRESS_MISSING_OR_INVALID: "عنوان المستلم المسجّل مفقود أو غير صالح",
+      MAIL_RECIPIENT_NOT_FOUND: "لم يجد الجسر سجل المستلم المحدد",
+      MAIL_MODE_CHANGED: "تغيّر وضع التوجيه منذ إنشاء الإشعار. راجع الوجهة قبل إعادة إرساله.",
+      BRIDGE_SESSION_REQUIRED: "اربط اعتماد البريد لإرسال هذه الرسالة",
+      MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
+    };
 
     const renderRow = q => `<tr>
       <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div></td>
-      <td class="small">${U.esc(q.lastError || "—")}</td>
+      <td class="small">${U.esc(mailErrors[q.lastError] || q.lastError || "—")}</td>
       <td>${Number(q.retries || 1)}</td>
-      <td class="small">${U.esc((q.updatedAt || "").replace("T", " ").slice(0, 19))}</td>
+      <td class="small">${U.esc((q.updatedAt || "").replace("T", " ").slice(0, 19))}
+        ${canRetryNotices && q.kind === "EMAIL_NOTICE" && q.payload ? `<button type="button" class="btn btn-sm" data-notice="${U.esc(q.id)}" onclick="AT_SYNC.retryEmailNotices(this.dataset.notice)">إعادة هذه الرسالة</button>` : ""}</td>
     </tr>`;
     const columns = ["العملية / الملف", "آخر خطأ مسجّل", "المحاولات", "آخر محاولة"];
 
