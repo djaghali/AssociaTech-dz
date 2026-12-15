@@ -82,7 +82,13 @@ window.AT_MAIL = (() => {
   }
 
   function isDriveOnly() {
-    return Boolean(bridgeCredential && bridgeIdentity === window.currentUser && bridgeDriveOnly);
+    const user = window.currentUser;
+    return (user?.role === "ADMIN-ALL" && user.username === "admin") ||
+      Boolean(bridgeCredential && bridgeIdentity === user && bridgeDriveOnly);
+  }
+
+  function canRetryNotices() {
+    return Boolean(bridgeCredential && bridgeIdentity === window.currentUser && !isDriveOnly());
   }
 
   function disconnectBridge() {
@@ -115,23 +121,25 @@ window.AT_MAIL = (() => {
   }
 
   function sendMail(subject, body, target, type = "NOTICE") {
+    if (isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
     const to = effectiveMail(target);
     const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
-    return bridgePost({
+    const payload = {
       type,
       to,
       routeKind: target?.forceEmail ? "" : routeKindFor(target),
       testRouting: test.enabled === true && !target?.forceEmail,
       subject: `[AssociaTech-DZ] ${subject}`,
       body
-    }).then(res => {
+    };
+    return bridgePost(payload).then(res => {
       if (!res.ok) {
         window.AT_STATE?.enqueueSyncOp?.({
-          id: `MAIL-NOTICE-${Date.now().toString(36)}`,
+          id: U.uid("MAIL-NOTICE"),
           kind: "EMAIL_NOTICE",
           label: subject,
           lastError: res.error || "تعذّر إرسال البريد",
-          payload: { type, to, subject: `[AssociaTech-DZ] ${subject}`, body }
+          payload
         });
       }
       return res;
@@ -699,6 +707,7 @@ window.AT_MAIL = (() => {
     effectiveMail,
     connectBridge,
     isDriveOnly,
+    canRetryNotices,
     disconnectBridge,
     bridgePost,
     bridgeGet,
