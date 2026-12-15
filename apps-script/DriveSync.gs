@@ -96,6 +96,7 @@ button:disabled{opacity:.55;cursor:wait} input{display:block;margin:.7rem 0} #st
 <section>
 <h2>تنزيل نسخة Drive</h2>
 <button id="download" type="button">تنزيل آخر نسخة</button>
+<a id="downloadLink" hidden>حفظ ملف النسخة الاحتياطية</a>
 </section>
 <section>
 <h2>حفظ بيانات المنصة في Drive</h2>
@@ -107,6 +108,7 @@ button:disabled{opacity:.55;cursor:wait} input{display:block;margin:.7rem 0} #st
 <script>
 const status = document.getElementById('status');
 const download = document.getElementById('download');
+const downloadLink = document.getElementById('downloadLink');
 const save = document.getElementById('save');
 const source = document.getElementById('source');
 function busy(value, message) {
@@ -121,15 +123,11 @@ download.addEventListener('click', function() {
   busy(true, 'جارٍ تحميل النسخة…');
   google.script.run.withFailureHandler(failure).withSuccessHandler(function(result) {
     if (!result.ok || !result.rev) return busy(false, 'لا توجد نسخة محفوظة بعد.');
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result.state, null, 2)], {type:'application/json'}));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'associatech-drive-backup-r' + result.rev + '.json';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
-    busy(false, 'تم تجهيز النسخة رقم ' + result.rev + ' للتنزيل.');
+    if (downloadLink.href) URL.revokeObjectURL(downloadLink.href);
+    downloadLink.href = URL.createObjectURL(new Blob([JSON.stringify(result.state, null, 2)], {type:'application/json'}));
+    downloadLink.download = 'associatech-drive-backup-r' + result.rev + '.json';
+    downloadLink.hidden = false;
+    busy(false, 'النسخة رقم ' + result.rev + ' جاهزة. اضغط رابط الحفظ لتنزيلها.');
   }).ownerBackupRead();
 });
 save.addEventListener('click', async function() {
