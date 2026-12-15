@@ -46,7 +46,7 @@ window.AT_MAIL = (() => {
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           ...payload,
-          portalAuth: { credential, role: user.role, username: user.username }
+          ...(user ? { portalAuth: { credential, role: user.role, username: user.username } } : {})
         })
       });
       if (!response.ok) return { ok: false, error: `HTTP_${response.status}` };
@@ -88,7 +88,12 @@ window.AT_MAIL = (() => {
   }
 
   function canRetryNotices() {
-    return Boolean(bridgeCredential && bridgeIdentity === window.currentUser && !isDriveOnly());
+    return Boolean(window.currentUser && !isDriveOnly() &&
+      (usesDemoNoticeRouting() || (bridgeCredential && bridgeIdentity === window.currentUser)));
+  }
+
+  function usesDemoNoticeRouting() {
+    return window.AT_CONFIG?.testMailRouting?.enabled === true;
   }
 
   function disconnectBridge() {
@@ -120,6 +125,16 @@ window.AT_MAIL = (() => {
     return bridgeRequest(params);
   }
 
+  function postNotice(payload, noticeId) {
+    if (!window.currentUser || isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
+    const routeByType = { INVITES: "members", REP_ASSIGN: "inspection", GA_REQUEST: "association", PV_ACCREDITED: "association" };
+    const routeKind = payload.type === "NOTICE" ? payload.routeKind : routeByType[payload.type];
+    if (usesDemoNoticeRouting() && ["members", "inspection", "association"].includes(routeKind)) {
+      return callStaticBridge({ action: "demoNotice", noticeId, routeKind, subject: payload.subject, body: payload.body });
+    }
+    return bridgePost(payload);
+  }
+
   function sendMail(subject, body, target, type = "NOTICE") {
     if (isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
     const to = effectiveMail(target);
@@ -127,15 +142,16 @@ window.AT_MAIL = (() => {
     const payload = {
       type,
       to,
-      routeKind: target?.forceEmail ? "" : routeKindFor(target),
+      routeKind: target?.routeKind || (target?.forceEmail ? "" : routeKindFor(target)),
       testRouting: test.enabled === true && !target?.forceEmail,
       subject: `[AssociaTech-DZ] ${subject}`,
       body
     };
-    return bridgePost(payload).then(res => {
+    const noticeId = U.uid("MAIL-NOTICE");
+    return postNotice(payload, noticeId).then(res => {
       if (!res.ok) {
         window.AT_STATE?.enqueueSyncOp?.({
-          id: U.uid("MAIL-NOTICE"),
+          id: noticeId,
           kind: "EMAIL_NOTICE",
           label: subject,
           lastError: res.error || "تعذّر إرسال البريد",
@@ -708,8 +724,10 @@ window.AT_MAIL = (() => {
     connectBridge,
     isDriveOnly,
     canRetryNotices,
+    usesDemoNoticeRouting,
     disconnectBridge,
     bridgePost,
+    postNotice,
     bridgeGet,
     sendMail,
     recipients,
