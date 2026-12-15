@@ -360,6 +360,27 @@ function normalizedBridgeAddresses_(values) {
   }).map(function(value) { return value.toLowerCase(); }) : [];
 }
 
+function sendCentralTestNotice_(data) {
+  if (typeof data.noticeId !== "string" || !/^MAIL-NOTICE-[A-Z0-9-]{1,80}$/i.test(data.noticeId) ||
+      typeof data.subject !== "string" || !data.subject.startsWith("[AssociaTech-DZ] ") || data.subject.length > 350 ||
+      /[\r\n]/.test(data.subject) || typeof data.body !== "string" || !data.body.trim() || data.body.length > 24000) {
+    return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+  }
+  return withScriptLock_(function() {
+    const cache = CacheService.getScriptCache();
+    const key = "test-notice:" + data.noticeId;
+    if (cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
+    try {
+      MailApp.sendEmail(CENTRAL_EMAIL, data.subject, data.body);
+    } catch (error) {
+      console.error("Central test notice failed", error);
+      return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
+    }
+    cache.put(key, "1", 21600);
+    return jsonOut_({ ok: true, mailSent: true });
+  });
+}
+
 function doPost(e) {
   let data;
   try {
@@ -368,6 +389,7 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if (data.action === "centralTestNotice") return sendCentralTestNotice_(data);
   if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
