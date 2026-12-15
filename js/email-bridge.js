@@ -33,6 +33,7 @@ window.AT_MAIL = (() => {
   }
 
   let bridgeCredential = "";
+  let bridgeDriveOnly = false;
   let bridgeIdentity = null;
 
   async function callStaticBridge(payload, user, credential) {
@@ -75,11 +76,18 @@ window.AT_MAIL = (() => {
     }
     bridgeCredential = credential;
     bridgeIdentity = user;
-    window.UI.toast("تم ربط البريد والملفات لهذا الحساب.", "ok");
+    bridgeDriveOnly = result.driveOnly === true;
+    window.UI.toast(bridgeDriveOnly ? "تم ربط ملفات Drive لهذا الحساب." : "تم ربط البريد والملفات لهذا الحساب.", "ok");
+    window.App?.render?.();
+  }
+
+  function isDriveOnly() {
+    return Boolean(bridgeCredential && bridgeIdentity === window.currentUser && bridgeDriveOnly);
   }
 
   function disconnectBridge() {
     bridgeCredential = "";
+    bridgeDriveOnly = false;
     bridgeIdentity = null;
   }
 
@@ -90,8 +98,7 @@ window.AT_MAIL = (() => {
     const identity = bridgeIdentity;
     const result = await callStaticBridge(payload, identity, bridgeCredential);
     if (identity === bridgeIdentity && result.error === "BRIDGE_CREDENTIAL_REJECTED") {
-      bridgeCredential = "";
-      bridgeIdentity = null;
+      disconnectBridge();
     }
     return result;
   }
@@ -235,7 +242,7 @@ window.AT_MAIL = (() => {
   async function deliver(meta, blob) {
     const rec = resolveRecipient(meta.toKey);
     const b64 = await toB64(blob);
-    const mailTo = effectiveMail(rec);
+    const mailTo = isDriveOnly() ? "" : effectiveMail(rec);
     const res = await bridgePost({
       type: "FILE",
       to: mailTo,
@@ -247,7 +254,7 @@ window.AT_MAIL = (() => {
       meta: { id: meta.id, wilaya: meta.wilaya, assocId: meta.assocId, from: meta.fromUser, category: meta.category }
     });
 
-    meta.mailTo = mailTo;
+    meta.mailTo = res.mailSent === false ? "" : mailTo;
     meta.updatedAt = new Date().toISOString();
     if (res.ok && res.confirmed) {
       meta.status = res.id ? "STORED" : "SENT";
@@ -312,14 +319,14 @@ window.AT_MAIL = (() => {
     };
 
     await idbPut(meta.id, file);
-    window.UI.toast("جارٍ رفع الملف إلى Google Drive وإرساله عبر الجسر…");
+    window.UI.toast("جارٍ رفع الملف إلى Google Drive…");
     await deliver(meta, file);
     window.state.files.unshift(meta);
-    window.AT_STATE.logAudit("إرسال ملف", `${meta.name} ← ${meta.toLabel} (${meta.status})`, meta.wilaya);
+    window.AT_STATE.logAudit("رفع ملف", `${meta.name} ← ${meta.toLabel} (${meta.status})`, meta.wilaya);
     window.UI.toast(
       meta.status === "PENDING_RETRY"
         ? `حُفظ الملف محلياً بانتظار إعادة الإرسال (${meta.lastError}).`
-        : "تم حفظ الملف في Google Drive وإرساله بنجاح.",
+        : meta.mailTo ? "تم حفظ الملف في Google Drive وإرساله بنجاح." : "تم حفظ الملف في Google Drive بنجاح.",
       meta.status === "PENDING_RETRY" ? "warn" : "ok"
     );
     return meta;
@@ -331,8 +338,8 @@ window.AT_MAIL = (() => {
     }
     const maxKB = Number(settings().maxFileKB || 700);
     const v = await window.UI.formModal({
-      title: "رفع وإرسال ملف",
-      ok: "إرسال",
+      title: isDriveOnly() ? "رفع ملف إلى Drive" : "رفع وإرسال ملف",
+      ok: isDriveOnly() ? "رفع" : "إرسال",
       desc: `يُرفع الملف إلى Google Drive مع حفظ بياناته الوصفية فقط في السحابة. الحد الأقصى: ${maxKB} كيلوبايت.`,
       fields: [
         { id: "f", label: "الملف (PDF أو صورة أو وثيقة)", type: "file", required: true },
@@ -691,6 +698,7 @@ window.AT_MAIL = (() => {
   return {
     effectiveMail,
     connectBridge,
+    isDriveOnly,
     disconnectBridge,
     bridgePost,
     bridgeGet,

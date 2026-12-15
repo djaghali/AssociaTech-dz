@@ -10,6 +10,8 @@ window.AT_PAGES = (() => {
 
   let assembliesViewMode = "table";
   let calendarMonth = "2026-12";
+  const DEFAULT_ADMIN_OVERVIEW_WILAYA = "04";
+  let adminOverviewWilaya = DEFAULT_ADMIN_OVERVIEW_WILAYA;
   let directorScope = "local"; // local | national (لمدير الشباب والرياضة)
   let selectedOverviewCard = null;
   let assocQ = "";
@@ -40,7 +42,15 @@ window.AT_PAGES = (() => {
     window.App.render();
   }
 
+  function setAdminOverviewWilaya(wilaya) {
+    if (window.App.role() !== "ADMIN-ALL" || !["", DEFAULT_ADMIN_OVERVIEW_WILAYA].includes(wilaya)) return;
+    adminOverviewWilaya = wilaya;
+    selectedOverviewCard = null;
+    window.App.render();
+  }
+
   function getOverviewScope() {
+    if (window.App.role() === "ADMIN-ALL" && adminOverviewWilaya) return "focus";
     if (window.App.role() === "DJS-DIRECTOR") return directorScope;
     return window.App.isNat() ? "national" : "local";
   }
@@ -48,7 +58,11 @@ window.AT_PAGES = (() => {
   function getOverviewDatasets() {
     const scopeMode = getOverviewScope();
     const useNational = scopeMode === "national";
-    const scopeFilter = arr => useNational ? (arr || []) : window.App.vis(arr || []);
+    const scopeFilter = arr => {
+      if (useNational) return arr || [];
+      if (scopeMode === "focus") return (arr || []).filter(item => U.wCode(item.wilaya) === adminOverviewWilaya);
+      return window.App.vis(arr || []);
+    };
     return {
       useNational,
       A: scopeFilter(window.state.associations),
@@ -337,6 +351,15 @@ window.AT_PAGES = (() => {
       const accreditedPct = A.length ? Math.round((Arc.length / A.length) * 100) : 0;
 
       const roleMeta = window.AT_CONST.ROLES[window.App.role()];
+      const adminSelector = window.App.role() === "ADMIN-ALL" ? `
+        <div class="scope-split">
+          <button type="button" class="scope-card ${adminOverviewWilaya ? "active" : ""}" aria-pressed="${Boolean(adminOverviewWilaya)}" onclick="AT_PAGES.setAdminOverviewWilaya('${DEFAULT_ADMIN_OVERVIEW_WILAYA}')">
+            <div><b><i class="fas fa-location-dot"></i> أم البواقي (04)</b><span>مؤشرات الولاية</span></div>
+          </button>
+          <button type="button" class="scope-card ${adminOverviewWilaya ? "" : "active"}" aria-pressed="${!adminOverviewWilaya}" onclick="AT_PAGES.setAdminOverviewWilaya('')">
+            <div><b><i class="fas fa-globe"></i> جميع الولايات</b><span>المؤشرات الوطنية</span></div>
+          </button>
+        </div>` : "";
       const isDir = window.App.role() === "DJS-DIRECTOR";
       const natA = window.state.cloudSummary?.totals?.associations ?? window.state.associations.length;
       const locA = window.App.vis(window.state.associations).length;
@@ -362,7 +385,9 @@ window.AT_PAGES = (() => {
       const demoActions = P.hasPerm("settings.manage")
         ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار أحد نماذج التجربة الخمسة</button>${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة البيانات السابقة</button>` : ""}`
         : "";
-      return window.UI.head("نظرة عامة", `النطاق المعروض: ${useNational ? "المستوى الوطني" : "المستوى الولائي"} — الجهة: ${U.roleLabel(window.App.role(), window.currentUser?.wilaya)}`, demoActions)
+      const overviewScopeLabel = useNational ? "المستوى الوطني" : getOverviewScope() === "focus" ? "أم البواقي (04)" : "المستوى الولائي";
+      return window.UI.head("نظرة عامة", `النطاق المعروض: ${overviewScopeLabel} — الجهة: ${U.roleLabel(window.App.role(), window.currentUser?.wilaya)}`, demoActions)
+        + adminSelector
         + dirSplitter
         + (roleMeta?.readOnly ? `<div class="alert alert-info"><i class="fas fa-eye"></i> <b>وضع الرقابة العليا (للقراءة فقط):</b> اضغط على أي بطاقة لعرض تفاصيلها وجداولها مرتبة حسب الولايات.</div>` : "")
         + (window.App.role() === "INSPECTION" ? `<div class="alert alert-info"><i class="fas fa-clipboard-check"></i> <b>فضاء ${U.esc(U.roleLabel("INSPECTION", window.currentUser?.wilaya))}:</b> مطابقة الوثائق والاعتماد النهائي للمحاضر وتوليد التأشيرة الأوتوماتيكية ورمز QR.</div>` : "")
@@ -670,7 +695,7 @@ window.AT_PAGES = (() => {
       return window.UI.head(
         "الملفات والبريد الإلكتروني",
         `التخزين السحابي عبر Google Drive والبيانات الوصفية فقط في Realtime Database (الحد الأقصى: ${maxFileKB} كيلوبايت).`,
-        `${P.hasPerm("files.sync_inbox") ? `<button type="button" class="btn btn-blue" onclick="AT_MAIL.syncInbox()"><i class="fas fa-rotate"></i> مزامنة البريد الوارد</button>` : ""}
+        `${P.hasPerm("files.sync_inbox") && !M.isDriveOnly() ? `<button type="button" class="btn btn-blue" onclick="AT_MAIL.syncInbox()"><i class="fas fa-rotate"></i> مزامنة البريد الوارد</button>` : ""}
          ${P.hasPerm("files.upload") ? `<button type="button" class="btn btn-primary" onclick="AT_MAIL.uploadFile()"><i class="fas fa-upload"></i> رفع ملف</button>` : ""}`
       )
       + `<div class="alert alert-info">البريد المركزي: <b class="ltr">${U.esc(centralEmail)}</b> — الوضع: ${mailMode === "central" ? "بريد مركزي موحّد" : "بريد خاص بكل جهة"}</div>
@@ -691,7 +716,8 @@ window.AT_PAGES = (() => {
     setCalendarMonth,
     setDirectorScope,
     selectOverviewCard,
-    getOverviewScope,
+    getOverviewDatasets,
+    setAdminOverviewWilaya,
     toggleCalGroup,
     filterAssocs,
     filterArchive,
@@ -700,6 +726,7 @@ window.AT_PAGES = (() => {
     resetViewState: () => {
       selectedOverviewCard = null;
       directorScope = "local";
+      adminOverviewWilaya = DEFAULT_ADMIN_OVERVIEW_WILAYA;
       assocQ = "";
       archiveQ = "";
       filesQ = "";

@@ -272,9 +272,7 @@ window.App = (() => {
     const textColor = isDark ? "#d8ebe1" : "#0f291e";
 
     if (page === "overview" && U.$("c1") && U.$("c2")) {
-      const useNational = window.AT_PAGES.getOverviewScope() === "national";
-      const A = useNational ? window.state.associations : vis(window.state.associations);
-      const D = useNational ? window.state.dossiers : vis(window.state.dossiers);
+      const { useNational, A, D } = window.AT_PAGES.getOverviewDatasets();
       const st = ["نشطة", "متوقفة", "معاقبة"];
       const col = ["#0e9f5a", "#d97706", "#ce3543"];
       charts.push(new Chart(U.$("c1"), {
