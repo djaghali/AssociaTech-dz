@@ -1895,7 +1895,10 @@ window.AT_FLOWS = (() => {
       for (const recipient of selected) {
         const target = localAssoc ? `ASSOC:${recipient.id}` : `ROLE:${window.AT_CONST.ENTITY_TYPES[recipient.type]?.role}:W:${recipient.wilaya}`;
         S.notify(title, body, target);
-        if (recipient.email) mailResults.push(M.sendMail(title, body, { email: recipient.email, forceEmail: true }, "NOTICE"));
+        if (recipient.email) {
+          const routeKind = localAssoc ? "association" : recipient.type === "INSPECTION" ? "inspection" : "";
+          mailResults.push(M.sendMail(title, body, { email: recipient.email, forceEmail: true, routeKind }, "NOTICE"));
+        }
       }
       S.logAudit("إرسال إشعارات مستهدفة", `${title} — عدد الجهات: ${selected.length}`, window.currentUser.wilaya);
       await S.saveState({ governance: true, audit: true });

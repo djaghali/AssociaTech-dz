@@ -89,10 +89,10 @@ window.AT_MAIL = (() => {
 
   function canRetryNotices() {
     return Boolean(window.currentUser && !isDriveOnly() &&
-      (usesCentralTestMail() || (bridgeCredential && bridgeIdentity === window.currentUser)));
+      (usesDemoNoticeRouting() || (bridgeCredential && bridgeIdentity === window.currentUser)));
   }
 
-  function usesCentralTestMail() {
+  function usesDemoNoticeRouting() {
     return window.AT_CONFIG?.testMailRouting?.enabled === true;
   }
 
@@ -127,8 +127,10 @@ window.AT_MAIL = (() => {
 
   function postNotice(payload, noticeId) {
     if (!window.currentUser || isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
-    if (usesCentralTestMail()) {
-      return callStaticBridge({ action: "centralTestNotice", noticeId, subject: payload.subject, body: payload.body });
+    const routeByType = { INVITES: "members", REP_ASSIGN: "inspection", GA_REQUEST: "association", PV_ACCREDITED: "association" };
+    const routeKind = payload.type === "NOTICE" ? payload.routeKind : routeByType[payload.type];
+    if (usesDemoNoticeRouting() && ["members", "inspection", "association"].includes(routeKind)) {
+      return callStaticBridge({ action: "demoNotice", noticeId, routeKind, subject: payload.subject, body: payload.body });
     }
     return bridgePost(payload);
   }
@@ -140,7 +142,7 @@ window.AT_MAIL = (() => {
     const payload = {
       type,
       to,
-      routeKind: target?.forceEmail ? "" : routeKindFor(target),
+      routeKind: target?.routeKind || (target?.forceEmail ? "" : routeKindFor(target)),
       testRouting: test.enabled === true && !target?.forceEmail,
       subject: `[AssociaTech-DZ] ${subject}`,
       body
@@ -722,7 +724,7 @@ window.AT_MAIL = (() => {
     connectBridge,
     isDriveOnly,
     canRetryNotices,
-    usesCentralTestMail,
+    usesDemoNoticeRouting,
     disconnectBridge,
     bridgePost,
     postNotice,

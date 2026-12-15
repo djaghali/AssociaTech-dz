@@ -814,7 +814,7 @@ window.AT_SYNC = (() => {
     const notices = getNoticeQueue();
     const driveOnly = window.AT_MAIL?.isDriveOnly();
     const canRetryNotices = window.AT_MAIL?.canRetryNotices();
-    const centralTestMail = window.AT_MAIL?.usesCentralTestMail();
+    const demoNoticeRouting = window.AT_MAIL?.usesDemoNoticeRouting();
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
     const mode = window.AT_PERMS.getSettings().syncMode || "realtime";
     const scope = getActiveScope();
@@ -844,7 +844,7 @@ window.AT_SYNC = (() => {
       ${window.UI.table(columns, queue.map(renderRow), "لا توجد عمليات بيانات أو ملفات في طابور إعادة المحاولة.")}
       ${notices.length ? `
         <h3>إشعارات البريد غير المرسلة (${notices.length})</h3>
-        <p class="small muted">${driveOnly ? "الإرسال بالبريد معطّل لهذا الحساب. بقيت هذه الإشعارات للمراجعة." : centralTestMail ? "تُرسل الإشعارات التجريبية إلى البريد المركزي." : canRetryNotices ? "يمكن إعادة محاولة إرسال الإشعارات من الزر أدناه." : "إعادة إرسال الإشعارات تتطلّب ربط اعتماد جسر يتيح البريد."}</p>
+        <p class="small muted">${driveOnly ? "الإرسال بالبريد معطّل لهذا الحساب. بقيت هذه الإشعارات للمراجعة." : demoNoticeRouting ? "تُرسل إشعارات التجربة إلى بريد الفئة المستقبلة. قد تتطلّب العمليات الأخرى ربط الجسر." : canRetryNotices ? "يمكن إعادة محاولة إرسال الإشعارات من الزر أدناه." : "إعادة إرسال الإشعارات تتطلّب ربط اعتماد جسر يتيح البريد."}</p>
         ${window.UI.table(columns, notices.map(renderRow))}
       ` : ""}
       <div class="modal-actions">
