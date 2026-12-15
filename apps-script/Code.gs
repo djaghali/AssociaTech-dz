@@ -22,10 +22,14 @@ const MAX_BODY_CHARS = 1500;
 const MAX_STORED_IDS = 500;
 const MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEMO_NOTICE_ROUTES = {
+  central: TEST_MAIL_ROUTING.central,
   members: TEST_MAIL_ROUTING.members,
   inspection: TEST_MAIL_ROUTING.representative,
+  representative: TEST_MAIL_ROUTING.representative,
+  directorate: TEST_MAIL_ROUTING.representative,
   association: TEST_MAIL_ROUTING.association
 };
+const NOTICE_SETTINGS_PROPERTY = "PORTAL_NOTICE_ROUTING";
 
 function getOrCreateFolder_() {
   const it = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
@@ -312,6 +316,13 @@ function staticBridgeRequest_(request) {
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
   if (action === "authorize") return { action: action, driveOnly: driveOnly };
+  if (["registeredNotice", "noticeSettings"].indexOf(action) >= 0) {
+    if (driveOnly || grant.allow.indexOf("mail") < 0 ||
+        (action === "noticeSettings" && grant.role !== "MJS-ADMIN")) {
+      return { error: "BRIDGE_OPERATION_FORBIDDEN" };
+    }
+    return { action: action, request: request, grant: grant };
+  }
   if (driveOnly && ["mail", "inbox"].indexOf(action) >= 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
   if (grant.allow.indexOf(action) < 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
 
@@ -365,9 +376,81 @@ function normalizedBridgeAddresses_(values) {
   }).map(function(value) { return value.toLowerCase(); }) : [];
 }
 
-function sendDemoNotice_(data) {
-  const recipient = Object.prototype.hasOwnProperty.call(DEMO_NOTICE_ROUTES, data.routeKind)
-    ? DEMO_NOTICE_ROUTES[data.routeKind] : "";
+function noticeRouting_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(NOTICE_SETTINGS_PROPERTY);
+  if (!raw) return { mode: "demo", addresses: DEMO_NOTICE_ROUTES };
+  const saved = JSON.parse(raw);
+  if (!saved || ["demo", "registered"].indexOf(saved.mode) < 0 || !saved.addresses) throw new Error("Invalid notice settings");
+  const addresses = Object.assign({}, DEMO_NOTICE_ROUTES);
+  Object.keys(addresses).forEach(function(kind) {
+    if (Object.prototype.hasOwnProperty.call(saved.addresses, kind)) {
+      const address = normalizedBridgeAddresses_([saved.addresses[kind]])[0];
+      if (!address) throw new Error("Invalid notice address");
+      addresses[kind] = address;
+    }
+  });
+  return { mode: saved.mode, addresses: addresses };
+}
+
+function updateNoticeRouting_(data) {
+  if (!data.settings) return jsonOut_({ ok: true, routing: noticeRouting_() });
+  const settings = data.settings;
+  if (["demo", "registered"].indexOf(settings.mode) < 0 || !settings.addresses) {
+    return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+  }
+  const addresses = {};
+  const valid = Object.keys(DEMO_NOTICE_ROUTES).every(function(kind) {
+    const address = normalizedBridgeAddresses_([settings.addresses[kind]])[0];
+    if (!address) return false;
+    addresses[kind] = address;
+    return true;
+  });
+  if (!valid) return jsonOut_({ ok: false, error: "MAIL_ADDRESS_INVALID" });
+  const routing = { mode: settings.mode, addresses: addresses };
+  PropertiesService.getScriptProperties().setProperty(NOTICE_SETTINGS_PROPERTY, JSON.stringify(routing));
+  return jsonOut_({ ok: true, routing: routing });
+}
+
+function firebaseMailRecord_(path) {
+  const response = UrlFetchApp.fetch(RTDB_URL + path + ".json", { muteHttpExceptions: true });
+  if (response.getResponseCode() !== 200) throw new Error("Firebase mail lookup failed");
+  return JSON.parse(response.getContentText());
+}
+
+function registeredNoticeTarget_(ref, grant) {
+  const id = /^[A-Za-z0-9_-]{1,180}$/;
+  if (!ref || !id.test(ref.id || "") || !/^[0-9]{2}$/.test(ref.wilaya || "") ||
+      (grant.wilaya !== "*" && grant.wilaya !== ref.wilaya)) return null;
+
+  if (ref.kind === "members" || ref.kind === "association") {
+    const assocId = ref.kind === "association" ? ref.id : ref.assocId;
+    if (!id.test(assocId || "") || (grant.assocId && assocId !== grant.assocId)) return null;
+    const doc = firebaseMailRecord_("associatech_dz_clubs/" + assocId);
+    if (!doc || doc.deleted || doc.wilaya !== ref.wilaya || !doc.club) return null;
+    if (ref.kind === "association") return doc.club;
+    const dossier = Object.values(doc.dossiers || {}).find(function(row) { return row && row.id === ref.dossierId; });
+    return dossier && Object.values(dossier.members || {}).find(function(row) { return row && row.mailId === ref.id; });
+  }
+
+  const typeByRoute = { inspection: "INSPECTION", directorate: "DIRECTORATE", bureau: "BUREAU" };
+  const type = typeByRoute[ref.kind];
+  if (ref.kind !== "representative" && !type) return null;
+  if (grant.assocId && ref.kind === "representative" && ref.id !== grant.entityId) return null;
+  const collection = ref.kind === "representative" ? "representatives" : "entities";
+  const matches = [];
+  for (const scope of ["national_summary", "wilaya_" + ref.wilaya]) {
+    const records = firebaseMailRecord_("associatech_dz_governance/" + scope + "/" + collection);
+    const target = Object.values(records || {}).find(function(row) {
+      return row && row.id === ref.id && row.wilaya === ref.wilaya &&
+        (ref.kind === "representative" || row.type === type);
+    });
+    if (target) matches.push(target);
+  }
+  matches.sort(function(a, b) { return (b.mailUpdatedAt || "").localeCompare(a.mailUpdatedAt || ""); });
+  return matches[0] && matches[0].active !== false ? matches[0] : null;
+}
+
+function sendNoticeMessage_(data, recipient, attachment) {
   if (!recipient || typeof data.noticeId !== "string" || !/^MAIL-NOTICE-[A-Z0-9-]{1,80}$/i.test(data.noticeId) ||
       typeof data.subject !== "string" || !data.subject.startsWith("[AssociaTech-DZ] ") || data.subject.length > 350 ||
       /[\r\n]/.test(data.subject) || typeof data.body !== "string" || !data.body.trim() || data.body.length > 24000) {
@@ -378,7 +461,8 @@ function sendDemoNotice_(data) {
     const key = "test-notice:" + data.noticeId;
     if (cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
     try {
-      MailApp.sendEmail(recipient, data.subject, data.body);
+      if (attachment) MailApp.sendEmail(recipient, data.subject, data.body, { attachments: [attachment] });
+      else MailApp.sendEmail(recipient, data.subject, data.body);
     } catch (error) {
       console.error("Demo notice failed", error);
       return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
@@ -386,6 +470,56 @@ function sendDemoNotice_(data) {
     cache.put(key, "1", 21600);
     return jsonOut_({ ok: true, mailSent: true });
   });
+}
+
+function sendRoutedNotice_(data, grant) {
+  try {
+    const routing = noticeRouting_();
+    const mode = data.mode || "demo";
+    if (routing.mode !== mode) return jsonOut_({ ok: false, error: "MAIL_MODE_CHANGED" });
+    const ref = data.recipient;
+    const kind = ref ? ref.kind : data.routeKind;
+    const key = kind === "bureau" ? "directorate" : kind;
+    if (mode === "demo" && !Object.prototype.hasOwnProperty.call(routing.addresses, key)) {
+      return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+    }
+    let recipient = routing.addresses[key];
+    if (mode === "registered" || data.reportId) {
+      if (!grant) return jsonOut_({ ok: false, error: "BRIDGE_CREDENTIAL_REJECTED" });
+      const target = registeredNoticeTarget_(ref, grant);
+      if (!target) return jsonOut_({ ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" });
+      if (mode === "registered") {
+        recipient = normalizedBridgeAddresses_([target.email])[0];
+        if (!recipient) return jsonOut_({ ok: false, error: "MAIL_ADDRESS_MISSING_OR_INVALID" });
+      }
+    }
+    let attachment;
+    if (data.reportId) {
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(data.reportId) || ref.kind !== "association") {
+        return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+      }
+      const report = firebaseMailRecord_("associatech_dz_archive/" + data.reportId);
+      if (!report || report.assocId !== ref.id || report.wilaya !== ref.wilaya) {
+        return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_FOUND" });
+      }
+      const text = [
+        "محضر الجمعية العامة", report.assocName, report.heldAt, report.place,
+        "تأشيرة المفتشية: " + (report.inspectionVisa || ""),
+        "عدد الحاضرين المسجلين: " + (report.presentCount || 0),
+        "النصاب: " + (report.quorumRequired || 0),
+        "جدول الأعمال:", Object.values(report.agenda || {}).join("\n"),
+        "نتائج التصويت:", Object.values(report.voteItems || {}).map(function(item) {
+          return [item.title, "نعم " + (item.yes || 0), "لا " + (item.no || 0), "امتناع " + (item.abstain || 0)].join(" | ");
+        }).join("\n"),
+        "الخلاصة:", report.summary
+      ].join("\n");
+      attachment = Utilities.newBlob(text, "text/plain; charset=UTF-8", "PV-" + data.reportId + ".txt");
+    }
+    return sendNoticeMessage_(data, recipient, attachment);
+  } catch (error) {
+    console.error("Notice routing failed", error);
+    return jsonOut_({ ok: false, error: "BRIDGE_NOTICE_ROUTING_FAILED" });
+  }
 }
 
 function doPost(e) {
@@ -396,11 +530,26 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
-  if (data.action === "demoNotice") return sendDemoNotice_(data);
+  if (data.action === "noticeRouting") {
+    try {
+      return jsonOut_({ ok: true, mode: noticeRouting_().mode });
+    } catch (error) {
+      return jsonOut_({ ok: false, error: "BRIDGE_CONFIGURATION_INVALID" });
+    }
+  }
+  if (data.action === "demoNotice") {
+    if (data.reportId || (data.mode && data.mode !== "demo")) return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+    return sendRoutedNotice_(data);
+  }
   if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
     if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly });
+    if (data.action === "registeredNotice") return sendRoutedNotice_(data.request, data.grant);
+    if (data.action === "noticeSettings") {
+      try { return updateNoticeRouting_(data.request); }
+      catch (error) { return jsonOut_({ ok: false, error: "BRIDGE_CONFIGURATION_INVALID" }); }
+    }
   } else if (!validBridgeKey_(data.key)) {
     return jsonOut_({ ok: false, error: "INVALID_KEY" });
   }

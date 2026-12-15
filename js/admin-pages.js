@@ -141,7 +141,7 @@ window.AT_ADMIN_PAGES = (() => {
               <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(centralEmail)}">
             </div>
             <div class="form-group">
-              <label class="form-label" for="set_mailMode">وضع توجيه البريد</label>
+              <label class="form-label" for="set_mailMode">وجهة بريد الملفات</label>
               <select class="form-input" id="set_mailMode">
                 <option value="central" ${s.mailMode === "central" ? "selected" : ""}>بريد مركزي موحّد (مرحلة التجربة)</option>
                 <option value="perEntity" ${s.mailMode === "perEntity" ? "selected" : ""}>بريد خاص بكل جهة + نسخة للمركزي</option>
@@ -162,6 +162,7 @@ window.AT_ADMIN_PAGES = (() => {
           </div>
           <div class="toolbar">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
+            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.configureNoticeRouting()">توجيه الإشعارات حسب الدور</button>
             <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
             <button class="btn" type="button" onclick="AT_ADMIN_PAGES.testMail()"><i class="fas fa-envelope"></i> إرسال بريد تجريبي</button>
             <button class="btn btn-blue" type="button" onclick="AT_DRIVE_SYNC.pushBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-cloud-arrow-up"></i> نسخ احتياطي إلى Drive</button>
@@ -187,6 +188,7 @@ window.AT_ADMIN_PAGES = (() => {
         <td>${canManage ? `<div class="row-actions">
           <button type="button" class="btn btn-sm" onclick="AT_FLOWS.toggleEntity('${U.esc(e.id)}')">${e.active === false ? "تفعيل" : "إيقاف"}</button>
           <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenEntity('${U.esc(e.id)}')">رمز جديد</button>
+          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('entity','${U.esc(e.id)}')">تعديل البريد</button>
         </div>` : ""}</td>
       </tr>`);
 
@@ -399,24 +401,41 @@ window.AT_ADMIN_PAGES = (() => {
     }
   }
 
+  async function configureNoticeRouting() {
+    if (!P.hasPerm("settings.manage")) return;
+    const response = await M.noticeSettings();
+    if (!response.ok) {
+      return window.UI.toast(`تعذّر فتح إعدادات توجيه البريد (${response.error}). اربط اعتماد البريد لحساب الإدارة المركزية.`, "err");
+    }
+    const labels = { members: "الأعضاء", association: "الجمعيات", inspection: "المفتشية", representative: "الممثلون", directorate: "المديريات ومكاتب الجمعيات", central: "الإدارة المركزية" };
+    const { mode, addresses } = response.routing;
+    const values = await window.UI.formModal({
+      title: "توجيه الإشعارات حسب الدور",
+      desc: "عناوين الأسفل تُستخدم في وضع التجريب. في الوضع الفعلي يستخدم الجسر البريد المسجل لكل مستلم.",
+      ok: "حفظ توجيه البريد",
+      fields: [
+        { id: "mode", label: "وضع الإرسال", type: "select", options: [["demo", "التجريب"], ["registered", "الإرسال إلى البريد المسجّل"]], value: mode },
+        ...Object.entries(labels).map(([id, label]) => ({ id, label: `بريد التجربة — ${label}`, type: "email", required: true, value: addresses[id] }))
+      ]
+    });
+    if (!values) return;
+    const result = await M.noticeSettings({
+      mode: values.mode,
+      addresses: Object.fromEntries(Object.keys(labels).map(key => [key, values[key].trim()]))
+    });
+    window.UI.toast(result.ok ? "تم حفظ توجيه الإشعارات." : `تعذّر حفظ التوجيه (${result.error}).`, result.ok ? "ok" : "err");
+  }
+
   async function testMail() {
-    const routes = Object.entries(window.AT_CONFIG.testMailRouting)
-      .filter(([kind, email]) => kind !== "enabled" && typeof email === "string");
-    const results = await Promise.all(routes.map(([kind, email]) => M.bridgePost({
-      type: "TEST",
-      to: email,
-      routeKind: kind,
-      testRouting: true,
-      subject: `[AssociaTech-DZ] اختبار توجيه البريد — ${kind}`,
-      body: `رسالة اختبار لفئة ${kind}، أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
-    })));
-    const succeeded = results.filter(result => result.ok && result.confirmed).length;
-    window.UI.toast(
-      succeeded === routes.length
-        ? `تم تأكيد إرسال رسائل الاختبار للفئات الأربع (${succeeded}/${routes.length}).`
-        : `تأكد إرسال ${succeeded}/${routes.length} رسائل اختبار؛ راجع إعدادات الجسر للفئات المتبقية.`,
-      succeeded === routes.length ? "ok" : "err"
-    );
+    const routing = await M.getNoticeRouting();
+    if (!routing.ok || routing.mode !== "demo") return window.UI.toast("اختبار التوجيه متاح في وضع التجريب.", "warn");
+    const values = await window.UI.formModal({
+      title: "إرسال رسالة اختبار",
+      fields: [{ id: "kind", label: "بريد الفئة التجريبي", type: "select", options: [["members", "الأعضاء"], ["association", "الجمعيات"], ["inspection", "المفتشية"], ["representative", "الممثلون"], ["directorate", "المديريات"], ["central", "الإدارة المركزية"]] }]
+    });
+    if (!values) return;
+    const result = await M.sendMail("اختبار توجيه البريد", "رسالة آلية لاختبار الإرسال من AssociaTech-DZ.", { routeKind: values.kind }, "NOTICE", { mode: "demo" });
+    window.UI.toast(result.ok ? "أكّد الجسر إرسال رسالة الاختبار." : `تعذّر إرسال رسالة الاختبار (${result.error}).`, result.ok ? "ok" : "err");
   }
 
   function exportLogs() {
@@ -441,6 +460,7 @@ window.AT_ADMIN_PAGES = (() => {
     saveBridgeSettings,
     pingBridge,
     testMail,
+    configureNoticeRouting,
     exportLogs
   };
 })();
