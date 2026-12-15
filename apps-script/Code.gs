@@ -21,6 +21,11 @@ const MAX_INBOX_THREADS = 50;
 const MAX_BODY_CHARS = 1500;
 const MAX_STORED_IDS = 500;
 const MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+const DEMO_NOTICE_ROUTES = {
+  members: TEST_MAIL_ROUTING.members,
+  inspection: TEST_MAIL_ROUTING.representative,
+  association: TEST_MAIL_ROUTING.association
+};
 
 function getOrCreateFolder_() {
   const it = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
@@ -360,8 +365,10 @@ function normalizedBridgeAddresses_(values) {
   }).map(function(value) { return value.toLowerCase(); }) : [];
 }
 
-function sendCentralTestNotice_(data) {
-  if (typeof data.noticeId !== "string" || !/^MAIL-NOTICE-[A-Z0-9-]{1,80}$/i.test(data.noticeId) ||
+function sendDemoNotice_(data) {
+  const recipient = Object.prototype.hasOwnProperty.call(DEMO_NOTICE_ROUTES, data.routeKind)
+    ? DEMO_NOTICE_ROUTES[data.routeKind] : "";
+  if (!recipient || typeof data.noticeId !== "string" || !/^MAIL-NOTICE-[A-Z0-9-]{1,80}$/i.test(data.noticeId) ||
       typeof data.subject !== "string" || !data.subject.startsWith("[AssociaTech-DZ] ") || data.subject.length > 350 ||
       /[\r\n]/.test(data.subject) || typeof data.body !== "string" || !data.body.trim() || data.body.length > 24000) {
     return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
@@ -371,9 +378,9 @@ function sendCentralTestNotice_(data) {
     const key = "test-notice:" + data.noticeId;
     if (cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
     try {
-      MailApp.sendEmail(CENTRAL_EMAIL, data.subject, data.body);
+      MailApp.sendEmail(recipient, data.subject, data.body);
     } catch (error) {
-      console.error("Central test notice failed", error);
+      console.error("Demo notice failed", error);
       return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
     }
     cache.put(key, "1", 21600);
@@ -389,7 +396,7 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
-  if (data.action === "centralTestNotice") return sendCentralTestNotice_(data);
+  if (data.action === "demoNotice") return sendDemoNotice_(data);
   if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
