@@ -500,6 +500,38 @@ window.AT_FLOWS = (() => {
     });
   }
 
+  // Codes are independent of account codes and stored only as SHA-256 digests.
+  async function prepareRepSession(d) {
+    if (!d.repId || d.status !== "APPROVED") {
+      delete d.repSession;
+      return "";
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const code = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+    const expiresAt = new Date(Math.max(Date.now() + 86400000, Date.parse(d.submittedAt + "T23:59:59+01:00") + 2 * 86400000)).toISOString();
+    d.repSession = { codeHash: Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""),
+      round: Number(d.convocationRound || 1), repId: d.repId, expiresAt, issuedAt: new Date().toISOString() };
+    return code;
+  }
+
+  async function sendRepSession(id) {
+    return runGuarded(`sendRepSession:${id}`, async () => {
+      if (!P.hasPerm("ga.approve") && !P.hasPerm("ga.reschedule")) return window.UI.toast("غير مخوّل.", "err");
+      const d = window.state.dossiers.find(x => x.id === id);
+      if (!d || d.status !== "APPROVED" || (!window.App.isNat() && d.wilaya !== window.currentUser.wilaya)) return;
+      const rep = window.state.representatives.find(r => r.id === d.repId && r.status === "APPROVED" && r.wilaya === d.wilaya);
+      if (!rep) return window.UI.toast("عيّن ممثلاً معتمداً أولاً.", "warn");
+      const code = await prepareRepSession(d);
+      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      const synced = await window.AT_SYNC?.flushSessionChanges(false);
+      if (!synced) return window.UI.toast("تعذّر تأكيد مزامنة الرمز؛ أعد المحاولة عند الاتصال.", "warn");
+      const delivery = await M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`,
+        `مرجع الملف: ${d.id}\nمعرف الجمعية: ${d.assocId}\nالولاية: ${d.wilaya}\nالدورة: ${d.convocationRound || 1}\nالموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nرمز الجلسة: ${code}\nالصلاحية: ${d.repSession.expiresAt}`, noticeTarget("representative", rep), "REP_ASSIGN");
+      window.UI.toast(delivery.ok ? "تم إرسال رمز الجلسة للممثل." : "حُفظ الرمز؛ تعذّر تأكيد البريد.", delivery.ok ? "ok" : "warn");
+    });
+  }
+
   async function approveGA(id) {
     return runGuarded(`approveGA:${id}`, async () => {
       if (!P.hasPerm("ga.approve")) return window.UI.toast("غير مخوّل لقبول طلبات الجمعيات العامة.", "err");
@@ -529,13 +561,12 @@ window.AT_FLOWS = (() => {
       Object.assign(d, { status: "APPROVED", submittedAt: v.d, time: v.tm, place: v.p, repId: rep?.id || "", repName: rep?.fullName || "" });
 
       S.notify("قبول وبرمجة جمعية عامة", `${d.assocName}: ${v.d} ${v.tm} — ${v.p}`, d.assocId);
-      if (rep) {
-        M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`, `الموعد: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${S.calculateQuorum(d).quorumRequired}`, noticeTarget("representative", rep), "REP_ASSIGN");
-      }
+      delete d.repSession;
       S.logAudit("قبول جمعية عامة", `${d.assocName} (${v.d})`, d.wilaya);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("تمت البرمجة وتفويض الممثل وإخطار الجمعية.", "ok");
+      if (rep) await sendRepSession(id);
       await sendInvites(id);
     });
   }
@@ -563,6 +594,7 @@ window.AT_FLOWS = (() => {
         const expectedDate = `${expected.getFullYear()}-${String(expected.getMonth() + 1).padStart(2, "0")}-${String(expected.getDate()).padStart(2, "0")}`;
         if (v.d !== expectedDate) return window.UI.toast(`يجب برمجة الجلسة الثانية بعد ثمانية أيام، بتاريخ ${expectedDate}.`, "err");
       }
+      delete d.repSession;
       Object.assign(d, { submittedAt: v.d, time: v.tm, place: v.p });
       if (d.status === "POSTPONED" && d.outcome === "NO_QUORUM" && Number(d.convocationRound || 1) === 1) {
         d.convocationRound = 2;
@@ -575,6 +607,7 @@ window.AT_FLOWS = (() => {
       S.notify("تعديل موعد جمعية عامة", `${d.assocName}: الموعد الجديد ${v.d} ${v.tm}`, d.assocId);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
+      if (d.repId && d.status === "APPROVED") await sendRepSession(id);
       window.UI.toast("تم تعديل الموعد في سجل الجمعية العامة وسجل التدقيق.", "ok");
     });
   }
@@ -727,11 +760,11 @@ window.AT_FLOWS = (() => {
       const presentUnpaid = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && !m.paid).length;
       const presentNonVoting = attendees.filter(m => m.signed && m.category === "NON_VOTING").length;
       if (presentNum < q.quorumRequired) {
-        const reason = await window.UI.askReason(`تعذر انعقاد ${d.assocName} لعدم اكتمال النصاب`, "سيُحرر محضر يثبت عدم اكتمال النصاب، ويحدد النظام موعد الجلسة الثانية بعد ثمانية أيام.");
+        const reason = await window.UI.askReason(`تعذر انعقاد ${d.assocName} لعدم اكتمال النصاب`, "سيُحرر محضر يثبت عدم اكتمال النصاب. في الدعوة الأولى يحدد النظام موعد الدعوة الثانية بعد ثمانية أيام.");
         if (reason === null) return;
         const [year, month, day] = String(d.submittedAt).split("-").map(Number);
         const secondDate = new Date(year, month - 1, day + 8);
-        const secondDateText = `${secondDate.getFullYear()}-${String(secondDate.getMonth() + 1).padStart(2, "0")}-${String(secondDate.getDate()).padStart(2, "0")}`;
+        const secondDateText = Number(d.convocationRound || 1) === 1 ? `${secondDate.getFullYear()}-${String(secondDate.getMonth() + 1).padStart(2, "0")}-${String(secondDate.getDate()).padStart(2, "0")}` : "";
         d.status = "POSTPONED";
         d.postponedReason = reason;
         d.postponedAt = U.today();
@@ -740,7 +773,7 @@ window.AT_FLOWS = (() => {
         d.outcome = "NO_QUORUM";
         d.decisionNote = `عدم اكتمال النصاب (${presentNum}/${q.quorumRequired}). ${reason}`;
         const report = {
-          id: `PV-NQ-${d.assocId}-${Date.now().toString(36)}`, dossierId: d.id, documentKind: "NO_QUORUM",
+          id: `PV-NQ-${d.assocId}-${Date.now().toString(36)}`, dossierId: d.id, convocationRound: Number(d.convocationRound || 1), documentKind: "NO_QUORUM",
           source: d.source || "", wilaya: d.wilaya, repId: d.repId || "", assocId: d.assocId, assocName: d.assocName,
           type: d.type, fiscalYear: String(d.submittedAt).slice(0, 4), accredited: false, heldAt: d.submittedAt,
           startTime: v.startTime || d.time || "09:30", endTime: v.endTime || "", repName: d.repName || "",
@@ -748,7 +781,7 @@ window.AT_FLOWS = (() => {
           totalVotingCount: q.paidVotingCount, quorumRequired: q.quorumRequired, quorumMet: false,
           attendanceSheet: attendees.map((m, idx) => ({ num: String(idx + 1).padStart(2, "0"), name: m.name, position: m.position, idNumber: m.nin, category: m.category, paid: Boolean(m.paid), signed: Boolean(m.signed) })),
           agenda: [], voteItems: [], checkedDocs: [], outcome: "NO_QUORUM",
-          summary: `محضر إثبات عدم اكتمال النصاب: حضر ${presentNum} من المصوتين المسددين، بينما النصاب المطلوب ${q.quorumRequired}. غير المسددين لا يُحتسبون في النصاب ولا يصوتون. سبب التعذر: ${reason}. حُددت الجلسة الثانية بتاريخ ${secondDateText}، وتنعقد بمن حضر.`
+          summary: `محضر إثبات عدم اكتمال النصاب: حضر ${presentNum} من المصوتين المسددين، بينما النصاب المطلوب ${q.quorumRequired}. غير المسددين لا يُحتسبون في النصاب ولا يصوتون. سبب التعذر: ${reason}. ${secondDateText ? `حُددت الجلسة الثانية بتاريخ ${secondDateText}، وتتطلب حضور مصوّت مسدّد واحد على الأقل.` : "تُراجع الحالة لدى الجهة المخولة."}`
         };
         d.noQuorumReportId = report.id;
         window.state.results.push(report);
@@ -757,7 +790,7 @@ window.AT_FLOWS = (() => {
         S.notify("تأجيل جمعية عامة لعدم اكتمال النصاب", `${d.assocName}: ${d.decisionNote}`, d.assocId);
         await S.saveState({ clubId: d.assocId, dossierId: d.id, governance: true, audit: true });
         window.App.render();
-        return window.UI.toast(`حُرر محضر عدم اكتمال النصاب وحدد موعد الجلسة الثانية في ${secondDateText}.`, "warn");
+        return window.UI.toast(secondDateText ? `حُرر محضر عدم اكتمال النصاب وحدد موعد الجلسة الثانية في ${secondDateText}.` : "حُرر محضر عدم اكتمال النصاب للدعوة الثانية.", "warn");
       }
       if (!v.paperOk) return window.UI.toast("يجب التحقق من استلام الوثائق الورقية أولاً.", "err");
 
@@ -816,7 +849,7 @@ window.AT_FLOWS = (() => {
 
       window.state.results.push({
         id: `PV-${d.assocId}-${Date.now().toString(36)}`,
-        dossierId: d.id,
+        dossierId: d.id, convocationRound: Number(d.convocationRound || 1),
         source: d.source || "",
         wilaya: d.wilaya,
         repId: d.repId || "",
@@ -881,6 +914,7 @@ window.AT_FLOWS = (() => {
       ${P.hasPerm("ga.reject") && ["PENDING", "APPROVED"].includes(d.status) ? `<button type="button" class="btn btn-sm btn-warn" onclick="AT_FLOWS.postponeGA('${U.esc(d.id)}')">تأجيل بتعليل</button>` : ""}
       ${P.hasPerm("ga.reschedule") && editable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.rescheduleGA('${U.esc(d.id)}')">تعديل الموعد</button>` : ""}
       ${P.hasPerm("ga.invites") && d.status === "APPROVED" ? `<button type="button" class="btn btn-sm btn-blue" ${ageLocked ? "disabled" : ""} onclick="AT_FLOWS.sendInvites('${U.esc(d.id)}')">${d.initialInviteSent ? "إعادة الاستدعاءات / تأكيد الموعد" : "إرسال الاستدعاءات والتذكيرات"}</button>` : ""}
+      ${P.hasPerm("ga.approve") && d.status === "APPROVED" && d.repId ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.sendRepSession('${U.esc(d.id)}')">إرسال / تجديد رمز جلسة الممثل</button>` : ""}
       ${P.hasPerm("ga.complete") && d.status === "APPROVED" ? `<button type="button" class="btn btn-sm btn-primary" ${ageLocked ? "disabled" : ""} onclick="AT_FLOWS.completeSession('${U.esc(d.id)}')">إكمال الجلسة وإصدار المحضر</button>` : ""}
       ${P.hasPerm("ga.cancel") && editable ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.cancelGA('${U.esc(d.id)}')">إلغاء الطلب بتعليل</button>` : ""}
       </div></section>`;
@@ -1244,6 +1278,12 @@ window.AT_FLOWS = (() => {
       if (!P.hasPerm("pv.accredit")) return;
       const r = window.state.results.find(x => x.id === pvId);
       if (!r) return;
+      const activeDossier = window.state.dossiers.find(x => x.id === r.dossierId);
+      if (r.source === "APP" && r.documentKind !== "NO_QUORUM" &&
+          (!activeDossier || activeDossier.status !== "HELD" ||
+           Number(activeDossier.convocationRound || 1) !== Number(r.convocationRound || 1))) {
+        return window.UI.toast("المحضر لا يطابق الدورة النشطة؛ يحتاج مراجعة.", "err");
+      }
       const assoc = findA(r.assocId);
       const chks = Array.from(document.querySelectorAll(".insp-doc-chk")).filter(c => c.checked).map(c => c.value);
       const visaDate = U.today();
@@ -2002,7 +2042,7 @@ window.AT_FLOWS = (() => {
     createAssoc, setAssocStatus, regenCode, deleteAssoc, viewAssoc,
     editRegisteredEmail,
     addMember, editMemberEmail, removeMember, togglePaid, importMembers,
-    requestGA, approveGA, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
+    requestGA, approveGA, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
     openInspectionWorkbench, confirmAccreditation, viewPV, switchPvSection, printPV, verifyVoteCode,
     registerRepresentative, approveRepresentativeRequest, rejectRepresentativeRequest,

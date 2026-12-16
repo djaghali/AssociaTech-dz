@@ -418,6 +418,12 @@ window.AT_SYNC = (() => {
     window.state.candidates = Array.from(candMap.values()).filter(c => !deletedIds.has(c.assocId));
     window.state.appeals = Array.from(appealMap.values()).filter(p => !deletedIds.has(p.assocId));
     window.state.results = Array.from(resMap.values()).filter(r => !deletedIds.has(r.assocId));
+    // RTDB listeners may deliver reports before the associated club is loaded.
+    const knownReports = (window.state.fieldReports || []).filter(r => !deletedIds.has(r.assocId));
+    if (knownReports.length) mergeFieldReports({
+      exists: () => true,
+      forEach: fn => knownReports.forEach(r => fn({ key: sanitizeKey(r.id), val: () => r }))
+    }, true);
     return true;
   }
 
@@ -508,7 +514,7 @@ window.AT_SYNC = (() => {
     return changed;
   }
 
-  function mergeFieldReports(reportsSnap) {
+  function mergeFieldReports(reportsSnap, replay = false) {
     if (!reportsSnap || !reportsSnap.exists()) return false;
     let changed = false;
     const results = new Map(window.state.results.map(r => [r.id, r]));
@@ -516,7 +522,7 @@ window.AT_SYNC = (() => {
     const fieldReportsMap = new Map((window.state.fieldReports || []).map(r => [r.id, r]));
 
     iterateSnapshotDocs(reportsSnap, (report, key) => {
-      if (!report?.id || !report.assocId || !shouldAcceptDoc(`field-report:${key}`, report)) return;
+      if (!report?.id || !report.assocId || (!replay && !shouldAcceptDoc(`field-report:${key}`, report))) return;
 
       fieldReportsMap.set(report.id, {
         ...report,
@@ -530,25 +536,28 @@ window.AT_SYNC = (() => {
       });
 
       const existing = results.get(report.id);
-      if (!existing || !existing.accredited) {
-        results.set(report.id, {
-          ...report,
-          source: "APP",
-          accredited: false,
-          documentKind: report.documentKind || (report.isCancelledForQuorum ? "NO_QUORUM" : "PV"),
-          place: report.place || report.reportData?.place || "",
-          presentCount: Number(report.presentCount ?? report.reportData?.presentCount ?? 0),
-          quorumRequired: Number(report.quorumRequired ?? report.reportData?.quorumRequired ?? 0),
-          updatedAt: report.updatedAt || report.submittedAt
-        });
-      }
-
       const dossier = dossiers.get(report.dossierId);
-      if (dossier && report.dossierStatus) {
+      const round = Number(report.convocationRound || 1);
+      const currentRound = Number(dossier?.convocationRound || 1);
+      const accredited = existing?.accredited || (window.state.archive || []).some(a => a.pvId === report.id);
+      const currentAssignment = dossier && dossier.assocId === report.assocId && dossier.wilaya === report.wilaya &&
+        (!dossier.repId || dossier.repId === report.repId) && round === currentRound &&
+        (!dossier.repSession || report.sessionId === "RS-" + dossier.repSession.codeHash.slice(0, 32));
+      const expectedStatus = report.documentKind === "NO_QUORUM" || report.isCancelledForQuorum ? "POSTPONED" : "HELD";
+      const applicable = currentAssignment && ["APPROVED", expectedStatus].includes(dossier.status) &&
+        report.dossierStatus === expectedStatus &&
+        !Array.from(results.values()).some(r => r.id !== report.id && r.dossierId === dossier.id &&
+          Number(r.convocationRound || 1) === round);
+      // Retain stale submissions in the field log, not in the inspection approval queue.
+      if (!accredited && applicable) {
+        results.set(report.id, { ...fieldReportsMap.get(report.id) });
         dossiers.set(dossier.id, {
-          ...dossier,
-          status: report.dossierStatus,
-          secondConvocationDate: report.secondConvocationDate || dossier.secondConvocationDate
+          ...dossier, status: expectedStatus,
+          outcome: report.outcome || dossier.outcome,
+          ...(expectedStatus === "POSTPONED" && round === 1 ? {
+            secondConvocationDate: report.secondConvocationDate || dossier.secondConvocationDate,
+            noQuorumReportId: report.id
+          } : {})
         });
       }
       changed = true;
