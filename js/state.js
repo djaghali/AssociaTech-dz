@@ -198,6 +198,17 @@ window.AT_STATE = (() => {
     };
   }
 
+  // Older demo seeds used booleans instead of the ID arrays in the dirty queue.
+  function normalizeDirty(raw) {
+    const d = { ...emptyDirty(), ...(raw && typeof raw === "object" ? raw : {}) };
+    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas"]) {
+      const list = Array.isArray(d[key]) ? d[key] : (d[key] && typeof d[key] === "object" ? Object.values(d[key]) : []);
+      d[key] = [...new Set(list.filter(id => typeof id === "string" && id))];
+    }
+    d.count = Math.max(0, Number(d.count) || 0);
+    return d;
+  }
+
   /* ------------ الترحيل الآمن بين إصدارات البيانات ------------ */
   function migrate(s) {
     const ver = Number(s.meta?.schemaVersion || 1);
@@ -241,7 +252,7 @@ window.AT_STATE = (() => {
     s.settings = window.AT_PERMS.withoutBridgeSecrets(s.settings);
     s.permissions = { ...defPerms, ...(s.permissions || {}) };
     s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
-    s.sessionDirty = { ...emptyDirty(), ...(s.sessionDirty || {}) };
+    s.sessionDirty = normalizeDirty(s.sessionDirty);
     s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
 
     migrate(s);
@@ -319,7 +330,7 @@ window.AT_STATE = (() => {
   }
 
   function markSessionDirty(opts = {}) {
-    const d = window.state.sessionDirty || emptyDirty();
+    const d = normalizeDirty(window.state.sessionDirty);
     const nowIso = new Date().toISOString();
     if (opts.clubId) {
       if (!d.clubs.includes(opts.clubId)) d.clubs.push(opts.clubId);
@@ -482,7 +493,7 @@ window.AT_STATE = (() => {
     subscribe,
     emit,
     isNewerRecord,
-    emptyDirty,
+    emptyDirty, normalizeDirty,
     migrate,
     normalize,
     loadLocal,

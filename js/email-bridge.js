@@ -421,6 +421,7 @@ window.AT_MAIL = (() => {
     window.UI.toast("جارٍ رفع الملف إلى Google Drive…");
     await deliver(meta, file, true);
     window.state.files.unshift(meta);
+    window.AT_STATE.persistLocal();
     window.AT_STATE.logAudit("رفع ملف", `${meta.name} ← ${meta.toLabel} (${meta.status})`, meta.wilaya);
     window.UI.toast(
       meta.status === "PENDING_RETRY"

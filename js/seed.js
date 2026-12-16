@@ -61,7 +61,7 @@ window.AT_SEED = (() => {
         demoModel: modelId,
         demoModelLabel: model.label
       },
-      sessionDirty: { clubs: false, dossiers: false, governance: false, files: false, archive: false, audit: false, count: 0, deletedClubs: [], wilayas: [] }
+      sessionDirty: { clubs: [], dossiers: [], governance: false, files: false, archive: false, audit: false, count: 0, deletedClubs: [], wilayas: [] }
     };
 
     const addEntity = (type, wilaya, name, username, code) => {

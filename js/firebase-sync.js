@@ -173,7 +173,7 @@ window.AT_SYNC = (() => {
       setCloud(false);
       return false;
     }
-    const dirty = window.state.sessionDirty || window.AT_STATE.emptyDirty();
+    const dirty = window.AT_STATE.normalizeDirty(window.state.sessionDirty);
     if (!forceAll && Number(dirty.count || 0) === 0) {
       setCloud(true);
       return true;
