@@ -23,14 +23,13 @@
       </div>
       <div class="login-form" id="entryGate">
         <h2>الدخول إلى المنصة</h2>
-        <p class="sub">أدخل رمز الدخول الأولي لعرض شاشة تسجيل الدخول.</p>
+        <p class="sub">أدخل رمز الدخول الأولي المكوّن من أربعة أرقام، وستظهر شاشة تسجيل الدخول تلقائيًا.</p>
         <form id="entryGateForm" onsubmit="App.unlockEntry(event)">
           <div class="form-group">
             <label class="form-label" for="entryCode">رمز الدخول الأولي</label>
-            <input class="form-input ltr" id="entryCode" type="password" inputmode="numeric" autocomplete="off" required>
+            <input class="form-input ltr" id="entryCode" type="password" inputmode="numeric" autocomplete="off" maxlength="4" oninput="App.checkEntryCode()" required>
           </div>
           <div class="login-error" id="entryError" role="alert"></div>
-          <button class="btn btn-primary btn-block" type="submit"><i class="fas fa-lock-open"></i> متابعة</button>
         </form>
       </div>
       <div class="login-form hidden" id="roleLogin">
@@ -104,7 +103,7 @@
   <datalist id="dz-wilayas"></datalist>
 
   <!-- إعدادات الأساس -->
-  <script src="js/config.js?v=20261216.3"></script>
+  <script src="js/config.js?v=20261216.4"></script>
 
   <!-- تهيئة Firebase SDK (Realtime Database) -->
   <script type="module">
@@ -145,16 +144,16 @@
   </script>
 
   <!-- الوحدات البرمجية بالترتيب -->
-  <script src="js/permissions.js?v=20261216.3"></script>
-  <script src="js/seed.js?v=20261216.3"></script>
-  <script src="js/state.js?v=20261216.3"></script>
-  <script src="js/firebase-sync.js?v=20261216.3"></script>
-  <script src="js/email-bridge.js?v=20261216.3"></script>
-  <script src="js/drive-sync.js?v=20261216.3"></script>
-  <script src="js/ui-core.js?v=20261216.3"></script>
-  <script src="js/workflows.js?v=20261216.3"></script>
-  <script src="js/pages.js?v=20261216.3"></script>
-  <script src="js/admin-pages.js?v=20261216.3"></script>
-  <script src="js/app.js?v=20261216.3"></script>
+  <script src="js/permissions.js?v=20261216.4"></script>
+  <script src="js/seed.js?v=20261216.4"></script>
+  <script src="js/state.js?v=20261216.4"></script>
+  <script src="js/firebase-sync.js?v=20261216.4"></script>
+  <script src="js/email-bridge.js?v=20261216.4"></script>
+  <script src="js/drive-sync.js?v=20261216.4"></script>
+  <script src="js/ui-core.js?v=20261216.4"></script>
+  <script src="js/workflows.js?v=20261216.4"></script>
+  <script src="js/pages.js?v=20261216.4"></script>
+  <script src="js/admin-pages.js?v=20261216.4"></script>
+  <script src="js/app.js?v=20261216.4"></script>
 </body>
 </html>
