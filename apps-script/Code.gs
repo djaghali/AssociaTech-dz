@@ -30,6 +30,10 @@ const DEMO_NOTICE_ROUTES = {
   association: TEST_MAIL_ROUTING.association
 };
 const NOTICE_SETTINGS_PROPERTY = "PORTAL_NOTICE_ROUTING";
+// This identifier is intentionally public and grants only bounded demo operations.
+// The actual bridge secret and private grants remain server-side.
+const PUBLIC_DEMO_KEY = "ATDZ-PAGES-DEMO-V1";
+const DEMO_DAILY_LIMITS = { upload: 60, notice: 100, file: 200 };
 
 function getOrCreateFolder_() {
   const it = DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
@@ -133,12 +137,29 @@ function validBridgeKey_(key) {
   return difference === 0;
 }
 
-function storeScope_(file, scope) {
+function storeScope_(file, scope, uploadId, demo) {
   file.setDescription(JSON.stringify({
     associatechScope: true,
     wilaya: scope.wilaya === "*" ? "00" : scope.wilaya,
-    assocId: scope.assocId || ""
+    assocId: scope.assocId || "",
+    ...(uploadId ? { uploadId: uploadId } : {}),
+    ...(demo ? { publicDemo: true } : {})
   }));
+}
+
+function existingUpload_(folder, name, scope, uploadId, demo) {
+  if (!uploadId) return null;
+  const files = folder.getFilesByName(name);
+  while (files.hasNext()) {
+    const file = files.next();
+    try {
+      const stored = JSON.parse(file.getDescription() || "{}");
+      if (stored.associatechScope === true && stored.uploadId === uploadId && Boolean(stored.publicDemo) === Boolean(demo) &&
+          stored.wilaya === (scope.wilaya === "*" ? "00" : scope.wilaya) &&
+          stored.assocId === (scope.assocId || "")) return file;
+    } catch (ignore) {}
+  }
+  return null;
 }
 
 function canReadFile_(file, scope) {
@@ -157,6 +178,11 @@ function canReadFile_(file, scope) {
   } catch (error) {
     return false;
   }
+}
+
+function isPublicDemoFile_(file) {
+  try { return JSON.parse(file.getDescription() || "{}").publicDemo === true; }
+  catch (error) { return false; }
 }
 
 function doGet() {
@@ -181,6 +207,7 @@ function handleRead_(p) {
     if (!fileId) return jsonOut_({ ok: false, error: "MISSING_FILE_ID" });
     try {
       const f = DriveApp.getFileById(fileId);
+      if (p.publicDemo && !isPublicDemoFile_(f)) return jsonOut_({ ok: false, error: "FILE_SCOPE_FORBIDDEN" });
       if (!canReadFile_(f, p.scope)) return jsonOut_({ ok: false, error: "FILE_SCOPE_FORBIDDEN" });
       const b64 = Utilities.base64Encode(f.getBlob().getBytes());
       return jsonOut_({
@@ -339,15 +366,42 @@ function staticBridgeRequest_(request) {
   }
 
   if (["upload", "mail"].indexOf(action) < 0) return { error: "UNKNOWN_ACTION" };
-  const to = driveOnly ? [] : Array.isArray(request.to) ? request.to : request.to ? [request.to] : [];
+  let to = driveOnly ? [] : Array.isArray(request.to) ? request.to : request.to ? [request.to] : [];
   const allowed = normalizedBridgeAddresses_(grant.recipients);
-  if (to.length > 50 || !to.every(function(value) {
+  let routingError = "";
+  let verifiedTarget = false;
+  if (action === "upload" && !driveOnly && request.routeKind) {
+    try {
+      const routing = noticeRouting_();
+      const key = request.routeKind === "bureau" ? "directorate" : request.routeKind;
+      if (!Object.prototype.hasOwnProperty.call(routing.addresses, key)) routingError = "MAIL_RECIPIENT_NOT_FOUND";
+      else if (routing.mode === "demo") to = [routing.addresses[key]];
+      else if (key === "central" && !request.recipient) {
+        to = normalizedBridgeAddresses_(to);
+        if (!to.length) routingError = "MAIL_ADDRESS_MISSING_OR_INVALID";
+      } else {
+        const ref = request.recipient;
+        const target = ref && ref.kind === request.routeKind && registeredNoticeTarget_(ref, grant);
+        to = normalizedBridgeAddresses_([target && target.email]);
+        if (!target) routingError = "MAIL_RECIPIENT_NOT_FOUND";
+        else if (!to.length) routingError = "MAIL_ADDRESS_MISSING_OR_INVALID";
+        verifiedTarget = Boolean(target && grant.allow.indexOf("mail") >= 0);
+      }
+    } catch (error) { routingError = "BRIDGE_NOTICE_ROUTING_FAILED"; }
+  }
+  const recipientForbidden = to.length > 50 || (!verifiedTarget && !to.every(function(value) {
     return typeof value === "string" && allowed.indexOf(value.toLowerCase()) >= 0;
-  })) return { error: "BRIDGE_RECIPIENT_FORBIDDEN" };
+  }));
+  if (recipientForbidden || routingError) {
+    if (action !== "upload") return { error: routingError || "BRIDGE_RECIPIENT_FORBIDDEN" };
+    // Do not let an email destination failure prevent an authorized Drive upload.
+    routingError = routingError || "BRIDGE_RECIPIENT_FORBIDDEN";
+    to = [];
+  }
 
   if (typeof request.subject !== "string" || request.subject.length > 350 ||
       typeof request.body !== "string" || request.body.length > 24000) return { error: "BRIDGE_PAYLOAD_REJECTED" };
-  const payload = { action: action, to: to, testRouting: false, subject: request.subject, body: request.body };
+  const payload = { action: action, to: to, testRouting: false, subject: request.subject, body: request.body, routingError: routingError };
   if (action === "mail") return to.length && request.subject ?
     Object.assign(payload, { type: "NOTICE" }) : { error: "BRIDGE_PAYLOAD_REJECTED" };
 
@@ -366,7 +420,8 @@ function staticBridgeRequest_(request) {
   return Object.assign(payload, {
     type: "FILE", scope: scope, fileName: request.fileName,
     mimeType: typeof request.mimeType === "string" ? request.mimeType.slice(0, 120) : "application/octet-stream",
-    dataBase64: request.dataBase64
+    dataBase64: request.dataBase64,
+    uploadId: identifier.test(meta.id || "") ? meta.id : ""
   });
 }
 
@@ -422,12 +477,17 @@ function registeredNoticeTarget_(ref, grant) {
   if (!ref || !id.test(ref.id || "") || !/^[0-9]{2}$/.test(ref.wilaya || "") ||
       (grant.wilaya !== "*" && grant.wilaya !== ref.wilaya)) return null;
 
-  if (ref.kind === "members" || ref.kind === "association") {
+  if (ref.kind === "members" || ref.kind === "association" || ref.kind === "appeal") {
     const assocId = ref.kind === "association" ? ref.id : ref.assocId;
     if (!id.test(assocId || "") || (grant.assocId && assocId !== grant.assocId)) return null;
     const doc = firebaseMailRecord_("associatech_dz_clubs/" + assocId);
     if (!doc || doc.deleted || doc.wilaya !== ref.wilaya || !doc.club) return null;
     if (ref.kind === "association") return doc.club;
+    if (ref.kind === "appeal") {
+      if (grant.role !== "DJS-DIRECTOR") return null;
+      const target = (doc.club.appealMailRecipients || {})[ref.id];
+      return target && target.id === ref.id ? target : null;
+    }
     const dossier = Object.values(doc.dossiers || {}).find(function(row) { return row && row.id === ref.dossierId; });
     return dossier && Object.values(dossier.members || {}).find(function(row) { return row && row.mailId === ref.id; });
   }
@@ -472,21 +532,86 @@ function sendNoticeMessage_(data, recipient, attachment) {
   });
 }
 
-function sendRoutedNotice_(data, grant) {
+function pdfEscape_(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function(c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+function reportPdfHtml_(report, club) {
+  const e = pdfEscape_;
+  const text = function(value, fallback) { return e(value == null || value === "" ? (fallback || "—") : value); };
+  const rows = function(values) { return Object.values(values || {}); };
+  const year = report.fiscalYear || String(report.heldAt || report.accreditedAt || "").slice(0, 4);
+  const kind = report.type === "AGE" ? "الانتخابية" : report.type === "AGEx" ? "الاستثنائية" : "العادية";
+  const noQuorum = report.documentKind === "NO_QUORUM";
+  const title = noQuorum ? "محضر إثبات عدم اكتمال النصاب" : "محضر الجمعية العامة " + kind;
+  const issuer = report.issuerRole || ("المفتشية الولائية — الولاية " + report.wilaya);
+  const opening = report.openingNote || ("افتتحت الجلسة من طرف رئيس النادي " + (report.presidentName || "") + " مرحباً بالحضور ومذكراً بجدول الأعمال المتمثل في:");
+  const present = Number(report.presentCount || 0);
+  const total = Number(report.totalVotingCount || present);
+  const exec = Number(report.execPresentCount || 0);
+  const general = Number(report.generalPresentCount == null ? Math.max(0, present - exec) : report.generalPresentCount);
+  const qr = typeof report.qrImage === "string" && report.qrImage.length <= 100000 &&
+    /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(report.qrImage) ?
+      '<img width="100" height="100" alt="QR" src="' + report.qrImage + '">' : "";
+  const agenda = rows(report.agenda).map(function(item) { return "<li>" + e(item) + "</li>"; }).join("");
+  const votes = rows(report.voteItems).map(function(v) {
+    const y = Number(v.yes || 0), n = Number(v.no || 0), a = Number(v.abstain || 0);
+    const outcome = y > n ? "تمت المصادقة عليه بالأغلبية" : n > y ? "رُفض بأغلبية أصوات لا وتترتب عليه الإجراءات المسجلة في الخلاصة" : "لم تتحقق أغلبية تتجاوز 50٪ ولم تتم المصادقة";
+    return "<p>تم عرض ومناقشة <b>" + e(v.title) + "</b> على الحضور، " + outcome +
+      " (" + y + " نعم، " + n + " لا" + (a ? " و" + a + " ممتنع" : "") + "). " + e(v.excludeExecNote || "") + "</p>";
+  }).join("");
+  const meta = [
+    ["تأشيرة المفتشية", report.inspectionVisa],
+    ["تاريخ التأشير والاعتماد", report.visaDate || report.accreditedAt],
+    ["الاشتراك السنوي المحدد", report.subscriptionFee ? report.subscriptionFee + " دج" : "—"],
+    ["رئيس النادي", report.presidentName],
+    ["ملاحظات المفتشية", report.inspectionNote]
+  ].filter(function(item) { return item[1] != null && item[1] !== ""; })
+    .map(function(item) { return "<tr><th>" + e(item[0]) + "</th><td>" + e(item[1]) + "</td></tr>"; }).join("");
+  const paragraphs = noQuorum ?
+    "<p>اجتمعت الجمعية العامة " + kind + " بتاريخ <b>" + text(report.heldAt) + "</b> في <b>" + text(report.place, "مقر النادي") +
+    "</b>. حضر " + present + " من المصوتين المسددين، والنصاب المطلوب " + Number(report.quorumRequired || 0) + ". غير المسددين يسمح لهم بالحضور دون احتسابهم أو منحهم حق التصويت.</p>" :
+    "<p>انعقدت الجمعية العامة " + kind + " للنادي المذكور أعلاه يوم: <b>" + text(report.heldAt) + "</b> على الساعة: <b>" + text(report.startTime, "16:00") +
+    "</b> بـ: <b>" + text(report.place, "مقر النادي") + "</b> بحضور ممثل الشباب والرياضة السيد: <b>" + text(report.repName, "ممثل مديرية الشباب والرياضة") + "</b>.</p>" +
+    "<p>وبعد اكتمال النصاب القانوني بحضور <b>" + present + "</b> عضو من أصل <b>" + total + "</b> من الجمعية العامة (" +
+    exec + " أعضاء مكتب و" + general + " أعضاء من الجمعية العامة). " + e(opening) + "</p>" +
+    (agenda ? "<ul>" + agenda + "</ul>" : "") + votes +
+    "<p>وقد تمت العملية الانتخابية / التصويتية عن طريق <b>" + text(report.votingMethod) + "</b>.</p><p style='text-align:left'>رفعت الجلسة في تمام الساعة <b>" + text(report.endTime, "19:00") + "</b>.</p>";
+  return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>' +
+    '@page{size:A4;margin:18mm} body{direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.9;color:#111}' +
+    'h1{font-size:20px;margin:2px 0} p{text-align:justify;margin:10px 0} table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;text-align:right;vertical-align:top} .meta{border-top:1px dashed #777;margin-top:14px} .meta tr{border-bottom:1px solid #ddd} .header{border-bottom:2px solid #777;margin-bottom:15px} .issuer{font-weight:bold;font-size:12px} li{margin:4px 0}</style></head><body>' +
+    '<table class="header"><tr><td><div>الولاية ' + e(report.wilaya) + ' • اعتماد رقم: ' + text(report.accreditation || (club && club.accreditation)) +
+    '</div><h1>' + title + ' لسنة ' + e(year) + '</h1><b>' + text(report.assocName) + '</b><div class="issuer">الجهة المصدرة: ' + e(issuer) +
+    '</div></td><td style="width:118px;text-align:center">' + qr + '<div style="direction:ltr">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
+    paragraphs + (report.summary ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
+    '<table class="meta">' + meta + '</table></body></html>';
+}
+
+function reportPdf_(report, club, reportId) {
+  const html = reportPdfHtml_(report, club);
+  const pdf = Utilities.newBlob(html, "text/html", "PV-" + reportId + ".html").getAs("application/pdf");
+  return pdf.setName("PV-" + reportId + ".pdf");
+}
+
+function sendRoutedNotice_(data, grant, publicDemo) {
   try {
     const routing = noticeRouting_();
     const mode = data.mode || "demo";
-    if (routing.mode !== mode) return jsonOut_({ ok: false, error: "MAIL_MODE_CHANGED" });
+    if ((publicDemo && routing.mode !== "demo") || routing.mode !== mode) return jsonOut_({ ok: false, error: "MAIL_MODE_CHANGED" });
     const ref = data.recipient;
     const kind = ref ? ref.kind : data.routeKind;
-    const key = kind === "bureau" ? "directorate" : kind;
+    const key = kind === "bureau" ? "directorate" : kind === "appeal" ? "members" : kind;
     if (mode === "demo" && !Object.prototype.hasOwnProperty.call(routing.addresses, key)) {
       return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
     }
     let recipient = routing.addresses[key];
+    let registeredTarget;
     if (mode === "registered" || data.reportId) {
       if (!grant) return jsonOut_({ ok: false, error: "BRIDGE_CREDENTIAL_REJECTED" });
       const target = registeredNoticeTarget_(ref, grant);
+      registeredTarget = target;
       if (!target) return jsonOut_({ ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" });
       if (mode === "registered") {
         recipient = normalizedBridgeAddresses_([target.email])[0];
@@ -502,24 +627,89 @@ function sendRoutedNotice_(data, grant) {
       if (!report || report.assocId !== ref.id || report.wilaya !== ref.wilaya) {
         return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_FOUND" });
       }
-      const text = [
-        "محضر الجمعية العامة", report.assocName, report.heldAt, report.place,
-        "تأشيرة المفتشية: " + (report.inspectionVisa || ""),
-        "عدد الحاضرين المسجلين: " + (report.presentCount || 0),
-        "النصاب: " + (report.quorumRequired || 0),
-        "جدول الأعمال:", Object.values(report.agenda || {}).join("\n"),
-        "نتائج التصويت:", Object.values(report.voteItems || {}).map(function(item) {
-          return [item.title, "نعم " + (item.yes || 0), "لا " + (item.no || 0), "امتناع " + (item.abstain || 0)].join(" | ");
-        }).join("\n"),
-        "الخلاصة:", report.summary
-      ].join("\n");
-      attachment = Utilities.newBlob(text, "text/plain; charset=UTF-8", "PV-" + data.reportId + ".txt");
+      if (!report.inspectionVisa || !report.accreditedAt) return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_ACCREDITED" });
+      attachment = reportPdf_(report, registeredTarget, data.reportId);
     }
     return sendNoticeMessage_(data, recipient, attachment);
   } catch (error) {
     console.error("Notice routing failed", error);
     return jsonOut_({ ok: false, error: "BRIDGE_NOTICE_ROUTING_FAILED" });
   }
+}
+
+function consumeDemoBudget_(operation) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return false;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const key = "PORTAL_DEMO_BUDGET";
+    const day = new Date().toISOString().slice(0, 10);
+    let count;
+    try { count = JSON.parse(props.getProperty(key) || "{}"); } catch (error) { count = {}; }
+    if (count.day !== day) count = { day: day };
+    if (Number(count[operation] || 0) >= DEMO_DAILY_LIMITS[operation]) return false;
+    count[operation] = Number(count[operation] || 0) + 1;
+    props.setProperty(key, JSON.stringify(count));
+    return true;
+  } finally { lock.releaseLock(); }
+}
+
+function publicDemoRequest_(request) {
+  if (request.demoKey !== PUBLIC_DEMO_KEY) return { error: "INVALID_DEMO_KEY" };
+  const routing = noticeRouting_();
+  if (routing.mode !== "demo") return { error: "MAIL_MODE_CHANGED" };
+  const role = request.demoRole;
+  const national = ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(role) >= 0;
+  const roleOk = national || ["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(role) >= 0;
+  const id = /^[A-Za-z0-9_-]{1,180}$/;
+  if (!roleOk || (!national && !/^[0-9]{2}$/.test(request.demoWilaya || ""))) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+  const w = national ? "*" : request.demoWilaya;
+  const operation = request.operation;
+  if (!Object.prototype.hasOwnProperty.call(DEMO_DAILY_LIMITS, operation)) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
+  const scope = { wilaya: w, assocId: role === "CLUB" ? request.demoAssocId : "" };
+  if (role === "CLUB" && !id.test(scope.assocId || "")) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+
+  if (operation === "file") {
+    if (!id.test(request.id || "")) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+    if (!consumeDemoBudget_(operation)) return { error: "DEMO_DAILY_LIMIT" };
+    return { action: "file", id: request.id, scope: scope, publicDemo: true };
+  }
+
+  if (operation === "notice") {
+    if (role === "ADMIN-ALL") return { error: "MAIL_DISABLED" };
+    const types = ["NOTICE", "INVITES", "REP_ASSIGN", "GA_REQUEST", "PV_ACCREDITED", "APPEAL_DECISION", "ENTITY_REGISTERED", "CODE_REGEN", "REP_APPROVED", "REP_REJECTED", "ENTITY_CODE_REGEN", "REP_CODE_REGEN"];
+    const kind = request.recipient ? request.recipient.kind : request.routeKind;
+    const key = kind === "bureau" ? "directorate" : kind === "appeal" ? "members" : kind;
+    if (types.indexOf(request.noticeType) < 0 || !Object.prototype.hasOwnProperty.call(routing.addresses, key)) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+    if (request.reportId) {
+      if (role !== "INSPECTION" || request.noticeType !== "PV_ACCREDITED" || !request.recipient ||
+          request.recipient.kind !== "association" || !id.test(request.reportId) ||
+          !id.test(request.recipient.id || "") || request.recipient.wilaya !== w) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
+    } else if (request.noticeType === "PV_ACCREDITED") return { error: "MAIL_REPORT_NOT_FOUND" };
+    if (!consumeDemoBudget_(operation)) return { error: "DEMO_DAILY_LIMIT" };
+    return { action: "demoRoutedNotice", request: request, grant: { wilaya: w, role: role, assocId: scope.assocId }, publicDemo: true };
+  }
+
+  if (["ADMIN-ALL", "MJS-ADMIN", "DJS-BUREAU", "INSPECTION", "CLUB"].indexOf(role) < 0) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
+  const meta = request.meta || {};
+  const rawBytes = request.dataBase64;
+  if (!id.test(meta.id || "") || !/^[0-9]{2}$/.test(meta.wilaya || "") ||
+      (w !== "*" && meta.wilaya !== w) || (scope.assocId && meta.assocId !== scope.assocId) ||
+      (meta.assocId && !id.test(meta.assocId)) || typeof request.fileName !== "string" || !request.fileName.trim() ||
+      request.fileName.length > 200 || typeof rawBytes !== "string" || rawBytes.length > Math.ceil(700 * 1024 / 3) * 4 ||
+      rawBytes.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(rawBytes) ||
+      rawBytes.length / 4 * 3 - (rawBytes.endsWith("==") ? 2 : rawBytes.endsWith("=") ? 1 : 0) > 700 * 1024 ||
+      typeof request.subject !== "string" || !request.subject.startsWith("[AssociaTech-DZ] ") || request.subject.length > 350 ||
+      typeof request.body !== "string" || request.body.length > 24000) return { error: "BRIDGE_PAYLOAD_REJECTED" };
+  if (!consumeDemoBudget_(operation)) return { error: "DEMO_DAILY_LIMIT" };
+  const key = request.routeKind === "bureau" ? "directorate" : request.routeKind;
+  const address = routing.addresses[key];
+  const driveOnly = role === "ADMIN-ALL";
+  return { action: "upload", type: "FILE", subject: request.subject, body: request.body,
+    scope: { wilaya: meta.wilaya, assocId: meta.assocId || "" }, uploadId: meta.id,
+    publicDemo: true, fileName: request.fileName, mimeType: String(request.mimeType || "application/octet-stream").slice(0, 120),
+    dataBase64: rawBytes, to: driveOnly || !address ? [] : [address],
+    routingError: !driveOnly && !address ? "MAIL_RECIPIENT_NOT_FOUND" : "" };
 }
 
 function doPost(e) {
@@ -539,9 +729,15 @@ function doPost(e) {
   }
   if (data.action === "demoNotice") {
     if (data.reportId || (data.mode && data.mode !== "demo")) return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
+    if (!consumeDemoBudget_("notice")) return jsonOut_({ ok: false, error: "DEMO_DAILY_LIMIT" });
     return sendRoutedNotice_(data);
   }
-  if (data.portalAuth) {
+  if (data.action === "demoBridge") {
+    try { data = publicDemoRequest_(data); }
+    catch (error) { return jsonOut_({ ok: false, error: "BRIDGE_NOTICE_ROUTING_FAILED" }); }
+    if (data.error) return jsonOut_({ ok: false, error: data.error });
+    if (data.action === "demoRoutedNotice") return sendRoutedNotice_(data.request, data.grant, true);
+  } else if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
     if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly });
@@ -568,8 +764,9 @@ function doPost(e) {
         }
         const bytes = Utilities.base64Decode(data.dataBase64);
         const blob = Utilities.newBlob(bytes, data.mimeType || "application/octet-stream", String(data.fileName));
-        const file = getOrCreateFolder_().createFile(blob);
-        storeScope_(file, data.scope);
+        const folder = getOrCreateFolder_();
+        const file = existingUpload_(folder, String(data.fileName), data.scope, data.uploadId, data.publicDemo) || folder.createFile(blob);
+        storeScope_(file, data.scope, data.uploadId, data.publicDemo);
         driveId = file.getId();
         driveUrl = file.getUrl();
         if (bytes.length <= MAX_EMAIL_ATTACHMENT_BYTES) {
@@ -592,13 +789,22 @@ function doPost(e) {
         finalBody += (finalBody ? "\n\n" : "") + "رابط الملف المرفق على Google Drive: " + driveUrl;
       }
 
+      let mailError = data.routingError || "";
+      let mailSent = false;
       if (recipients) {
-        MailApp.sendEmail(
-          recipients,
-          String(data.subject || "[AssociaTech-DZ]"),
-          finalBody,
-          options
-        );
+        try {
+          const cache = CacheService.getScriptCache();
+          const sentKey = driveId && data.uploadId ? "upload-mail:" + bridgeDigest_(driveId + "|" + recipients) : "";
+          if (!sentKey || !cache.get(sentKey)) {
+            MailApp.sendEmail(recipients, String(data.subject || "[AssociaTech-DZ]"), finalBody, options);
+            if (sentKey) cache.put(sentKey, "1", 21600);
+          }
+          mailSent = true;
+        } catch (error) {
+          if (!driveId) return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
+          // Keep the successful Drive result even when mail fails.
+          mailError = "BRIDGE_MAIL_SEND_FAILED";
+        }
       }
 
       return jsonOut_({
@@ -606,7 +812,9 @@ function doPost(e) {
         id: driveId,
         url: driveUrl,
         attachedViaDriveLink: attachedViaDriveLink,
-        mailSent: Boolean(recipients),
+        mailError: mailError,
+        mailSent: mailSent,
+        mailTo: mailSent ? recipients : "",
         sentAt: new Date().toISOString()
       });
     } catch (err) {
