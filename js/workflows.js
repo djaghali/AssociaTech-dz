@@ -2018,7 +2018,7 @@ window.AT_FLOWS = (() => {
       if (!modelId) {
         const v = await window.UI.formModal({
           title: "اختيار نموذج التجربة",
-          desc: "سيُحفظ الوضع الحالي كنسخة احتياطية، ثم يُحذف كل النموذج السابق من المساحة المحلية والسحابة ويُنشأ النموذج المختار فقط.",
+          desc: "عملية إعادة تهيئة تجريبية: تستبدل البيانات الحالية محلياً وفي Firebase مع حفظ الإعدادات والصلاحيات ونسخة احتياطية محلية. لا تستخدمها مع بيانات حقيقية.",
           ok: "تحميل النموذج المختار",
           fields: [
             { id: "model", label: "النموذج", type: "select", required: true, value: "MODEL_1", options: Object.entries(models).map(([id, model]) => [id, `${model.label} — ${model.description}`]) },
@@ -2039,12 +2039,15 @@ window.AT_FLOWS = (() => {
       } catch {
         return window.UI.toast("تعذر حفظ نسخة احتياطية محلية من البيانات الحالية؛ لم يتم تحميل النموذج.", "err");
       }
-      window.state = window.AT_SEED.normalize(window.AT_SEED.build(modelId));
+      const previous = window.state;
+      window.state = S.normalize({ ...window.AT_SEED.build(modelId), settings:previous.settings, permissions:previous.permissions });
       window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, createdAt: U.nowStr(), backupKey };
       if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
-      await S.saveState({ governance: true, archive: true, files: true, audit: true });
+      S.markSessionDirty({ clubs:window.state.associations.map(a=>a.id), governance:true, files:true, archive:true, audit:true });
+      S.persistLocal();
+      const synced = await window.AT_SYNC?.flushSessionChanges(true);
       window.App.render();
-      window.UI.toast(`تم حذف النموذج السابق وتحميل «${model.label}» وحفظ نسخة احتياطية.`, "ok");
+      window.UI.toast(synced ? `تم حذف النموذج السابق وتحميل «${model.label}» وحفظ نسخة احتياطية.` : "حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية.", synced ? "ok" : "warn");
     });
   }
 

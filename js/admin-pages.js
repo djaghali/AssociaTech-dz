@@ -53,12 +53,20 @@ window.AT_ADMIN_PAGES = (() => {
   function renderGeneralSettingsTab(s) {
     return `
       <div class="panel">
-        <h3>نماذج التجربة المتدرجة</h3>
-        <div class="alert alert-info">اختيار نموذج ينشئ بيانات اصطناعية فقط ويحذف النموذج التجريبي السابق من المساحة المحلية والسحابة قبل إنشاء البديل.</div>
+        <h3>مختبر النماذج الاختبارية — 13 نموذجًا</h3>
+        <div class="alert alert-info">اختيار نموذج لا يغير الإعدادات والصلاحيات؛ تحميله بعد التأكيد يستبدل البيانات الحالية محلياً وفي Firebase. استخدمه في البيئة التجريبية فقط. حالات الملفات والاتصال والهوية تحتاج اختباراً فعلياً؛ لا تعني البيانات الاصطناعية نجاحها.</div>
         <div class="toolbar">
           <button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار نموذج تجريبي</button>
+          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()"><i class="fas fa-clipboard-check"></i> سجل نتائج التجربة</button>
           ${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة النسخة السابقة</button>` : ""}
         </div>
+        <details style="margin-top:12px">
+          <summary>دليل الحالات والنطاق الجغرافي</summary>
+          <div class="table-wrap"><table><thead><tr><th>النموذج</th><th>الولايات</th><th>الحالات في أم البواقي</th></tr></thead><tbody>
+          ${Object.values(window.AT_SEED.DEMO_MODELS).map(m=>`<tr><td><b>${U.esc(m.label)}</b><div class="small muted">${U.esc(m.description)}</div></td><td>${m.wilayaLimit}</td><td>${m.cases.map(k=>U.esc(window.AT_SEED.CASES[k].title)).join(" • ")}</td></tr>`).join("")}
+          </tbody></table></div>
+        </details>
+        <p class="small muted">نتيجة المزامنة الفعلية تُراجع في طابور العمليات، ويُتحقق من البريد وDrive والأجهزة الفعلية منفصلًا. لا يفيد إنشاء النموذج بأن هذه الاختبارات نجحت.</p>
       </div>
       <div class="panel">
         <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
@@ -107,6 +115,23 @@ window.AT_ADMIN_PAGES = (() => {
         </form>
       </div>
     `;
+  }
+
+  async function openTestReport(){
+    if(!P.hasPerm("settings.manage"))return window.UI.toast("غير مخوّل.", "err");
+    const models=window.AT_SEED.DEMO_MODELS, id=window.state.meta?.demoModelId||window.state.meta?.demoModel||"MODEL_13";
+    const model=models[id]||models.MODEL_13, cases=model.cases;
+    const key="ATDZ_Q3_TEST_REPORT_"+(models[id]?id:"MODEL_13");
+    let old={};try{old=JSON.parse(localStorage.getItem(key)||"{}")||{};}catch{}
+    const options=[["PENDING","لم يُختبر"],["PASS","نجح — تحقق يدوي"],["FAIL","تعثر — تحقق يدوي"],["NA","غير منطبق"]];
+    const queue=window.AT_SYNC?.getDataSyncQueue?.()||[], notices=window.AT_SYNC?.getNoticeQueue?.()||[];
+    const v=await window.UI.formModal({title:"سجل نتائج التجربة — "+model.label,wide:true,ok:"حفظ التقرير محليًا",desc:"لا يتم إعلان النجاح تلقائيًا. سجّل النتيجة بعد تنفيذ الحالة والتحقق منها فعليًا. لا يُرفع هذا التقرير إلى Firebase.",
+      alertHtml:`<div class="alert alert-info">لقطة حية لطابور العمليات: ${queue.length} عملية بيانات/ملف، ${notices.length} إشعار بريد غير مرسل. حالة الاتصال: ${U.esc(U.$("cloudStatus")?.textContent||"غير معروفة")}</div>`,
+      fields:[...cases.map(c=>({id:c,label:window.AT_SEED.CASES[c].title,type:"select",options,value:old.results?.[c]||"PENDING"})),{id:"notes",label:"ملاحظات وأسباب الأخطاء (دون بيانات شخصية)",type:"textarea",value:old.notes||""}]});
+    if(!v)return;
+    const results=Object.fromEntries(cases.map(c=>[c,v[c]||"PENDING"]));
+    try{localStorage.setItem(key,JSON.stringify({results,notes:v.notes,updatedAt:new Date().toISOString(),queueCount:queue.length,noticeCount:notices.length}));}catch{return window.UI.toast("تعذر حفظ سجل الاختبار.", "err");}
+    window.UI.toast("تم حفظ سجل الاختبار: "+Object.values(results).filter(x=>x==="PASS").length+" ناجح، "+Object.values(results).filter(x=>x==="FAIL").length+" متعثر، "+Object.values(results).filter(x=>x==="PENDING").length+" لم يُختبر.", "ok");
   }
 
   function renderPermissionsTab() {
@@ -497,6 +522,7 @@ window.AT_ADMIN_PAGES = (() => {
     PAGES,
     setSettingsTab: t => { settingsTab = t; window.App.render(); },
     toggleSensitiveLogs: () => { logsSensitiveOnly = !logsSensitiveOnly; window.App.render(); },
+    openTestReport,
     saveGeneralSettings,
     savePermissionsMatrix,
     resetPermissionsMatrix,

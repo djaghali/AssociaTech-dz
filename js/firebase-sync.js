@@ -189,6 +189,7 @@ window.AT_SYNC = (() => {
       const nextRev = Number(window.state.meta?.rev || 0) + 1;
 
       window.state.meta = {
+        ...window.state.meta, // retain the local model label and backup reference
         schemaVersion: window.AT_STATE.SCHEMA_VERSION,
         rev: nextRev,
         updatedAt: nowIso,
