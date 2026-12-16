@@ -21,7 +21,19 @@
         <img src="assets/logo-associatech-dz.jpg" alt="AssociaTech-DZ">
         <p class="small muted" id="loginTagline" style="margin-top:12px">منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث</p>
       </div>
-      <div class="login-form">
+      <div class="login-form" id="entryGate">
+        <h2>الدخول إلى المنصة</h2>
+        <p class="sub">أدخل رمز الدخول الأولي لعرض شاشة تسجيل الدخول.</p>
+        <form id="entryGateForm" onsubmit="App.unlockEntry(event)">
+          <div class="form-group">
+            <label class="form-label" for="entryCode">رمز الدخول الأولي</label>
+            <input class="form-input ltr" id="entryCode" type="password" inputmode="numeric" autocomplete="off" required>
+          </div>
+          <div class="login-error" id="entryError" role="alert"></div>
+          <button class="btn btn-primary btn-block" type="submit"><i class="fas fa-lock-open"></i> متابعة</button>
+        </form>
+      </div>
+      <div class="login-form hidden" id="roleLogin">
         <h2>تسجيل الدخول</h2>
         <p class="sub">أدخل رمز الدخول السري الخاص بالهيئة الإدارية أو الرقابية للوصول إلى فضائك.</p>
         <form id="loginForm" onsubmit="App.handleLogin(event)">
