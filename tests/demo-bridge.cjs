@@ -88,7 +88,7 @@ assert.equal(ctx.repExecutiveVoteAllowed_('AGE','انتخاب',{}),true);
 assert.equal(ctx.repExecutiveVoteAllowed_('AGEx','سحب الثقة',{executiveVotePolicy:{AGEx:{defaultAllowed:true,denyTitles:['سحب الثقة']}}}),false);
 const auth={grant:granted.grant,deviceId:scope.deviceId};
 const req=(operation,extra={})=>mobile({operation,...auth,...extra});
-assert.equal(req('listDemoScenarios').scenarios.length,6);
+assert.equal(req('listDemoScenarios').scenarios.length,18);
 assert.equal(req('getDemoScenario',{scenarioId:'DEMO-4'}).bundle.convocationRound,2);
 const attachment={fileId:'F-TEST',fileName:'rep-test.txt',mimeType:'text/plain',dataBase64:'YWJj'};
 const up=req('uploadRepAttachment',attachment); assert.equal(up.ok,true);assert.equal(up.mailSent,false);
@@ -144,3 +144,14 @@ assert.equal(electionStored.presidentName,'President A');
 const eh=ctx.reportPdfHtml_({...electionStored,issuerRole:'المفتشية'}, {accreditation:'TEST'});
 assert.match(eh,/Executive B/); assert.match(eh,/Auditor A/); assert.match(eh,/المفتشية/);
 console.log('PASS: full election report rejects unresolved runoff and preserves results and issuer in PDF');
+
+for (let i=1;i<=18;i++) {
+ // Original grant was deliberately invalidated later in this test; use current synthetic election grant.
+ const q=mobile({operation:'getDemoScenario',grant:eg.grant,deviceId:scope2.deviceId,scenarioId:'DEMO-'+i});
+ assert.equal(q.ok,true,JSON.stringify(q));assert.equal(q.bundle.isDemo,true);assert.equal(q.bundle.wilaya,'04');assert.equal(q.bundle.contractVersion,2);assert.ok(q.bundle.testInstruction);
+ if(i===10)assert.ok(q.bundle.members.every(m=>!m.paid));
+ if(i===4)assert.equal(q.bundle.members.filter(m=>m.paid&&m.category!=='NON_VOTING').length,1);
+ if(i===9)assert.equal(q.bundle.agenda.find(x=>x.kind==='AUDITOR').candidates.length,4);
+ if(i===8)assert.equal(q.bundle.agenda.find(x=>x.kind==='EXECUTIVE').seats,2);
+}
+console.log('PASS: 18 scoped Android demo scenarios');
