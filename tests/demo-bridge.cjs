@@ -6,7 +6,7 @@ const props = new Map(), files = [], mail = [], records = {};
 let mailFailure = false, lock = false, pdfHtml = '';
 const it = arr => ({hasNext: () => arr.length > 0, next: () => arr.shift()});
 const folder = {getId: () => 'folder', getFilesByName: name => it(files.filter(f => f.getName() === name)), createFile: b => {
-  const f = {desc:'', getId:()=> 'F'+(files.indexOf(f)+1),getName:()=>b.name,getDescription:()=>f.desc,setDescription:x=>f.desc=x,getUrl:()=> 'https://example.invalid/'+f.getId(),getParents:()=>it([folder]),getBlob:()=>b,getMimeType:()=>b.mime};
+  const f = {desc:'', getId:()=> 'F'+(files.indexOf(f)+1),getName:()=>b.name,getDescription:()=>f.desc,setDescription:x=>f.desc=x,getUrl:()=> 'https://example.invalid/'+f.getId(),getParents:()=>it([folder]),getBlob:()=>b,getMimeType:()=>b.mime,setTrashed:x=>f.trashed=x};
   files.push(f); return f;
 }};
 const cache = new Map();
@@ -19,7 +19,12 @@ const ctx = vm.createContext({
   CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},
   DriveApp:{getFoldersByName:()=>it([folder]),getFileById:id=>files.find(f=>f.getId()===id)},
   MailApp:{sendEmail(...args){if(mailFailure)throw Error('mock mail failure');mail.push(args)}},
-  UrlFetchApp:{fetch:url=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(records[url.replace(/^.*app\//,'').replace(/\.json$/,'')]||null)})},
+  UrlFetchApp:{fetch:(url,opt={})=>{
+    const path=url.replace(/^.*app\//,'').replace(/\.json$/,'');
+    if(opt.method==='put') records[path]=JSON.parse(opt.payload);
+    if(opt.method==='delete') delete records[path];
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(records[path]||null),getAllHeaders:()=>({ETag:'mock-etag'})};
+  }},
   Utilities:{newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
 });
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
@@ -61,3 +66,44 @@ props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'registered',addresses:{}
 assert.equal(demo(upload).error,'MAIL_MODE_CHANGED');
 console.log('PASS: demo scope, private files denied, Drive ID persists across retry, admin mail disabled, appeal routing, PDF attachment and issuer, registered mode isolated');
 fs.writeFileSync('/tmp/associatech-synthetic-report.html',pdfHtml);
+
+// Directorate tests. All records/Drive/mail are mocked; no live data is touched.
+props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'demo',addresses:{}}));
+const code='A'.repeat(32), hash=crypto.createHash('sha256').update(code).digest('hex');
+const scope={assocId:'club-rep',dossierId:'DOS-REP',repId:'REP-TEST',wilaya:'04',deviceId:'DEVICE-1'};
+const assigned={id:scope.dossierId,assocId:scope.assocId,repId:scope.repId,wilaya:'04',status:'APPROVED',type:'AGO',convocationRound:2,submittedAt:'2026-12-16',time:'16:00',place:'test',assocName:'test',agenda:['agenda'],members:[{name:'Synthetic 1',paid:true,category:'GENERAL'},{name:'Synthetic 2',paid:false,category:'GENERAL'}],repSession:{codeHash:hash,round:2,repId:scope.repId,expiresAt:'2099-12-31T23:59:59Z'}};
+records['associatech_dz_clubs/club-rep']={wilaya:'04',dossiers:[assigned],candidates:[],appeals:[]};
+records['associatech_dz_governance/wilaya_04']={representatives:[{id:scope.repId,wilaya:'04',status:'APPROVED',accessCode:'REP-SYNTHETIC'}]};
+const mobile=p=>send({action:'repMobile',demoKey:'ATDZ-PAGES-DEMO-V1',...p});
+const activate={operation:'activateSession',...scope,sessionCode:code,repCode:'REP-SYNTHETIC'};
+assert.equal(mobile({...activate,sessionCode:'B'.repeat(32)}).error,'REP_CODE_INVALID');
+const granted=mobile(activate); assert.equal(granted.ok,true); assert.equal(granted.bundle.rules.secondRoundMinPaidPresent,1);
+assert.equal(mobile({...activate,deviceId:'DEVICE-2'}).error,'REP_DEVICE_BOUND');
+const auth={grant:granted.grant,deviceId:scope.deviceId};
+const req=(operation,extra={})=>mobile({operation,...auth,...extra});
+assert.equal(req('listDemoScenarios').scenarios.length,6);
+assert.equal(req('getDemoScenario',{scenarioId:'DEMO-4'}).bundle.convocationRound,2);
+const attachment={fileId:'F-TEST',fileName:'rep-test.txt',mimeType:'text/plain',dataBase64:'YWJj'};
+const up=req('uploadRepAttachment',attachment); assert.equal(up.ok,true);assert.equal(up.mailSent,false);
+assert.equal(req('uploadRepAttachment',attachment).driveId,up.driveId);
+assert.equal(req('uploadRepAttachment',{...attachment,dataBase64:'eHl6'}).error,'REP_FILE_CONFLICT');
+assert.equal(req('retrieveRepAttachment',{fileId:up.fileId}).data,'YWJj');
+assert.equal(req('retrieveRepAttachment',{fileId:'not-mine'}).error,'REP_FILE_FORBIDDEN');
+assert.equal(req('validateDemoDelivery',{...attachment,runId:'TEST-ONE',report:{sample:true}}).error,'REP_TEST_CLEANUP_REQUIRED');
+props.set('REP_TEST_CLEANUP_ENABLED','1');
+const test=req('validateDemoDelivery',{...attachment,runId:'TEST-ONE',report:{sample:true}});
+assert.equal(test.ok,true);assert.equal(test.fileVerified,true); assert.equal(files.at(-1).trashed,true);
+assert.equal(Object.keys(records).some(k=>k.includes('rep_test_runs')),false);
+const mobileReport={sessionId:granted.bundle.sessionId,rulesVersion:granted.bundle.rulesVersion,convocationRound:2,documentKind:'PV',summary:'synthetic',attendanceSheet:[{memberId:'M-2',signed:true}],voteItems:[{yes:1,no:0,abstain:0}]};
+assert.equal(req('submitFieldReport',{report:mobileReport}).error,'REP_QUORUM_INVALID');
+mobileReport.attendanceSheet[0].lateArrival=true; mobileReport.attendanceSheet[0].arrivedAt='2026-12-16T16:01:00Z';
+mobileReport.attendanceSheet.push({memberId:'M-1',signed:true});
+mobileReport.attachmentRefs=[{fileId:up.fileId,driveId:up.driveId}];
+const receipt=req('submitFieldReport',{report:mobileReport});assert.equal(receipt.ok,true);
+assert.equal(req('submitFieldReport',{report:mobileReport}).duplicate,true);
+assert.equal(req('submitFieldReport',{report:{...mobileReport,summary:'different'}}).error,'REP_REPORT_CONFLICT');
+assert.equal(records['associatech_dz_field_reports/'+receipt.reportId].quorumRequired,1);
+assert.equal(records['associatech_dz_field_reports/'+receipt.reportId].attendanceSheet[1].lateArrival,true);
+assigned.convocationRound=3;
+assert.equal(req('retrieveRepAttachment',{fileId:up.fileId}).error,'REP_ASSIGNMENT_UNAVAILABLE');
+console.log('PASS: REP activation, device binding, scoped file upload/read, idempotency, temporary test cleanup, round-2 quorum, report ACK/conflict, stale assignment rejected');

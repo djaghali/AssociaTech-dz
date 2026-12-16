@@ -391,8 +391,8 @@ window.AT_STATE = (() => {
     const paidVotingMembers = votingMembers.filter(m => m.paid);
     const unpaidVotingMembers = votingMembers.filter(m => !m.paid);
     const quorumRequired = dossierOrMembers && !Array.isArray(dossierOrMembers) && Number(dossierOrMembers.convocationRound || 1) >= 2
-      ? 0
-      : paidVotingMembers.length > 0 ? Math.ceil((paidVotingMembers.length * num) / den) : 0;
+      ? 1
+      : Math.max(1, Math.ceil((paidVotingMembers.length * num) / den));
 
     return {
       total: members.length,
@@ -401,7 +401,7 @@ window.AT_STATE = (() => {
       paidVotingCount: paidVotingMembers.length,
       unpaidVotingCount: unpaidVotingMembers.length,
       quorumRequired,
-      ratioLabel: Number(dossierOrMembers?.convocationRound || 1) >= 2 ? "الدعوة الثانية — دون حد أدنى للحضور" : `${num}/${den}`
+      ratioLabel: Number(dossierOrMembers?.convocationRound || 1) >= 2 ? "الدعوة الثانية — مصوّت مسدّد واحد على الأقل" : `${num}/${den}`
     };
   }
 
