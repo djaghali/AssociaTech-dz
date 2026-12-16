@@ -1062,16 +1062,40 @@ function repReport_(p,g,a) {
   if(!repCreate_(path,report))repFail_("REP_REPORT_CONFLICT");
   return {ok:true,reportId,reportStatus:"RECEIVED",mailSent:false};
 }
+// Keep DEMO-1..6 identifiers stable for earlier Android builds. The selection is
+// read-only and does not persist votes or bypass the assigned device or wilaya.
 function repScenarios_() {
-  return [["AGO",1,false],["AGEx",1,false],["AGE",1,false],["AGO",2,false],["AGE",1,true],["AGO",1,false]].map((x,i)=>({scenarioId:"DEMO-"+(i+1),type:x[0],convocationRound:x[1],ageAppealLocked:x[2],title:["عادية","استثنائية","انتخابية","الدعوة الثانية","انتخابية مع طعن","نصاب غير مكتمل"][i]}));
+  const list=[
+    ["AGO",1,false,"عادية","AGO","صوّت على التقريرين والاشتراكات والانخراطات"],
+    ["AGEx",1,false,"استثنائية","AGEX","صوّت على الاستقالة وسحب الثقة"],
+    ["AGE",1,false,"انتخابية","AGE","انتخب الرئيس والمكتب بشكل مستقل"],
+    ["AGO",2,false,"الدعوة الثانية","SECOND","سجّل المصوت المسدد الوحيد"],
+    ["AGE",1,true,"انتخابية مع طعن","APPEAL","يجب منع التصويت طالما الطعن معلق"],
+    ["AGO",1,false,"نصاب غير مكتمل","NO_QUORUM","سجّل مصوتاً واحداً ثم أصدر محضر نقص النصاب"],
+    ["AGE",1,false,"تعادل على الرئاسة","PRESIDENT_TIE","صوّت بالتساوي ثم أعد الاقتراع بين المتعادلين"],
+    ["AGE",1,false,"تعادل عند آخر مقعد","EXECUTIVE_TIE","ثبّت الفائزين ثم أعد اقتراع المقاعد المتبقية"],
+    ["AGO",1,false,"انتخاب محافظ الحسابات","AUDITOR","اختر واحداً من أربعة أسماء واختبر التعادل"],
+    ["AGO",1,false,"انعدام الأعضاء المسددين","ZERO","يُمنع افتتاح التصويت"],
+    ["AGO",1,false,"استثناء أعضاء المكتب","ELIGIBLE","تحقق من الأهلية حسب البند دون تغيير النصاب"],
+    ["AGEx",1,false,"حضور متأخر أثناء التصويت","LATE","سجّل التأخر بعد إغلاق بند دون إعادة فتحه"],
+    ["AGO",1,false,"محضر ميداني وتمرير للمفتشية","REVIEW","راجع المحضر والمرفق؛ اختبار دائم منفصل"],
+    ["AGO",1,false,"انقطاع الشبكة وإعادة المحاولة","OFFLINE","افصل الشبكة ثم اختبر الطابور والاسترجاع"],
+    ["AGE",1,false,"تقييد الجهاز والهوية","DEVICE","تحقق فعلياً من البطاقة والوجه ورفض جهاز آخر"],
+    ["AGEx",2,false,"الدورة الكاملة","LIFECYCLE","حضور وتصويت وإغلاق صريح وملف مؤقت"],
+    ["AGO",1,false,"الدعوة الأولى: النصاب المكتمل","FIRST","سجّل حضوراً كافياً وقارن النصاب المحسوب"],
+    ["AGEx",1,false,"أعضاء دون حق التصويت","NON_VOTING","اسمح بالحضور ولا تحسب غير المؤهلين في الاقتراع"]
+  ];
+  return list.map((x,i)=>({scenarioId:"DEMO-"+(i+1),type:x[0],convocationRound:x[1],ageAppealLocked:x[2],title:x[3],testCase:x[4],testInstruction:x[5]}));
 }
 function repDemoBundle_(p,g,a) {
   const sc=repScenarios_().find(x=>x.scenarioId===p.scenarioId);if(!sc)repFail_("REP_SCENARIO_UNKNOWN");
-  const candidates=sc.type==="AGE"?[{id:"C-P1",name:"مترشح افتراضي 1",candidateGroup:"PRESIDENT"},{id:"C-P2",name:"مترشح افتراضي 2",candidateGroup:"PRESIDENT"},...Array.from({length:4},(_,i)=>({id:"C-E"+i,name:"عضو مترشح "+(i+1),candidateGroup:"EXECUTIVE"}))].map(c=>({...c,status:"APPROVED",dossierId:"TEST-"+sc.scenarioId})):[];
-  const d={id:"TEST-"+sc.scenarioId,type:sc.type,agenda:["بند تجريبي"],executiveSeats:2,auditorCandidates:sc.type==="AGO"?["محافظ افتراضي 1","محافظ افتراضي 2","محافظ افتراضي 3"]:[]};
+  const caseId=sc.testCase,seats=caseId==="EXECUTIVE_TIE"?2:3;
+  const candidates=sc.type==="AGE"?[{id:"C-P1",name:"مترشح افتراضي 1",candidateGroup:"PRESIDENT"},{id:"C-P2",name:"مترشح افتراضي 2",candidateGroup:"PRESIDENT"},...Array.from({length:seats+2},(_,i)=>({id:"C-E"+i,name:"عضو مترشح "+(i+1),candidateGroup:"EXECUTIVE"}))].map(c=>({...c,status:"APPROVED",dossierId:"TEST-"+sc.scenarioId})):[];
+  const agenda=sc.type==="AGE"?["انتخاب رئيس الجمعية","انتخاب أعضاء المكتب التنفيذي"]:sc.type==="AGEx"?["استقالة أعضاء المكتب التنفيذي","سحب الثقة من الرئيس"]:["التقرير الأدبي","التقرير المالي","مبلغ الاشتراك السنوي","قبول الانخراطات","قبول الاستقالات"];
+  const d={id:"TEST-"+sc.scenarioId,type:sc.type,agenda,executiveSeats:seats,auditorCandidates:["AGO","AUDITOR"].includes(caseId)?Array.from({length:4},(_,i)=>"محافظ افتراضي "+(i+1)):[]};
+  const members=Array.from({length:10},(_,i)=>({id:"M-"+(i+1),name:"عضو افتراضي "+(i+1),category:i===9?"NON_VOTING":i<2?"EXECUTIVE":"GENERAL",paid:caseId==="ZERO"?false:caseId==="SECOND"?i===2:i<8}));
   return Object.assign({},sc,{contractVersion:2,rulesVersion:REP_RULES_VERSION,sessionId:"TEST-"+g.sessionId+"-"+sc.scenarioId,assocId:"TEST-ASSOC",dossierId:d.id,wilaya:g.wilaya,repId:g.repId,
-    assocName:"جمعية اصطناعية",heldAt:a.bundle.heldAt,place:"قاعة اختبار",status:"APPROVED",isDemo:true,rules:a.bundle.rules,
-    members:Array.from({length:10},(_,i)=>({id:"M-"+(i+1),name:"عضو افتراضي "+(i+1),category:i===9?"NON_VOTING":i<2?"EXECUTIVE":"GENERAL",paid:i<8})),
+    assocName:"جمعية اصطناعية",heldAt:a.bundle.heldAt,place:"قاعة اختبار",status:"APPROVED",isDemo:true,rules:a.bundle.rules,members,
     agenda:ballotPlan(d,candidates,(type,title)=>repExecutiveVoteAllowed_(type,title,a.settings)),approvedCandidates:candidates.map(c=>({id:c.id,name:c.name,candidateGroup:c.candidateGroup}))});
 }
 // One bounded round-trip: temporary node and separate Drive folder, always cleanup in finally.

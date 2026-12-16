@@ -306,7 +306,7 @@ tr.row-sensitive td { background: rgba(206, 53, 67, .07); }
 [data-theme="dark"] .tab-btn.active { color: #081c13; }
 
 /* ============ النوافذ المنبثقة والتنبيهات ============ */
-.modal { position: fixed; inset: 0; background: rgba(6, 40, 25, .56); z-index: 9000; display: none; align-items: flex-start; justify-content: center; padding: 30px 14px; overflow: auto; }
+.modal { position: fixed; inset: 0; background: rgba(6, 40, 25, .56); z-index: 10001; display: none; align-items: flex-start; justify-content: center; padding: 30px 14px; overflow: auto; }
 .modal.open { display: flex; }
 .modal-content { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; width: 100%; max-width: 650px; padding: 22px; box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
 .modal-content.wide { max-width: 980px; }
@@ -317,7 +317,7 @@ tr.row-sensitive td { background: rgba(206, 53, 67, .07); }
 .preview { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-height: 200px; background: var(--surface-alt); text-align: center; }
 .preview img { max-width: 100%; max-height: 70vh; }
 .preview iframe { width: 100%; height: 70vh; border: 0; }
-.toast-container { position: fixed; bottom: 18px; left: 18px; z-index: 10000; display: flex; flex-direction: column; gap: 8px; }
+.toast-container { position: fixed; bottom: 18px; left: 18px; z-index: 10002; display: flex; flex-direction: column; gap: 8px; }
 .toast { padding: 10px 16px; border-radius: 10px; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); background: #1d4ed8; max-width: 360px; }
 .toast.ok { background: #0e9f5a; }
 .toast.err { background: #ce3543; }

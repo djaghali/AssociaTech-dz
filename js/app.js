@@ -283,7 +283,7 @@ window.App = (() => {
     }
     const v = await window.UI.formModal({
       title: "إعادة التهيئة واختيار نموذج تجريبي",
-      desc: "سيُحذف كل النموذج التجريبي السابق من البيانات المحلية ومن Firebase قبل إنشاء النموذج المختار.",
+      desc: "هذه عملية إعادة تهيئة للبيئة التجريبية: تستبدل البيانات الحالية محلياً وفي Firebase، مع حفظ الإعدادات والصلاحيات ونسخة احتياطية محلية. لا تستخدمها مع بيانات حقيقية.",
       ok: "حذف السابق وتحميل النموذج",
       wide: true,
       fields: [
@@ -296,18 +296,21 @@ window.App = (() => {
     const model = models[modelId];
     if (!model) return window.UI.toast("النموذج المطلوب غير صالح.", "err");
 
-    window.state = S.normalize(window.AT_SEED.build(modelId));
-    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label };
+    const previous = window.state;
+    const backupKey = `${window.AT_CONFIG.localKey}_backup_${Date.now()}`;
+    try { localStorage.setItem(backupKey, JSON.stringify(previous)); }
+    catch { return window.UI.toast("تعذر حفظ نسخة احتياطية محلية؛ لم تُحذف البيانات.", "err"); }
+    window.state = S.normalize({ ...window.AT_SEED.build(modelId), settings:previous.settings, permissions:previous.permissions });
+    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, backupKey };
     if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
     if (window.state.settings) {
       window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
       window.state.settings.firebaseDatabaseURL = window.state.settings.firebaseDatabaseURL || DEFAULT_FB_DB_URL;
     }
+    S.markSessionDirty({ clubs:window.state.associations.map(a=>a.id), governance:true, files:true, archive:true, audit:true });
     S.persistLocal();
-    if (window.AT_SYNC?.flushSessionChanges) {
-      await window.AT_SYNC.flushSessionChanges(true);
-    }
-    window.UI.toast(`تم تحميل «${model.label}» وحذف النموذج السابق.`, "ok");
+    const synced = await window.AT_SYNC?.flushSessionChanges(true);
+    window.UI.toast(synced ? `تم تحميل «${model.label}» وحذف النموذج السابق.` : "حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية.", synced ? "ok" : "warn");
     if (window.currentUser) logout();
   }
 
