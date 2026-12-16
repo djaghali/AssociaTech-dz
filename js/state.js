@@ -111,6 +111,17 @@ window.AT_UTILS = (() => {
     ].join("\n");
   }
 
+  function pvQrDataUrl(r) {
+    if (!r?.inspectionVisa || typeof window.qrcode !== "function") return "";
+    try {
+      window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs["UTF-8"];
+      const qr = window.qrcode(0, "M");
+      qr.addData(buildPvQrText(r), "Byte");
+      qr.make();
+      return qr.createDataURL(4, 8);
+    } catch (error) { return ""; }
+  }
+
   function renderQrHtml(r) {
     if (!r || !r.inspectionVisa) return "";
     const text = buildPvQrText(r);
@@ -132,7 +143,7 @@ window.AT_UTILS = (() => {
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
-    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml,
+    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml, pvQrDataUrl,
     DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
   };
 })();

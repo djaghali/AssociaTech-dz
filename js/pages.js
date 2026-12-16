@@ -299,7 +299,7 @@ window.AT_PAGES = (() => {
     const icon = m => (m || "").startsWith("image/") ? "file-image" : m === "application/pdf" ? "file-pdf" : "file-lines";
 
     return list.map(f => {
-      const [sl, sc] = ST[f.status] || ["—", "gray"];
+      const [sl, sc] = f.status === "PENDING_RETRY" && f.driveId ? ["محفوظ في Drive؛ البريد معلّق", "warn"] : ST[f.status] || ["—", "gray"];
       const needsReview = f.verificationStatus === "needs_review";
       return `<tr>
         <td><i class="fas fa-${icon(f.mime)}" style="color:var(--primary-2)"></i> <b>${U.esc(U.maskSensitiveText(f.name))}</b><div class="small muted">${U.esc(U.maskSensitiveText(f.subject))}</div></td>
