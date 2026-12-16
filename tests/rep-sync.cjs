@@ -7,6 +7,24 @@ const members=[...Array.from({length:10},()=>({category:'GENERAL',paid:true})),{
 assert.equal(q({members,convocationRound:1}).quorumRequired,7);
 assert.equal(q({members,convocationRound:2}).quorumRequired,1);
 assert.equal(q({members:[],convocationRound:1}).quorumRequired,1);
+// Executive board: exclude from ballots in both AGO and AGEx by default, not the quorum.
+const {executiveVoteAllowed:allow,eligibleAgendaVoters:cap}=window.AT_STATE;
+const roster=[{category:'EXECUTIVE',paid:true,signed:true},{category:'GENERAL',paid:true,signed:true},{category:'GENERAL',paid:false,signed:true},{category:'NON_VOTING',paid:true,signed:true}];
+for(const type of ['AGO','AGEx']){
+  assert.equal(allow(type,'التقرير المالي',{}),false);
+  assert.equal(cap(roster,type,'التقرير المالي',{}),1);
+}
+assert.equal(q({members:roster,convocationRound:1}).paidVotingCount,2);
+assert.equal(q({members:roster,convocationRound:1}).quorumRequired,2);
+assert.equal(cap(roster,'AGE','انتخاب',{}),2);
+const policy={executiveVotePolicy:{AGO:{defaultAllowed:false,allowTitles:{0:'اقتراح برنامج'},denyTitles:[]},AGEx:{defaultAllowed:true,allowTitles:['سحب الثقة'],denyTitles:['سحب الثقة']}}};
+assert.equal(allow('AGO',' [إلزامي] اقتراح   برنامج ',policy),true);
+assert.equal(allow('AGEx','اقتراح برنامج',policy),true);
+assert.equal(allow('AGEx','سحب الثقة',policy),false);
+assert.equal(allow('AGO','سحب الثقة',policy),false);
+assert.equal(cap(roster,'AGO','اقتراح برنامج',policy),2);
+assert.equal(cap(roster,'AGEx','سحب الثقة',policy),1);
+console.log('PASS: executive ballot rule per type and title, deny wins, quorum unchanged');
 window.AT_UTILS.getDeviceId=()=> 'test-device';
 vm.runInContext(fs.readFileSync('js/firebase-sync.js','utf8').replace('    getLastSyncTime,','    mergeFieldReports, mergeClubSnapshot, getLastSyncTime,'),ctx);
 const base={id:'DOS-1',assocId:'ASS-1',wilaya:'04',repId:'REP-1',status:'APPROVED',convocationRound:2,repSession:{codeHash:'a'.repeat(64)}};

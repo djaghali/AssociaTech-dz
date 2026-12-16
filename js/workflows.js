@@ -461,7 +461,9 @@ window.AT_FLOWS = (() => {
           { id: "tm", label: "الساعة", type: "time", value: "09:30", required: true },
           { id: "p", label: "المكان", required: true },
           { id: "f", label: `وثيقة الطلب والملف المرفق (إجباري، <= ${maxFileKB} KB)`, type: "file", required: true },
-          { id: "ag", label: "نقاط إضافية لجدول الأعمال (اختياري)", type: "textarea" }
+          { id: "ag", label: "جدول الأعمال الإضافي (كل بند في سطر)", type: "textarea" },
+          { id: "seats", label: "عدد مقاعد أعضاء المكتب التنفيذي (إجباري للانتخابية؛ دون الرئيس)", type: "number", placeholder:"عدد المقاعد الذي حددته الجمعية" },
+          { id: "auditors", label: "المترشحون لمحافظ الحسابات (عند إدراج الانتخاب، ثلاثة أسماء مختلفة على الأقل؛ كل اسم في سطر)", type: "textarea" }
         ]
       });
       if (!v) return;
@@ -470,6 +472,12 @@ window.AT_FLOWS = (() => {
       const id = `DOS-${a.id}-${Date.now().toString(36)}`;
       const agenda = [...(window.AT_CONST.MANDATORY_AGENDA_DEFAULTS[v.t] || [])];
       if (v.ag) agenda.push(...v.ag.split("\n").map(x => x.trim()).filter(Boolean));
+      const executiveSeats=Number(v.seats);
+      const auditorCandidates=S.auditorNames(v.auditors);
+      if(v.t==="AGE"&&(!Number.isInteger(executiveSeats)||executiveSeats<1||executiveSeats>100))return window.UI.toast("حدد عدد مقاعد المكتب التنفيذي الذي قررته الجمعية.", "err");
+      if((auditorCandidates.length||agenda.some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(x)))&&(auditorCandidates.length<3||auditorCandidates.length>100||auditorCandidates.some(n=>n.length>180)))return window.UI.toast("يلزم إدراج ثلاثة أسماء مختلفة على الأقل لانتخاب محافظ الحسابات.", "err");
+      if(auditorCandidates.length&&!agenda.some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(x)))agenda.push("انتخاب محافظ الحسابات");
+
 
       const up = await M.uploadCore(v.f, {
         subject: `طلب جمعية عامة (${U.gaType(v.t)}) — ${a.name}`,
@@ -486,6 +494,7 @@ window.AT_FLOWS = (() => {
         id, wilaya: a.wilaya, assocId: a.id, assocName: a.name,
         type: v.t, status: "PENDING", initialInviteSent: false,
         submittedAt: v.d, time: v.tm, place: v.p, agenda,
+        ...(v.t==="AGE"?{executiveSeats}:{}), auditorCandidates,
         attachments, source: "PORTAL",
         members: last ? JSON.parse(JSON.stringify(last.members)) : []
       });
@@ -522,6 +531,7 @@ window.AT_FLOWS = (() => {
       if (!d || d.status !== "APPROVED" || (!window.App.isNat() && d.wilaya !== window.currentUser.wilaya)) return;
       const rep = window.state.representatives.find(r => r.id === d.repId && r.status === "APPROVED" && r.wilaya === d.wilaya);
       if (!rep) return window.UI.toast("عيّن ممثلاً معتمداً أولاً.", "warn");
+      try { S.ballotPlan(d, window.state.candidates, S.executiveVoteAllowed); } catch(e) { return window.UI.toast("استكمل بيانات الاقتراع قبل إرسال رمز الممثل: "+e.message, "warn"); }
       const code = await prepareRepSession(d);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       const synced = await window.AT_SYNC?.flushSessionChanges(false);
@@ -540,6 +550,8 @@ window.AT_FLOWS = (() => {
       if (S.hasPendingAgeAppeal(d.assocId, d.id)) {
         return window.UI.toast(`الجمعية الانتخابية (AGE) مقفلة تقنياً لوجود طعن قيد الانتظار لدى ${U.roleLabel("DJS-DIRECTOR", d.wilaya)}.`, "err");
       }
+      if(d.type==="AGE"&&(!Number.isInteger(Number(d.executiveSeats))||Number(d.executiveSeats)<1||Number(d.executiveSeats)>100))return window.UI.toast("أعد الطلب للجمعية لتحديد عدد مقاعد المكتب التنفيذي قبل الاعتماد.", "warn");
+      if((d.auditorCandidates?.length||Object.values(d.agenda||{}).some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(String(x))))&&S.auditorNames(d.auditorCandidates).length<3)return window.UI.toast("يلزم استكمال أسماء محافظي الحسابات من الجمعية قبل الاعتماد.", "warn");
       const reps = window.state.representatives.filter(r => r.status === "APPROVED" && (window.App.isNat() || r.wilaya === d.wilaya));
       const attsBox = `<div class="alert alert-info"><b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}</div>`;
       const v = await window.UI.formModal({
@@ -557,6 +569,7 @@ window.AT_FLOWS = (() => {
       });
       if (!v) return;
       const rep = reps.find(r => r.id === v.rep);
+      if (v.mandAg && /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(v.mandAg) && S.auditorNames(d.auditorCandidates).length<3) return window.UI.toast("أكمل أسماء محافظي الحسابات من طلب الجمعية أولاً.", "warn");
       if (v.mandAg && !d.agenda.includes(v.mandAg)) d.agenda.push(`[إلزامي] ${v.mandAg}`);
       Object.assign(d, { status: "APPROVED", submittedAt: v.d, time: v.tm, place: v.p, repId: rep?.id || "", repName: rep?.fullName || "" });
 
@@ -656,11 +669,19 @@ window.AT_FLOWS = (() => {
         title: `إضافة نقطة إلزامية لجدول أعمال ${d.assocName}`,
         fields: [
           { id: "p", label: "النقطة الإلزامية", required: true },
-          { id: "mand", label: "تصنيف", type: "checkbox", checkLabel: "وسمها كنقطة إلزامية من طرف مكتب الجمعيات", value: true }
+          { id: "mand", label: "تصنيف", type: "checkbox", checkLabel: "وسمها كنقطة إلزامية من طرف مكتب الجمعيات", value: true },
+          { id: "auditors", label: "الأسماء المقترحة بمحضر طلب الجمعية (لبند انتخاب محافظ الحسابات فقط)", type:"textarea", value:S.auditorNames(d.auditorCandidates).join("\n") }
         ]
       });
       if (!v) return;
+      if(/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(v.p)){
+        const names=S.auditorNames(v.auditors);
+        if(names.length<3||names.length>100||names.some(n=>n.length>180))return window.UI.toast("يلزم ثلاثة أسماء مختلفة على الأقل.", "err");
+        d.auditorCandidates=names;
+      }
       d.agenda.push(v.mand ? `[إلزامي] ${v.p}` : v.p);
+      delete d.repSession; // assignment must be renewed when the ballot plan changes
+
       S.logAudit("إضافة نقطة جدول أعمال", `${d.assocName}: ${v.p}`, d.wilaya);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
@@ -704,6 +725,32 @@ window.AT_FLOWS = (() => {
     });
   }
 
+  function electionResultsHtml(r) {
+    return Object.values(r.electionResults||{}).map(item=>`<section class="pv-doc-para"><h4>${U.esc(item.title)}</h4>
+      <p>المقاعد: ${U.esc(item.seats)} — المؤهلون: ${U.esc(item.eligibleVoterCount)} ${item.executiveAllowed?"":"— استثناء المكتب التنفيذي"}</p>
+      ${Object.values(item.rounds||{}).map(round=>`<p>الاقتراع ${U.esc(round.round)}: ${U.esc(round.ballotsCast)} أوراق، منها ${U.esc(round.blank)} بيضاء / ملغاة</p><ul>${Object.values(round.candidateVotes||{}).map(c=>`<li>${U.esc(c.name)}: ${U.esc(c.votes)} صوت</li>`).join("")}</ul>`).join("")}
+      <b>المنتخبون: ${Object.values(item.elected||{}).map(c=>U.esc(c.name)).join(" • ")}</b></section>`).join("");
+  }
+  function ballotError(e) {
+    return ({REP_EXECUTIVE_SEATS_REQUIRED:"عدد مقاعد المكتب التنفيذي غير محدد في طلب الجمعية.",REP_AUDITOR_CANDIDATES_REQUIRED:"أدرج ثلاثة أسماء مختلفة على الأقل لانتخاب محافظ الحسابات.",REP_ELECTION_CANDIDATES_REQUIRED:"قوائم المترشحين المقبولين لا تكفي للمقاعد المطلوبة.",REP_BALLOT_INVALID:"أعداد الاقتراع غير متوافقة مع عدد الناخبين والمقاعد.",REP_BALLOT_RUNOFF_REQUIRED:"النتيجة غير محسومة؛ يلزم اقتراع إضافي."})[e?.message]||"تعذر التحقق من الاقتراع.";
+  }
+  async function collectBallot(item,cap) {
+    if(cap<1){window.UI.toast("لا يوجد مؤهلون للاقتراع على هذا البند.", "err");return null;}
+    let rounds=[], pool=item.candidates, seats=item.seats;
+    for(let i=0;i<20;i++){
+      const v=await window.UI.formModal({title:item.title+" — "+(i?"اقتراع إضافي":"الاقتراع الأول"),desc:`عدد المؤهلين: ${cap} | المقاعد المتبقية: ${seats}. سجّل نتائج الاقتراع المجمعة؛ التأكيد لا ينتخب شخصًا آليًا عند التعادل.`,
+        ok:"احتساب النتيجة",fields:[{id:"cast",label:"عدد الأوراق المستلمة",type:"number",required:true},{id:"blank",label:"أوراق بيضاء / ملغاة",type:"number",value:"0",required:true},...pool.map((c,k)=>({id:"c"+k,label:c.name+" — عدد الأصوات",type:"number",value:"0",required:true}))]});
+      if(!v)return null;
+      const next={ballotsCast:Number(v.cast),blank:Number(v.blank),candidateVotes:pool.map((c,k)=>({candidateId:c.id,votes:Number(v["c"+k])}))};
+      let evaluated;
+      try{evaluated=S.evaluateBallot(item,[...rounds,next],cap);}catch(e){window.UI.toast(ballotError(e),"err");continue;}
+      rounds.push(next);
+      if(evaluated.resolved)return evaluated;
+      pool=evaluated.nextCandidates;seats=evaluated.remainingSeats;
+      window.UI.toast("لم تحسم المقاعد المتبقية؛ يقتصر الاقتراع الإضافي على القائمة المعنية.","warn");
+    }
+    window.UI.toast("تعذر حسم الاقتراع؛ لا تحفظ نتيجة نهائية غير محسومة.","warn");return null;
+  }
   async function completeSession(id) {
     return runGuarded(`completeSession:${id}`, async () => {
       if (!P.hasPerm("ga.complete")) return window.UI.toast("غير مخوّل لإكمال الجلسة وتجهيز المحضر.", "err");
@@ -715,20 +762,27 @@ window.AT_FLOWS = (() => {
       const q = S.calculateQuorum(d);
       if (q.paidVotingCount < 1) return window.UI.toast("لا يمكن إعداد محضر قبل ربط قائمة أعضاء قانونيين مصوتين بالجمعية.", "err");
       const pres = d.members.find(m => m.position === "رئيس الجمعية");
-      const agendaList = Array.isArray(d.agenda) ? [...d.agenda] : [];
+      const policySettings=getSettingsSafe();
+      let plan;
+      try{plan=S.ballotPlan(d,window.state.candidates,(type,title)=>S.executiveVoteAllowed(type,title,policySettings));}
+      catch(e){return window.UI.toast(ballotError(e),"err");}
+      const normalPlan=plan.filter(x=>x.kind==="YES_NO_ABSTAIN");
+      const agendaList=normalPlan.map(x=>x.title);
       const existingVotes = Array.isArray(d.voteItems) ? d.voteItems : [];
+      const agendaAllowsExecutive=normalPlan.map(x=>x.executiveAllowed);
       const voteFields = agendaList.flatMap((title, index) => {
         const old = existingVotes[index] || {};
+        const policyNote = agendaAllowsExecutive[index] ? "" : " (دون المكتب التنفيذي)";
         return [
-          { id: `vote_yes_${index}`, label: `${index + 1}. ${title} — نعم`, type: "number", value: String(old.yes ?? 0) },
-          { id: `vote_no_${index}`, label: `${index + 1}. ${title} — لا`, type: "number", value: String(old.no ?? 0) },
-          { id: `vote_abstain_${index}`, label: `${index + 1}. ${title} — ممتنعون`, type: "number", value: String(old.abstain ?? 0) }
+          { id: `vote_yes_${index}`, label: `${index + 1}. ${title}${policyNote} — نعم`, type: "number", value: String(old.yes ?? 0) },
+          { id: `vote_no_${index}`, label: `${index + 1}. ${title}${policyNote} — لا`, type: "number", value: String(old.no ?? 0) },
+          { id: `vote_abstain_${index}`, label: `${index + 1}. ${title}${policyNote} — ممتنعون`, type: "number", value: String(old.abstain ?? 0) }
         ];
       });
       const priorAttendance = Array.isArray(d.attendanceSheet) ? d.attendanceSheet : [];
       const attendanceFields = d.members.map((member, index) => {
         const category = window.AT_CONST.MEMBER_CATEGORIES[member.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
-        const status = member.category === "NON_VOTING" ? "حاضر دون تصويت" : member.paid ? "مسدد وله حق التصويت" : "غير مسدد؛ حضور فقط";
+        const status = member.category === "NON_VOTING" ? "حاضر دون تصويت" : member.paid ? (member.category === "EXECUTIVE" && ["AGO","AGEx"].includes(d.type) ? "مسدد؛ أهلية التصويت حسب البند" : "مسدد وله حق التصويت") : "غير مسدد؛ حضور فقط";
         return {
           id: `attendee_${index}`,
           label: `حضور: ${member.name}`,
@@ -739,7 +793,7 @@ window.AT_FLOWS = (() => {
       });
       const v = await window.UI.formModal({
         title: `تجهيز المحضر وإكمال الجلسة — ${d.assocName}`,
-        desc: `النصاب المطلوب: ${q.quorumRequired} من المصوتين المسددين. غير المسددين يمكنهم الحضور لكن لا يدخلون في النصاب أو التصويت. في كل تصويت يجب أن تتجاوز أصوات «نعم» نصف الأصوات المعبر عنها (نعم + لا).`,
+        desc: `النصاب المطلوب: ${q.quorumRequired} من المصوتين المسددين. غير المسددين يمكنهم الحضور لكن لا يدخلون في النصاب أو التصويت. يتم تطبيق قاعدة مشاركة المكتب التنفيذي على كل بند بشكل مستقل دون تغيير النصاب. في كل تصويت يجب أن تتجاوز أصوات «نعم» نصف الأصوات المعبر عنها (نعم + لا).`,
         ok: "إكمال وإرسال للمفتشية",
         fields: [
           ...attendanceFields,
@@ -755,6 +809,9 @@ window.AT_FLOWS = (() => {
         ]
       });
       if (!v) return;
+      if (agendaList.some((title,index) => S.executiveVoteAllowed(d.type,title,getSettingsSafe()) !== agendaAllowsExecutive[index])) {
+        return window.UI.toast("تغيرت أهلية تصويت أعضاء المكتب أثناء تجهيز المحضر. أعد فتح النموذج لتطبيق الإعدادات الحالية.", "warn");
+      }
       const attendees = d.members.map((member, index) => ({ ...member, signed: Boolean(v[`attendee_${index}`]) }));
       const presentNum = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && m.paid).length;
       const presentUnpaid = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && !m.paid).length;
@@ -798,8 +855,20 @@ window.AT_FLOWS = (() => {
         const yes = Number(v[`vote_yes_${index}`] || 0);
         const no = Number(v[`vote_no_${index}`] || 0);
         const abstain = Number(v[`vote_abstain_${index}`] || 0);
-        return { title, yes, no, abstain, unanimous: no === 0, excludeExecNote: "" };
+        const executiveAllowed = agendaAllowsExecutive[index];
+        const eligibleVoterCount = S.eligibleAgendaVoters(attendees, d.type, title, policySettings);
+        return { title, yes, no, abstain, unanimous: yes > 0 && no === 0 && abstain === 0,
+          executiveAllowed, eligibleVoterCount, excludeExecNote: executiveAllowed ? "" : "أعضاء المكتب التنفيذي مستثنون من التصويت وفق القاعدة المعتمدة لهذا البند." };
       });
+      const electionResults=[];
+      for(const item of plan.filter(x=>x.kind!=="YES_NO_ABSTAIN")){
+        const result=await collectBallot(item,S.eligibleAgendaVoters(attendees,d.type,item.title,policySettings));
+        if(!result)return;
+        electionResults.push(result);
+      }
+      let currentPlan;
+      try{currentPlan=S.ballotPlan(d,window.state.candidates,(type,title)=>S.executiveVoteAllowed(type,title,getSettingsSafe()));}catch(e){return window.UI.toast(ballotError(e),"err");}
+      if(JSON.stringify(currentPlan)!==JSON.stringify(plan))return window.UI.toast("تغيرت قواعد الاقتراع أثناء الجلسة؛ أعد المراجعة قبل حفظ المحضر.","warn");
       let voteDefect = "";
       const rejectedItems = [];
       for (const vote of voteItems) {
@@ -807,13 +876,13 @@ window.AT_FLOWS = (() => {
           return window.UI.toast(`عدد الأصوات غير صالح للبند: ${vote.title}.`, "err");
         }
         const cast = vote.yes + vote.no;
-        if (cast < 1 || cast + vote.abstain > presentNum) {
-          return window.UI.toast(`أدخل نتائج صحيحة لبند «${vote.title}»: الأصوات لا تتجاوز الحاضرين ويجب تسجيل صوت واحد على الأقل.`, "err");
+        if (cast < 1 || cast + vote.abstain > vote.eligibleVoterCount) {
+          return window.UI.toast(`أدخل نتائج صحيحة لبند «${vote.title}»: الأصوات لا تتجاوز المؤهلين لهذا البند (${vote.eligibleVoterCount}) ويجب تسجيل صوت واحد على الأقل. إذا لم يوجد مؤهلون، يحال البند إلى الجهة المختصة دون نتيجة مصطنعة.`, "err");
         }
         if (vote.yes * 2 <= cast) rejectedItems.push(vote);
         if (vote.no > vote.yes) voteDefect = voteDefect || vote.title;
       }
-      const forcedElection = Boolean(voteDefect);
+      const forcedElection = d.type !== "AGE" && Boolean(voteDefect);
       const newElectionDossier = forcedElection ? {
         id: U.uid(`DOS-AGE-${d.assocId}`), wilaya: d.wilaya, assocId: d.assocId, assocName: d.assocName,
         type: "AGE", status: "PENDING", initialInviteSent: false, submittedAt: "", time: "", place: d.place,
@@ -865,8 +934,8 @@ window.AT_FLOWS = (() => {
         openingNote: d.openingNote || `افتتحت الجلسة من طرف رئيس النادي ${v.presName} مرحباً بالحضور ومذكراً بجدول الأعمال.`,
         place: d.place,
         subscriptionFee: v.fee,
-        presidentName: v.presName,
-        presidentNin: v.presNin,
+        presidentName: electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||v.presName,
+        presidentNin: electionResults.some(x=>x.kind==="PRESIDENT")?(window.state.candidates.find(c=>c.id===electionResults.find(x=>x.kind==="PRESIDENT").elected[0]?.id)?.nin||""):v.presNin,
         presentCount: presentNum,
         presentUnpaidCount: presentUnpaid,
         presentNonVotingCount: presentNonVoting,
@@ -876,8 +945,8 @@ window.AT_FLOWS = (() => {
         quorumRequired: q.quorumRequired,
         quorumMet: presentNum >= q.quorumRequired,
         votingMethod: v.votingMethod || "الاقتراع السري",
-        agenda: agendaList,
-        voteItems,
+        agenda: plan.map(x=>x.title),
+        voteItems, electionResults,
         outcome: d.outcome,
         boardResignationRequired: Boolean(d.boardResignationRequired),
         newElectionDossierId: d.newElectionDossierId || "",
@@ -928,6 +997,8 @@ window.AT_FLOWS = (() => {
        </div>
        <h3 style="margin:10px 0 4px">الوثائق المرفقة بالطلب (${d.source === "APP" ? "من تطبيق الجمعية" : "من البوابة"})</h3>
        ${renderDossierAttachmentsHtml(d.assocId, d)}
+       ${d.type==="AGE"?`<div class="alert alert-info">مقاعد المكتب التنفيذي المطلوبة من الجمعية: <b>${U.esc(d.executiveSeats||"غير محدد")}</b></div>`:""}
+       ${S.auditorNames(d.auditorCandidates).length?`<div class="alert alert-info"><b>المترشحون لمحافظ الحسابات:</b> ${S.auditorNames(d.auditorCandidates).map(U.esc).join(" • ")}</div>`:""}
        <h3 style="margin:10px 0 4px">جدول الأعمال</h3>
        <ol style="padding-right:20px">${(d.agenda || []).map(a => `<li>${U.esc(U.maskSensitiveText(a))}</li>`).join("") || "<li>—</li>"}</ol>${actions}`
       , true
@@ -947,7 +1018,7 @@ window.AT_FLOWS = (() => {
           { id: "a", label: "الجمعية", type: "select", options: window.App.assocOptions(), required: true },
           { id: "n", label: "اسم المترشح", required: true },
           { id: "nin", label: "رقم التعريف الوطني (NIN)", required: true },
-          { id: "p", label: "المنصب", type: "select", options: window.AT_CONST.EXEC_TITLES.map(t => [t, t]) },
+          { id: "p", label: "فئة الترشح", type: "select", options: [["PRESIDENT","رئاسة الجمعية"],["EXECUTIVE","عضوية المكتب التنفيذي"]] },
           { id: "f", label: "ملف الوثائق (إجباري)", type: "file", required: true }
         ]
       });
@@ -959,10 +1030,10 @@ window.AT_FLOWS = (() => {
 
       window.state.candidates.push({
         id: U.uid("CND"), wilaya: a.wilaya, dossierId: d?.id || "", assocId: a.id,
-        assocName: a.name, name: v.n, nin: v.nin, position: v.p, status: "PENDING",
+        assocName: a.name, name: v.n, nin: v.nin, candidateGroup:v.p, position:v.p==="PRESIDENT"?"رئيس الجمعية":"عضو المكتب التنفيذي", status: "PENDING",
         decisionNote: "", fileId: f?.id || "", driveUrl: ""
       });
-      S.notify("ترشح جديد", `${v.n} (${v.p}) — ${a.name}`, a.wilaya);
+      S.notify("ترشح جديد", `${v.n} (${v.p==="PRESIDENT"?"رئاسة الجمعية":"عضوية المكتب التنفيذي"}) — ${a.name}`, a.wilaya);
       S.logAudit("تقديم ترشح", `${v.n} — ${a.name}`, a.wilaya);
       await S.saveState({ clubId: a.id, dossierId: d?.id || "", files: true, audit: true });
       window.App.render();
@@ -1192,6 +1263,7 @@ window.AT_FLOWS = (() => {
           <b>الحضور المسجّل:</b> ${r.presentCount || "—"} (النصاب: ${r.quorumRequired || "—"}) • <b>الاشتراك:</b> ${U.esc(r.subscriptionFee || "—")} دج<br>
           <b>المحضر الوارد من التطبيق:</b> ${U.esc(r.appReport || r.summary)}
         </div>
+        ${electionResultsHtml(r)}
         <div id="inspQrPreview">${U.renderQrHtml({ ...r, inspectionVisa: autoVisa, visaDate: defaultDate, heldAt: r.heldAt || dossier?.submittedAt })}</div>
       </div>
 
@@ -1396,6 +1468,7 @@ window.AT_FLOWS = (() => {
           votingMethod: r.votingMethod || "الاقتراع السري",
           agenda: r.agenda || dossier?.agenda || [],
           voteItems: r.voteItems || dossier?.voteItems || [],
+          electionResults: r.electionResults || [],
           attendanceSheet: r.attendanceSheet || dossier?.attendanceSheet || [],
           voteCodesSheet: r.voteCodesSheet || dossier?.voteCodesSheet || [],
           summary: r.summary,
@@ -1615,6 +1688,7 @@ window.AT_FLOWS = (() => {
 
           <div class="pv-doc-votes-block">
             ${votesTextHtml}
+          ${noQuorumReport?"":electionResultsHtml(r)}
           </div>
 
           ${noQuorumReport ? "" : `<p class="pv-doc-para">وقد تمت العملية الانتخابية / التصويتية عن طريق <b>${U.esc(votingMethod)}</b>.</p><p class="pv-doc-close">رفعت الجلسة في تمام الساعة <b class="ltr">${U.esc(endTime)}</b>.</p>`}
