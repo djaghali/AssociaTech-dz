@@ -7,6 +7,7 @@ window.App = (() => {
   const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
   const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
 
+  let entryUnlocked = false;
   let page = "overview";
   let charts = [];
 
@@ -109,7 +110,42 @@ window.App = (() => {
     if (btn) btn.setAttribute("aria-expanded", String(isOpen));
   }
 
+  function unlockEntry(event) {
+    event?.preventDefault();
+    const input = U.$("entryCode");
+    const error = U.$("entryError");
+    const valid = input.value.trim() === "1981";
+    input.value = "";
+    if (!valid) {
+      error.textContent = "رمز الدخول الأولي غير صحيح.";
+      error.style.display = "block";
+      input.focus();
+      return false;
+    }
+    entryUnlocked = true;
+    error.style.display = "none";
+    U.$("entryGate").classList.add("hidden");
+    U.$("roleLogin").classList.remove("hidden");
+    U.$("demoBox").classList.remove("hidden");
+    U.$("toggleDemoBtn").setAttribute("aria-expanded", "true");
+    U.$("toggleDemoBtn").innerHTML = '<i class="fas fa-eye-slash"></i> إخفاء أكواد الدخول';
+    renderDemos();
+    U.$("loginPass").focus();
+    return false;
+  }
+
+  function lockEntry() {
+    entryUnlocked = false;
+    U.$("demoList").replaceChildren();
+    U.$("roleLogin").classList.add("hidden");
+    U.$("entryGate").classList.remove("hidden");
+    U.$("entryCode").value = "";
+    U.$("entryError").style.display = "none";
+    U.$("loginError").style.display = "none";
+  }
+
   function toggleDemoCodes() {
+    if (!entryUnlocked) return;
     const box = U.$("demoBox");
     const btn = U.$("toggleDemoBtn");
     if (!box) return;
@@ -125,13 +161,14 @@ window.App = (() => {
 
   function renderDemos() {
     const list = U.$("demoList");
-    if (!list) return;
+    if (!list || !entryUnlocked) return;
     list.innerHTML = DEMOS.map(([l, c]) =>
       `<button type="button" class="demo-row" onclick="App.fillLogin('${U.esc(c)}')"><span>${U.esc(l)}</span><code>${U.esc(c)}</code></button>`
     ).join("");
   }
 
   function fillLogin(c) {
+    if (!entryUnlocked) return;
     const passEl = U.$("loginPass");
     const formEl = U.$("loginForm");
     if (!passEl) return;
@@ -146,6 +183,7 @@ window.App = (() => {
 
   function handleLogin(e) {
     if (e) e.preventDefault();
+    if (!entryUnlocked) return;
     if (!window.state || !Array.isArray(window.state.accounts)) window.state = S.loadLocal();
     const c = U.$("loginPass").value.trim().toUpperCase();
     let acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
@@ -225,9 +263,11 @@ window.App = (() => {
     U.$("loginScreen").classList.remove("hidden");
     U.$("loginPass").value = "";
     U.$("loginPass").type = "password";
+    lockEntry();
   }
 
   async function resetDemo() {
+    if (!window.currentUser && !entryUnlocked) return;
     const models = window.AT_SEED?.DEMO_MODELS || {};
     if (!Object.keys(models).length) {
       window.UI.toast("تعذر تحميل قائمة النماذج التجريبية.", "err");
@@ -436,7 +476,7 @@ window.App = (() => {
 
     window.state = S.loadLocal();
     populateWilayasDatalist();
-    renderDemos();
+    lockEntry();
 
     const startSync = () => window.AT_SYNC?.startRealtime?.();
     if (window.FB !== undefined) startSync();
@@ -463,7 +503,7 @@ window.App = (() => {
 
   return {
     role, isNat, scopeLabel, vis, assocOptions,
-    toggleSidebar, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
+    toggleSidebar, unlockEntry, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
     render, go, populateWilayasDatalist
   };
 })();

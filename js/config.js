@@ -1,5 +1,7 @@
 /* ===================== الإعدادات والثوابت الأساسية ===================== */
 window.AT_CONFIG = {
+  // Public demo identifier only; never put a private Google/Drive credential here.
+  demoBridgeKey: "ATDZ-PAGES-DEMO-V1",
   staticBridgeUrl: "https://script.google.com/macros/s/AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK/exec",
   firebase: {
     projectId: "associatech-dz-djf",

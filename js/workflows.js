@@ -1047,6 +1047,14 @@ window.AT_FLOWS = (() => {
       );
       if (note === null) return;
 
+      const appealAssoc = findA(p.assocId);
+      if (appealAssoc) {
+        // Active accepted appeals are removed; keep only the address needed for delivery retries.
+        appealAssoc.appealMailRecipients = {
+          ...(appealAssoc.appealMailRecipients || {}),
+          [p.id]: { id: p.id, email: p.email || "" }
+        };
+      }
       p.status = ok ? "ACCEPTED" : "REJECTED";
       p.decisionNote = note;
       p.decidedBy = U.roleLabel("DJS-DIRECTOR", p.wilaya);
@@ -1082,17 +1090,17 @@ window.AT_FLOWS = (() => {
 
       const stillLocked = S.hasPendingAgeAppeal(p.assocId, p.dossierId);
       const lockMsg = stillLocked ? "توجد طعون أخرى قيد الانتظار." : "تم رفع القفل التلقائي عن الجمعية الانتخابية.";
-      M.sendMail(
-        `قرار ${U.roleLabel("DJS-DIRECTOR", p.wilaya)} في الطعن — ${p.appellant}`,
-        `القرار: ${ok ? "مقبول (تم الإدراج الآلي)" : "مرفوض"}\nالتعليل الرسمي: ${note}\n${lockMsg}`,
-        { email: p.email },
-        "APPEAL_DECISION"
-      );
       S.notify(`قرار تحكيمي في طعن (${ok ? "مقبول" : "مرفوض"})`, `${p.appellant} — ${p.assocName}: ${note}. ${lockMsg}`, p.assocId);
       S.logAudit(`بت المدير في طعن (${ok ? "قبول" : "رفض"})`, `${p.appellant} — ${p.assocName}`, p.wilaya, note);
       await S.saveState({ clubId: p.assocId, dossierId: p.dossierId, audit: true });
+      const delivery = await M.sendMail(
+        `قرار ${U.roleLabel("DJS-DIRECTOR", p.wilaya)} في الطعن — ${p.appellant}`,
+        `القرار: ${ok ? "مقبول (تم الإدراج الآلي)" : "مرفوض"}\nالتعليل الرسمي: ${note}\n${lockMsg}`,
+        noticeTarget("appeal", p, { assocId: p.assocId }),
+        "APPEAL_DECISION"
+      );
       window.App.render();
-      window.UI.toast(`تم البت في الطعن وإرسال التبليغ الآلي. ${lockMsg}`, "ok");
+      window.UI.toast(delivery?.ok ? `تم البت في الطعن وإرسال التبليغ. ${lockMsg}` : `تم البت في الطعن؛ التبليغ في طابور إعادة المحاولة. ${lockMsg}`, delivery?.ok ? "ok" : "warn");
     });
   }
 
@@ -1146,7 +1154,7 @@ window.AT_FLOWS = (() => {
       <div class="pv-header-grid">
         <div class="alert alert-info" style="flex:1;margin:0">
           <b>الجمعية:</b> ${U.esc(r.assocName)} (${U.esc(U.wName(r.wilaya))}) — ${U.gaType(r.type)}<br>
-          <b>رقم الاعتماد:</b> <span class="ltr">${U.esc(assoc?.accreditation || "—")}</span> • <b>تاريخ ومكان الانعقاد:</b> ${U.esc(r.heldAt || dossier?.submittedAt || "—")} — ${U.esc(r.place || "—")}<br>
+          <b>رقم الاعتماد:</b> <span class="ltr">${U.esc(r.accreditation || assoc?.accreditation || "—")}</span> • <b>تاريخ ومكان الانعقاد:</b> ${U.esc(r.heldAt || dossier?.submittedAt || "—")} — ${U.esc(r.place || "—")}<br>
           <b>الحضور المسجّل:</b> ${r.presentCount || "—"} (النصاب: ${r.quorumRequired || "—"}) • <b>الاشتراك:</b> ${U.esc(r.subscriptionFee || "—")} دج<br>
           <b>المحضر الوارد من التطبيق:</b> ${U.esc(r.appReport || r.summary)}
         </div>
@@ -1332,6 +1340,8 @@ window.AT_FLOWS = (() => {
           inspectionNote: note,
           inspectedBy: r.inspectedBy,
           issuerRole: r.issuerRole,
+          accreditation: assoc?.accreditation || "",
+          qrImage: U.pvQrDataUrl(r),
           presidentName: r.presidentName || "",
           presidentNin: r.presidentNin || "",
           subscriptionFee: r.subscriptionFee || "",
@@ -1539,12 +1549,13 @@ window.AT_FLOWS = (() => {
         <section class="pv-section pv-doc-paper" data-pv-sec="doc">
           <div class="pv-header-grid">
             <div style="flex:1">
-              <div class="small muted">${U.esc(U.wName(r.wilaya))} • اعتماد رقم: <span class="ltr">${U.esc(assoc?.accreditation || "—")}</span></div>
+              <div class="small muted">${U.esc(U.wName(r.wilaya))} • اعتماد رقم: <span class="ltr">${U.esc(r.accreditation || assoc?.accreditation || "—")}</span></div>
               <h2 class="pv-doc-title">${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : `محضر الجمعية العامة ${gaTitleWord}`} لسنة ${U.esc(fiscalYear)}</h2>
               <div class="pv-doc-club">${U.esc(r.assocName)}</div>
             </div>
             <div class="pv-qr-stack">
               ${qrHtml}
+              ${r.inspectionVisa ? `<div class="pv-print-attribution">الجهة المصدرة: ${U.esc(r.issuerRole || U.roleLabel("INSPECTION", r.wilaya))}</div>` : ""}
               <div id="pvPrintAttribution" class="pv-print-attribution" data-print-label="${U.esc(U.maskSensitiveText(printAttribution))}">${U.esc(U.maskSensitiveText(printAttribution))}</div>
             </div>
           </div>

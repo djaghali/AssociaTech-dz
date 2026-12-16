@@ -776,10 +776,11 @@ window.AT_SYNC = (() => {
     try {
       for (const op of noticeOps) {
         if (user !== window.currentUser || !window.AT_MAIL.canRetryNotices()) break;
-        const result = await window.AT_MAIL.postNotice(op.payload, op.id);
+        const result = await window.AT_MAIL.postNotice(op.payload, op.id, true);
         if (user !== window.currentUser) return;
         if (result.ok && result.confirmed) {
           window.AT_STATE.dequeueSyncOp(op.id);
+          await window.AT_MAIL.clearDeliveredRecipient?.(op.payload);
           noticesOk++;
         } else {
           window.AT_STATE.enqueueSyncOp({ ...op, lastError: result.error || "تعذّر تأكيد إرسال البريد" });
@@ -821,13 +822,14 @@ window.AT_SYNC = (() => {
       MAIL_ADDRESS_MISSING_OR_INVALID: "عنوان المستلم المسجّل مفقود أو غير صالح",
       MAIL_RECIPIENT_NOT_FOUND: "لم يجد الجسر سجل المستلم المحدد",
       MAIL_MODE_CHANGED: "تغيّر وضع التوجيه منذ إنشاء الإشعار. راجع الوجهة قبل إعادة إرساله.",
-      BRIDGE_SESSION_REQUIRED: "اربط اعتماد البريد لإرسال هذه الرسالة",
+      BRIDGE_SESSION_REQUIRED: "يلزم ربط اعتماد الجسر لهذا الحساب",
+      DRIVE_STORAGE_NOT_CONFIRMED: "لم يؤكد الجسر حفظ الملف في Drive",
       MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
     };
 
     const renderRow = q => `<tr>
       <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div></td>
-      <td class="small">${U.esc(mailErrors[q.lastError] || q.lastError || "—")}</td>
+      <td class="small">${U.esc(q.lastError === "BRIDGE_SESSION_REQUIRED" && q.kind === "FILE_UPLOAD" ? "يلزم ربط اعتماد Drive لهذا الحساب؛ الملف لم يُرفع بعد" : mailErrors[q.lastError] || q.lastError || "—")}</td>
       <td>${Number(q.retries || 1)}</td>
       <td class="small">${U.esc((q.updatedAt || "").replace("T", " ").slice(0, 19))}
         ${canRetryNotices && q.kind === "EMAIL_NOTICE" && q.payload ? `<button type="button" class="btn btn-sm" data-notice="${U.esc(q.id)}" onclick="AT_SYNC.retryEmailNotices(this.dataset.notice)">إعادة هذه الرسالة</button>` : ""}</td>
