@@ -110,6 +110,14 @@ window.App = (() => {
     if (btn) btn.setAttribute("aria-expanded", String(isOpen));
   }
 
+  function checkEntryCode() {
+    if (entryUnlocked) return;
+    const input = U.$("entryCode");
+    const error = U.$("entryError");
+    if (input.value.length === 4) return unlockEntry();
+    error.style.display = "none";
+  }
+
   function unlockEntry(event) {
     event?.preventDefault();
     const input = U.$("entryCode");
@@ -503,7 +511,7 @@ window.App = (() => {
 
   return {
     role, isNat, scopeLabel, vis, assocOptions,
-    toggleSidebar, unlockEntry, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
+    toggleSidebar, checkEntryCode, unlockEntry, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
     render, go, populateWilayasDatalist
   };
 })();

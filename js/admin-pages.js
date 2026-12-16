@@ -13,6 +13,43 @@ window.AT_ADMIN_PAGES = (() => {
   let settingsTab = "general"; // general | permissions | bridge
   let logsSensitiveOnly = false;
 
+  function renderExecutiveVotePolicy(s) {
+    const labels = { AGO: "الجمعية العامة العادية (AGO)", AGEx: "الجمعية العامة الاستثنائية (AGEx)" };
+    return `<div class="panel" style="margin:16px 0">
+      <h3>تصويت أعضاء المكتب التنفيذي</h3>
+      <p class="small muted">هذه القاعدة تخص التصويت على البنود، ولا تغيّر احتساب النصاب. الاستثناء هو الافتراضي في النوعين؛ الجمعية الانتخابية لا تتأثر بهذا الإعداد.</p>
+      <div class="grid2">${Object.keys(labels).map(type => {
+        const entry = s.executiveVotePolicy?.[type] || {};
+        const lines = key => U.esc(Object.values(entry[key] || {}).join("\n"));
+        return `<div class="form-group">
+          <h4>${labels[type]}</h4>
+          <label class="form-label" for="exec_default_${type}">القاعدة الافتراضية</label>
+          <select class="form-input" id="exec_default_${type}">
+            <option value="exclude" ${entry.defaultAllowed !== true ? "selected" : ""}>استثناء أعضاء المكتب التنفيذي</option>
+            <option value="allow" ${entry.defaultAllowed === true ? "selected" : ""}>السماح بمشاركة أعضاء المكتب التنفيذي</option>
+          </select>
+          <label class="form-label" for="exec_allow_${type}">بنود يُسمح لهم بالتصويت عليها استثناءً</label>
+          <textarea class="form-input" dir="rtl" id="exec_allow_${type}" rows="3" placeholder="اسم البند كما يرد في جدول الأعمال، كل بند في سطر">${lines("allowTitles")}</textarea>
+          <label class="form-label" for="exec_deny_${type}">بنود يُمنعون من التصويت عليها استثناءً</label>
+          <textarea class="form-input" dir="rtl" id="exec_deny_${type}" rows="3" placeholder="اسم البند كما يرد في جدول الأعمال، كل بند في سطر">${lines("denyTitles")}</textarea>
+        </div>`;
+      }).join("")}</div>
+      <p class="small muted">تطابق الاستثناءات عنوان البند في النوع المحدد، حتى عند إضافة وسم إلزامي من مكتب المديرية. لا يجوز إدراج العنوان نفسه في قائمتي السماح والمنع.</p>
+    </div>`;
+  }
+
+  function readExecutiveVotePolicy() {
+    const policy = {};
+    for (const type of ["AGO", "AGEx"]) {
+      const read = key => [...new Set(U.$(`exec_${key}_${type}`).value.split(/\r?\n/).map(S.agendaPolicyKey).filter(Boolean))];
+      const allowTitles = read("allow"), denyTitles = read("deny");
+      if (allowTitles.some(title => denyTitles.includes(title))) throw new Error("لا يجوز السماح والمنع للبند نفسه في النوع نفسه.");
+      if (allowTitles.length > 100 || denyTitles.length > 100 || [...allowTitles,...denyTitles].some(title => title.length > 250)) throw new Error("الحد الأقصى 100 بند لكل قائمة و250 حرفًا لعنوان البند.");
+      policy[type] = {defaultAllowed: U.$(`exec_default_${type}`).value === "allow", allowTitles, denyTitles};
+    }
+    return policy;
+  }
+
   function renderGeneralSettingsTab(s) {
     return `
       <div class="panel">
@@ -63,6 +100,7 @@ window.AT_ADMIN_PAGES = (() => {
             <label class="doc-check-item"><input type="checkbox" id="set_ageLock" ${s.enforceAgeAppealLock ? "checked" : ""}><span>القفل التلقائي للانتخابية (AGE) عند وجود طعن معلق</span></label>
             <label class="doc-check-item"><input type="checkbox" id="set_sixLock" ${s.enforceSixDocsLock ? "checked" : ""}><span>قفل اعتماد المفتشية حتى التأشير على الوثائق الست</span></label>
           </div>
+          ${renderExecutiveVotePolicy(s)}
           <div class="modal-actions">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ الإعدادات وتطبيقها</button>
           </div>
@@ -311,7 +349,12 @@ window.AT_ADMIN_PAGES = (() => {
 
   async function saveGeneralSettings(e) {
     e.preventDefault();
+    if (!P.hasPerm("settings.manage")) return window.UI.toast("غير مخوّل لتعديل الإعدادات.", "err");
+    let executiveVotePolicy;
+    try { executiveVotePolicy = readExecutiveVotePolicy(); }
+    catch (error) { return window.UI.toast(error.message, "err"); }
     const s = window.state.settings;
+    s.executiveVotePolicy = executiveVotePolicy;
     s.quorumNumerator = Math.max(1, Number(U.$("set_qNum").value || 2));
     s.quorumDenominator = Math.max(1, Number(U.$("set_qDen").value || 3));
     s.minVisaLength = Math.max(1, Number(U.$("set_minVisa").value || 3));
@@ -326,7 +369,7 @@ window.AT_ADMIN_PAGES = (() => {
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
     else window.AT_SYNC.stopListeners();
 
-    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB`);
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`);
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");

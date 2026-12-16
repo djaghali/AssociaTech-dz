@@ -405,6 +405,103 @@ window.AT_STATE = (() => {
     };
   }
 
+  // Per-type default and explicit title overrides. Quorum is deliberately independent.
+  function agendaPolicyKey(value) {
+    return String(value ?? "").normalize("NFKC").trim().replace(/^\[إلزامي\]\s*/u, "").replace(/\s+/gu, " ").trim();
+  }
+
+  function executiveVoteAllowed(type, title, settings = window.AT_PERMS?.getSettings?.() || {}) {
+    if (!["AGO", "AGEx"].includes(type)) return true;
+    const entry = settings.executiveVotePolicy?.[type] || {};
+    const key = agendaPolicyKey(title);
+    const keys = values => Object.values(values || {}).map(agendaPolicyKey).filter(Boolean);
+    // Denial wins on malformed/contradictory imported or legacy settings.
+    if (key && keys(entry.denyTitles).includes(key)) return false;
+    if (key && keys(entry.allowTitles).includes(key)) return true;
+    return entry.defaultAllowed === true;
+  }
+
+  function eligibleAgendaVoters(attendance, type, title, settings) {
+    const allowExecutive = executiveVoteAllowed(type, title, settings);
+    return attendance.filter(m => m.signed === true && m.paid === true && m.category !== "NON_VOTING" &&
+      (allowExecutive || m.category !== "EXECUTIVE")).length;
+  }
+
+  // Shared ballot rules (mirrored verbatim in the Apps Script bridge).
+  function candidateGroup(c) {
+    if (["PRESIDENT","EXECUTIVE"].includes(c.candidateGroup)) return c.candidateGroup;
+    const p = String(c.position || "").trim();
+    if (["رئيس الجمعية","رئيس","رئاسة الجمعية"].includes(p)) return "PRESIDENT";
+    if (["عضو المكتب التنفيذي","المكتب التنفيذي","عضو تنفيذي","نائب الرئيس","الأمين العام","أمين المال","نائب الأمين العام"].includes(p)) return "EXECUTIVE";
+    return "";
+  }
+  function auditorNames(value) {
+    const input = typeof value === "string" ? value.split(/\r?\n/) : Object.values(value || {});
+    return [...new Set(input.map(x => String(x || "").normalize("NFKC").trim().replace(/\s+/gu," ")).filter(Boolean))];
+  }
+  function ballotPlan(d, candidates, allowExecutive) {
+    const agenda = Object.values(d.agenda || {}).map(String);
+    const auditorTitle = "انتخاب محافظ الحسابات";
+    const isAuditor = x => /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(x);
+    const isElection = x => /انتخاب.*(?:رئيس|رئاسة|المكتب التنفيذي)/u.test(x);
+    const names = auditorNames(d.auditorCandidates);
+    const items = [];
+    const add = (title,kind,options=[],seats=1) => items.push({id:"A-"+(items.length+1),title,kind,executiveAllowed:allowExecutive(d.type,title),candidates:options,seats});
+    let auditorAdded=false;
+    for (const title of agenda) {
+      if (d.type==="AGE" && isElection(title)) continue;
+      if (isAuditor(title)) {
+        if (!auditorAdded) {
+          if(names.length<3||names.length>100||names.some(n=>n.length>180))throw Error("REP_AUDITOR_CANDIDATES_REQUIRED");
+          add(title,"AUDITOR",names.map((name,i)=>({id:"AUD-"+(i+1),name})));auditorAdded=true;
+        }
+      } else add(title,"YES_NO_ABSTAIN");
+    }
+    if(names.length && !auditorAdded) {
+      if(names.length<3||names.length>100||names.some(n=>n.length>180))throw Error("REP_AUDITOR_CANDIDATES_REQUIRED");
+      add(auditorTitle,"AUDITOR",names.map((name,i)=>({id:"AUD-"+(i+1),name})));
+    }
+    if(d.type==="AGE"){
+      const seats=Number(d.executiveSeats);
+      if(!Number.isInteger(seats)||seats<1||seats>100)throw Error("REP_EXECUTIVE_SEATS_REQUIRED");
+      const approved=Object.values(candidates||{}).filter(c=>c&&c.status==="APPROVED"&&c.dossierId===d.id);
+      const options=group=>approved.filter(c=>candidateGroup(c)===group).map(c=>({id:String(c.id),name:String(c.name||"")}));
+      const presidents=options("PRESIDENT"), executives=options("EXECUTIVE");
+      if(!presidents.length||executives.length<seats||
+          [...presidents,...executives].some(c=>!/^[A-Za-z0-9_-]{1,180}$/.test(c.id)||!c.name)||
+          new Set([...presidents,...executives].map(c=>c.id)).size!==presidents.length+executives.length)throw Error("REP_ELECTION_CANDIDATES_REQUIRED");
+      add("انتخاب رئيس الجمعية","PRESIDENT",presidents);
+      add("انتخاب أعضاء المكتب التنفيذي","EXECUTIVE",executives,seats);
+    }
+    return items;
+  }
+  // Each runoff is limited to the tied/remaining candidates and remaining seats.
+  function evaluateBallot(item, rounds, cap) {
+    let pool=item.candidates.slice(), remaining=item.seats, elected=[], history=[];
+    const validInt=x=>Number.isInteger(x)&&x>=0;
+    if (!Array.isArray(rounds)||rounds.length<1||rounds.length>20) throw Error("REP_BALLOT_INVALID");
+    for(const [index,r] of rounds.entries()){
+      if(!remaining||!pool.length||!r||!validInt(r.ballotsCast)||!validInt(r.blank)||r.ballotsCast>cap||r.blank>r.ballotsCast)throw Error("REP_BALLOT_INVALID");
+      const expressed=r.ballotsCast-r.blank, votes=Array.isArray(r.candidateVotes)?r.candidateVotes:[];
+      if(votes.length!==pool.length||new Set(votes.map(v=>v.candidateId)).size!==pool.length||
+        votes.some(v=>!pool.some(c=>c.id===v.candidateId)||!validInt(v.votes)||v.votes>expressed))throw Error("REP_BALLOT_INVALID");
+      const sum=votes.reduce((n,v)=>n+v.votes,0);
+      if(sum<expressed||sum>expressed*remaining)throw Error("REP_BALLOT_INVALID");
+      const ranked=pool.map(c=>({...c,votes:votes.find(v=>v.candidateId===c.id).votes})).sort((a,b)=>b.votes-a.votes);
+      const positive=ranked.filter(c=>c.votes>0);
+      const cutoff=positive.length>=remaining?positive[remaining-1].votes:0;
+      const secure=positive.filter(c=>c.votes>cutoff);
+      const tied=ranked.filter(c=>c.votes===cutoff);
+      const slots=remaining-secure.length;
+      const winners=tied.length<=slots&&cutoff>0?[...secure,...tied]:secure;
+      elected.push(...winners.map(({id,name})=>({id,name})));
+      remaining-=winners.length;
+      pool=remaining?(cutoff>0?tied.filter(c=>!winners.some(w=>w.id===c.id)):ranked.filter(c=>!winners.some(w=>w.id===c.id))):[];
+      history.push({round:index+1,ballotsCast:r.ballotsCast,blank:r.blank,candidateVotes:ranked.map(c=>({candidateId:c.id,name:c.name,votes:c.votes})),elected:winners.map(c=>c.id),remainingSeats:remaining});
+    }
+    return {ballotId:item.id,title:item.title,kind:item.kind,seats:item.seats,executiveAllowed:item.executiveAllowed,eligibleVoterCount:cap,rounds:history,elected,remainingSeats:remaining,nextCandidates:pool.map(({id,name})=>({id,name})),resolved:remaining===0};
+  }
+
   /* القفل التلقائي للجمعية الانتخابية عند وجود طعن قيد الانتظار */
   function hasPendingAgeAppeal(assocId, dossierId) {
     if (window.AT_PERMS?.getSettings && window.AT_PERMS.getSettings().enforceAgeAppealLock === false) return false;
@@ -504,6 +601,7 @@ window.AT_STATE = (() => {
     markSessionDirty,
     saveState,
     calculateQuorum,
+    agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     hasPendingAgeAppeal,
     detectNinConflicts,
     logAudit,
