@@ -1470,7 +1470,7 @@ window.AT_FLOWS = (() => {
           voteItems: r.voteItems || dossier?.voteItems || [],
           electionResults: r.electionResults || [],
           attendanceSheet: r.attendanceSheet || dossier?.attendanceSheet || [],
-          voteCodesSheet: r.voteCodesSheet || dossier?.voteCodesSheet || [],
+          voteCodesSheet: codeSheet(r,dossier),
           summary: r.summary,
           extraFiles,
           qrPayload,
@@ -1536,6 +1536,18 @@ window.AT_FLOWS = (() => {
     window.print();
   }
 
+  function codeSheet(r,d){
+    if (!r || (window.App.role()==="DJS-DIRECTOR" && r.wilaya!==window.currentUser?.wilaya)) return [];
+    const linked=d && d.id===r.dossierId && d.assocId===r.assocId && d.wilaya===r.wilaya &&
+      Number(d.convocationRound||1)===Number(r.convocationRound||1);
+    const sheet=r.voteCodesSheet ?? (linked && r.source!=="APP" ? d.voteCodesSheet : []);
+    return Object.values(sheet||{}).filter(x=>typeof x?.voteCode==="string").sort((a,b)=>a.voteCode.localeCompare(b.voteCode));
+  }
+
+  function choicePrefix(key) {
+    return /^A-\d+(-R\d+)?$/.test(key) ? "" : U.esc(key) + " — ";
+  }
+
   function verifyVoteCode(pvId, codeInput) {
     const out = U.$("pvVoteVerifyResult");
     if (!out) return;
@@ -1545,26 +1557,26 @@ window.AT_FLOWS = (() => {
       return;
     }
     const r = window.state.results.find(x => x.id === pvId) || window.state.archive.find(x => x.id === pvId);
-    const d = r && (window.state.dossiers.find(x => x.id === r.dossierId) || window.state.dossiers.find(x => x.assocId === r.assocId));
-    const list = (r?.voteCodesSheet && r.voteCodesSheet.length) ? r.voteCodesSheet : (d?.voteCodesSheet || []);
+    const d = r && window.state.dossiers.find(x => x.id === r.dossierId);
+    const list = codeSheet(r,d);
     const match = list.find(v => String(v.voteCode || "").toUpperCase() === q);
     if (!match) {
       out.innerHTML = `<div class="alert alert-danger" style="margin-top:8px"><i class="fas fa-circle-xmark"></i> كود التصويت <code class="ltr">${U.esc(q)}</code> غير موجود في سجل هذا المحضر.</div>`;
       return;
     }
     const choicesHtml = Object.entries(match.choices || {})
-      .map(([k, val]) => `<li><b>${U.esc(k)}:</b> ${U.badge(val, val === "نعم" ? "ok" : val === "لا" ? "danger" : "info")}</li>`)
+      .map(([k, val]) => `<li>${choicePrefix(k)}${U.badge(val, val === "نعم" ? "ok" : val === "لا" ? "danger" : "info")}</li>`)
       .join("");
     out.innerHTML = `<div class="alert alert-ok" style="margin-top:8px">
-      <i class="fas fa-circle-check"></i> <b>تم التحقق من الكود <code class="ltr">${U.esc(match.voteCode)}</code></b> (${U.esc(match.method || "تصويت إلكتروني")} — ${U.esc(match.recordedAt || "—")}):
+      <i class="fas fa-circle-check"></i> <b>تم التحقق من الكود <code class="ltr">${U.esc(match.voteCode)}</code></b> (${U.esc(match.method || "تصويت إلكتروني")}):
       <ul style="padding-right:18px;margin-top:6px">${choicesHtml}</ul>
     </div>`;
   }
 
   function viewPV(id) {
     const r = window.state.results.find(x => x.id === id) || window.state.archive.find(x => x.id === id);
-    if (!r) return;
-    const dossier = window.state.dossiers.find(d => d.id === r.dossierId) || window.state.dossiers.find(d => d.assocId === r.assocId);
+    if (!r || (window.App.role()==="DJS-DIRECTOR" && r.wilaya!==window.currentUser?.wilaya)) return;
+    const dossier = window.state.dossiers.find(d => d.id === r.dossierId && d.assocId === r.assocId && d.wilaya === r.wilaya);
     const assoc = findA(r.assocId);
     const noQuorumReport = r.documentKind === "NO_QUORUM";
     const qrHtml = U.renderQrHtml(r);
@@ -1602,9 +1614,7 @@ window.AT_FLOWS = (() => {
           }));
     const attendanceRows = attendanceSource.map((row, index) => ({ ...row, paid: row.paid ?? membersList[index]?.paid }));
 
-    const voteCodes = (r.voteCodesSheet && r.voteCodesSheet.length)
-      ? r.voteCodesSheet
-      : (dossier?.voteCodesSheet || []);
+    const voteCodes = codeSheet(r,dossier);
 
     const extraHtml = Array.isArray(r.extraFiles) && r.extraFiles.length
       ? `<div style="margin-top:10px" class="no-print"><b>ملفات تدقيق إضافية:</b> ${r.extraFiles.map(ef => `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(ef.id)}')">${U.esc(ef.name)}</button>`).join(" ")}</div>`
@@ -1639,12 +1649,11 @@ window.AT_FLOWS = (() => {
 
     const voteCodesRows = voteCodes.map(vc => {
       const summaryChoices = Object.entries(vc.choices || {})
-        .map(([k, val]) => `<span class="pv-choice-chip">${U.esc(k)}: <b>${U.esc(val)}</b></span>`)
+        .map(([k, val]) => `<span class="pv-choice-chip">${choicePrefix(k)}<b>${U.esc(val)}</b></span>`)
         .join(" ");
       return `<tr>
         <td><code class="vote-code-pill ltr">${U.esc(vc.voteCode)}</code></td>
         <td>${U.esc(vc.method || "تصويت إلكتروني")}</td>
-        <td class="ltr small">${U.esc(vc.recordedAt || "—")}</td>
         <td><div class="pv-choices-wrap">${summaryChoices || "—"}</div></td>
       </tr>`;
     }).join("");
@@ -1731,8 +1740,8 @@ window.AT_FLOWS = (() => {
         </section>
 
         <section class="pv-section pv-doc-paper pv-page-break hidden" data-pv-sec="votecodes">
-          <h3 style="margin-bottom:6px"><i class="fas fa-shield-check"></i> سجل أكواد التصويت للتحقق الفردي (مرسل من تطبيق الجمعية)</h3>
-          <p class="small muted" style="margin-bottom:10px">يُرفق هذا النموذج آلياً من تطبيق الجمعية ليتأكد كل عضو من احتساب نتيجة تصويته عبر إدخال كود التصويت الخاص به دون كشف هويته.</p>
+          <h3 style="margin-bottom:6px"><i class="fas fa-shield-check"></i> التحقق من ورقة التصويت</h3>
+          <p class="small muted" style="margin-bottom:10px">أدخل الرمز الوارد في إيصالك الإلكتروني لعرض جميع اختيارات ورقتك في هذا المحضر.</p>
           <div class="toolbar no-print">
             <input class="form-input ltr" id="pvVoteCodeInput" aria-label="أدخل كود التصويت للتحقق" placeholder="أدخل كود التصويت للتحقق (مثال: VT-...)" oninput="AT_FLOWS.verifyVoteCode('${U.esc(r.id)}', this.value)">
           </div>
@@ -1744,14 +1753,13 @@ window.AT_FLOWS = (() => {
                     <tr>
                       <th>كود التصويت</th>
                       <th>طريقة التصويت</th>
-                      <th>التوقيت</th>
                       <th>الاختيارات المسجلة</th>
                     </tr>
                   </thead>
                   <tbody>${voteCodesRows}</tbody>
                 </table>
               </div>`
-            : `<div class="empty">لم تصل أكواد تصويت مرفقة من تطبيق الجمعية لهذا المحضر بعد.</div>`}
+            : `<div class="empty">لا تتوفر رموز تصويت مرفقة بهذا المحضر.</div>`}
         </section>
       </div>
 

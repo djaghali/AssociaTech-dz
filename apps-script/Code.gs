@@ -563,6 +563,10 @@ function reportPdfHtml_(report, club) {
       " (" + y + " نعم، " + n + " لا" + (a ? " و" + a + " ممتنع" : "") + "). " + e(v.excludeExecNote || "") + "</p>";
   }).join("");
   const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+(item.executiveAllowed?"":" — استثناء المكتب التنفيذي")+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
+  const tickets=noQuorum ? [] : rows(report.voteCodesSheet).filter(t=>t&&repCodeValid_(t.voteCode));
+  const annex=tickets.length ? '<section style="page-break-before:always"><h2>ملحق التحقق من أوراق التصويت</h2><table><tr><th>رمز الورقة</th><th>الاختيارات المسجلة</th></tr>'+
+    tickets.sort((a,b)=>a.voteCode.localeCompare(b.voteCode)).map(t=>'<tr><td dir="ltr">'+e(t.voteCode)+'</td><td>'+
+      Object.entries(t.choices||{}).filter(([k,v])=>/^A-\d+(-R\d+)?$/.test(k)&&typeof v==="string").map(([,v])=>e(v)).join("<br>")+'</td></tr>').join("")+'</table></section>' : "";
   const meta = [
     ["تأشيرة المفتشية", report.inspectionVisa],
     ["تاريخ التأشير والاعتماد", report.visaDate || report.accreditedAt],
@@ -587,7 +591,7 @@ function reportPdfHtml_(report, club) {
     '</div><h1>' + title + ' لسنة ' + e(year) + '</h1><b>' + text(report.assocName) + '</b><div class="issuer">الجهة المصدرة: ' + e(issuer) +
     '</div></td><td style="width:118px;text-align:center">' + qr + '<div style="direction:ltr">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
     paragraphs + (report.summary ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
-    '<table class="meta">' + meta + '</table></body></html>';
+    '<table class="meta">' + meta + '</table>'+annex+'</body></html>';
 }
 
 function reportPdf_(report, club, reportId) {
@@ -1008,6 +1012,107 @@ function repUpload_(p,g,a) {
   if(!repCreate_(path,{fileId,wilaya:g.wilaya,assocId:g.assocId,deleted:false,file:meta,updatedAt:now,rev:1,originDevice:g.deviceId,opId:fileId})) repFail_("REP_FILE_CONFLICT");
   return {ok:true,fileId,driveId:f.getId(),url:f.getUrl(),mailSent:false};
 }
+function repRouteDigest_(routing,a) {
+  const route=routing.mode==="demo" ? routing.addresses.members : repList_(a.d.members).map(m=>String(m.email||"").trim().toLowerCase());
+  return bridgeDigest_(JSON.stringify(route));
+}
+// One ticket for a whole ballot. This operation never receives individual choices.
+function repCodeValid_(code) {
+  return typeof code === "string" && /^VT-(?:[A-F0-9]{4}-){3}[A-F0-9]{4}$/.test(code);
+}
+function repReceipt_(p,g,a,routing) {
+  if (p.mode !== routing.mode || p.sessionId !== g.sessionId || (g.receiptRoute && g.receiptRoute!==repRouteDigest_(routing,a))) repFail_("REP_RECEIPT_SCOPE");
+  const allowed = ["action","operation","demoKey","portalAuth","grant","deviceId","mode","sessionId","memberId","voteCode"];
+  if (Object.keys(p).some(k=>!allowed.includes(k)) || !repCodeValid_(p.voteCode)) repFail_("REP_RECEIPT_INVALID");
+  const b=a.bundle, i=b.members.findIndex(m=>m.id===p.memberId), m=b.members[i];
+  if (!m || !m.paid || m.category==="NON_VOTING" ||
+      !b.agenda.some(x=>x.executiveAllowed || m.category!=="EXECUTIVE")) repFail_("REP_RECEIPT_INELIGIBLE");
+  const source=repList_(a.d.members)[i];
+  const target=routing.mode==="demo" ? routing.addresses.members : source.email;
+  const email=normalizedBridgeAddresses_([String(target||"").trim()])[0];
+  if (!email) repFail_("REP_RECEIPT_ADDRESS");
+  if(routing.mode==="registered" && repList_(a.d.members).filter(row=>String(row.email||"").trim().toLowerCase()===email).length!==1)
+    repFail_("REP_RECEIPT_SHARED_ADDRESS");
+  const props=PropertiesService.getScriptProperties();
+  const prefix="REP_RECEIPT_"+bridgeDigest_(g.sessionId).slice(0,24)+"_";
+  // Separate opaque markers. No member -> vote code table, no mail body in storage.
+  const codeKey=prefix+"C"+bridgeDigest_(p.voteCode), memberKey=prefix+"M"+bridgeDigest_(m.id);
+  const sentCode=props.getProperty(codeKey), sentMember=props.getProperty(memberKey);
+  if (sentCode && sentMember) return {ok:true,mailSent:true,duplicate:true};
+  if (sentCode || sentMember) repFail_("REP_RECEIPT_CONFLICT");
+  const report=firebaseMailRecord_("associatech_dz_field_reports/PV-"+g.sessionId);
+  if (report && (report.documentKind!=="PV" || !repList_(report.attendanceSheet).some(x=>x.memberId===m.id&&x.signed) ||
+      !repList_(report.voteCodesSheet).some(x=>x.voteCode===p.voteCode))) repFail_("REP_RECEIPT_SCOPE");
+  const subject="[AssociaTech-DZ] إيصال التصويت الإلكتروني";
+  const body=["إيصال التصويت الإلكتروني",String(b.assocName||"").replace(/[\r\n]/g," ").slice(0,160),
+    "تاريخ الجمعية العامة "+b.heldAt, "رمز ورقة التصويت", p.voteCode,
+    "احتفظ بهذا الرمز للتحقق من جميع اختياراتك في ملحق المحضر بعد اعتماده.",
+    "لا تشارك الرمز مع أي شخص."].join("\n");
+  try { MailApp.sendEmail(email,subject,body); }
+  catch (_) { return {ok:false,mailSent:false,error:"REP_RECEIPT_SEND_FAILED"}; }
+  try { props.setProperties({[codeKey]:g.expiresAt,[memberKey]:g.expiresAt}); }
+  catch (_) { return {ok:true,mailSent:true,warning:"REP_RECEIPT_MARKER_FAILED"}; }
+  return {ok:true,mailSent:true};
+}
+
+// Only planned agenda values can enter the public, code-only minutes annex.
+function repVoteSheet_(r,b,attendance,votes,elections) {
+  if (r.voteCodesSheet===undefined) return undefined; // legacy client
+  const sheet=r.voteCodesSheet, invalid=()=>repFail_("REP_VOTE_SHEET_INVALID");
+  const eligible=attendance.filter(x=>x.signed&&x.paid&&x.category!=="NON_VOTING"&&b.agenda.some(i=>i.executiveAllowed||x.category!=="EXECUTIVE"));
+  if (!Array.isArray(sheet) || sheet.length>eligible.length || r.documentKind!=="PV") invalid();
+  const codeSet=new Set(), plan=[], labels={yes:"نعم",no:"لا",abstain:"امتناع"};
+  let n=0;
+  for(const item of b.agenda){
+    if(item.kind==="YES_NO_ABSTAIN"){
+      const v=votes[n++];
+      plan.push({key:item.id,title:item.title,left:{yes:v.yes,no:v.no,abstain:v.abstain}});
+    } else {
+      const election=elections.find(x=>x.ballotId===item.id);
+      let seats=item.seats;
+      for(const round of election.rounds){
+        plan.push({key:item.id+"-R"+round.round,title:item.title+" (الدور "+round.round+")",seats,
+          cast:round.ballotsCast,blank:round.blank,pool:new Map(round.candidateVotes.map(c=>[c.candidateId,{name:c.name,left:c.votes}]))});
+        seats=round.remainingSeats;
+      }
+    }
+  }
+  const result=sheet.map(row=>{
+    if(!row || !repCodeValid_(row.voteCode) || codeSet.has(row.voteCode) ||
+       Object.keys(row).some(k=>!["voteCode","choices"].includes(k)) ||
+       !row.choices || typeof row.choices!=="object" || Array.isArray(row.choices)) invalid();
+    codeSet.add(row.voteCode);
+    const choices={};
+    let count=0;
+    for(const x of plan){
+      if(!Object.prototype.hasOwnProperty.call(row.choices,x.key)) continue;
+      const value=row.choices[x.key];
+      let label;
+      if(x.left){
+        if(typeof value!=="string"||!Object.prototype.hasOwnProperty.call(labels,value)||--x.left[value]<0)invalid();
+        label=labels[value];
+      }else{
+        if(!Array.isArray(value)||value.length>x.seats||new Set(value).size!==value.length||--x.cast<0)invalid();
+        if(!value.length&&--x.blank<0)invalid();
+        label=value.map(id=>{
+          const c=x.pool.get(id);
+          if(!c||--c.left<0)invalid();
+          return c.name;
+        }).join("، ")||"بيضاء / ملغاة";
+      }
+      // Stable keys, even for repeated titles or forbidden Firebase key characters.
+      choices[x.key]=x.title+" — "+label;
+      count++;
+    }
+    if(!count||count!==Object.keys(row.choices).length)invalid();
+    return {voteCode:row.voteCode,choices};
+  });
+  for(const x of plan){
+    if(x.left ? Object.values(x.left).some(v=>v!==0) : x.cast||x.blank||Array.from(x.pool.values()).some(c=>c.left))invalid();
+  }
+  return result.sort((x,y)=>x.voteCode.localeCompare(y.voteCode));
+}
+
 function repReport_(p,g,a) {
   const b=a.bundle,r=p.report||{}, reportId="PV-"+g.sessionId;
   if(r.rulesVersion!==REP_RULES_VERSION || r.sessionId!==g.sessionId || Number(r.convocationRound)!==b.convocationRound ||
@@ -1038,6 +1143,13 @@ function repReport_(p,g,a) {
     return result;
   }):[];
   const outcome=!met?"NO_QUORUM":votes.some(v=>v.no>v.yes)?"NO_CONFIDENCE":votes.some(v=>v.yes<=v.no)?"NO_MAJORITY":"APPROVED_BY_MAJORITY";
+  const voteCodesSheet=repVoteSheet_(r,b,attendance,votes,electionResults);
+  if(met){
+    const prefix="REP_RECEIPT_"+bridgeDigest_(g.sessionId).slice(0,24)+"_C";
+    const sent=Object.keys(PropertiesService.getScriptProperties().getProperties()).filter(k=>k.startsWith(prefix));
+    const included=new Set((voteCodesSheet||[]).map(row=>prefix+bridgeDigest_(row.voteCode)));
+    if(sent.some(k=>!included.has(k)))repFail_("REP_VOTE_SHEET_REQUIRED");
+  }
   const refs=Object.values(r.attachmentRefs||{});
   if(refs.length>12 || refs.some(x=>!repIdOk_(x.fileId)||!x.fileId.startsWith(g.sessionId+"-"))) repFail_("REP_ATTACHMENT_INVALID");
   for(const x of refs){const f=firebaseMailRecord_("associatech_dz_files/"+x.fileId);if(!f||f.deleted||f.file?.sessionId!==g.sessionId||f.file?.driveId!==x.driveId)repFail_("REP_ATTACHMENT_INVALID");}
@@ -1058,6 +1170,7 @@ function repReport_(p,g,a) {
     execPresentCount:attendance.filter(m=>m.signed&&m.paid&&m.category==="EXECUTIVE").length,
     generalPresentCount:attendance.filter(m=>m.signed&&m.paid&&m.category==="GENERAL").length,
     outcome,summary:r.summary,openingNote:String(r.openingNote||"").slice(0,2000),votingMethod:String(r.votingMethod||"").slice(0,100),subscriptionFee:String(r.subscriptionFee||"").slice(0,40),presidentName:electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||String(r.presidentName||"").slice(0,200),reason:String(r.reason||"").slice(0,2000),attachmentRefs:refs,checkedDocs:[],updatedAt:now,submittedAt:now,rev:1,originDevice:g.deviceId,opId:reportId,contentDigest:digest};
+  if(voteCodesSheet!==undefined)report.voteCodesSheet=voteCodesSheet;
   if(!met&&b.convocationRound===1) report.secondConvocationDate=secondDate.toISOString().slice(0,10);
   if(!repCreate_(path,report))repFail_("REP_REPORT_CONFLICT");
   return {ok:true,reportId,reportStatus:"RECEIVED",mailSent:false};
@@ -1134,41 +1247,58 @@ function cleanupRepTests(){
   const folders=DriveApp.getFoldersByName("AssociaTech-DZ-Rep-Tests");
   while(folders.hasNext()){const fs=folders.next().getFiles();while(fs.hasNext()){const f=fs.next();try{const d=JSON.parse(f.getDescription()||"{}");if(f.getName().startsWith("ATDZ-TEST-")&&(d.repTest&&d.expiresAt<now||f.getDateCreated().getTime()<now-7200000))f.setTrashed(true);}catch(e){}}}
   const props=PropertiesService.getScriptProperties(), all=props.getProperties();
+  Object.keys(all).filter(k=>k.startsWith("REP_RECEIPT_")&&Date.parse(all[k])<=now).forEach(k=>props.deleteProperty(k));
   Object.keys(all).filter(k=>k.startsWith("REP_GRANT_")||k.startsWith("REP_DEVICE_")).forEach(k=>{try{if(Date.parse(JSON.parse(all[k]).expiresAt)<=now)props.deleteProperty(k);}catch(e){}});
 }
 function consumeRepBudget_(action) {
   const lock=LockService.getScriptLock();if(!lock.tryLock(5000))return false;
   try{
     const props=PropertiesService.getScriptProperties(), key="REP_MOBILE_BUDGET";
-    const day=new Date().toISOString().slice(0,10), limits={upload:20,file:60,other:100};
+    const day=new Date().toISOString().slice(0,10), limits={upload:20,file:60,other:100,receipt:300};
     let counters=JSON.parse(props.getProperty(key)||"{}");
     if(counters.day!==day)counters={day};
-    const kind=action==="uploadRepAttachment"||action==="validateDemoDelivery"?"upload":action==="retrieveRepAttachment"?"file":"other";
+    const kind=action==="sendVoteReceipt"?"receipt":action==="uploadRepAttachment"||action==="validateDemoDelivery"?"upload":action==="retrieveRepAttachment"?"file":"other";
     if(Number(counters[kind]||0)>=limits[kind])return false;
     counters[kind]=Number(counters[kind]||0)+1;props.setProperty(key,JSON.stringify(counters));return true;
   }finally{lock.releaseLock();}
 }
 function repMobile_(p) {
   try{
-    if(noticeRouting_().mode!=="demo")repFail_("REP_DEMO_ONLY");
-    if(p.demoKey!==PUBLIC_DEMO_KEY)repFail_("INVALID_DEMO_KEY");
-    const action=p.operation;
-    if(!["activateSession","uploadRepAttachment","retrieveRepAttachment","submitFieldReport","listDemoScenarios","getDemoScenario","validateDemoDelivery"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
+    const routing=noticeRouting_(), action=p.operation;
+    let mailGrant=null;
+    if(routing.mode==="demo"){
+      if(p.demoKey!==PUBLIC_DEMO_KEY)repFail_("INVALID_DEMO_KEY");
+    }else{
+      // An existing authenticated representative mail grant may only activate
+      // a receipt session and send receipts. No public key in registered mode.
+      if(!["activateSession","sendVoteReceipt"].includes(action))repFail_("REP_DEMO_ONLY");
+      mailGrant=staticBridgeRequest_({action:"registeredNotice",portalAuth:p.portalAuth}).grant;
+      if(!mailGrant||mailGrant.role!=="REP"||!mailGrant.entityId)repFail_("REP_MAIL_FORBIDDEN");
+    }
+    const checkScope=ref=>{
+      if(mailGrant&&(mailGrant.entityId!==ref.repId||mailGrant.assocId!==ref.assocId||mailGrant.wilaya!==ref.wilaya))repFail_("REP_MAIL_FORBIDDEN");
+    };
+    if(!["activateSession","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport","listDemoScenarios","getDemoScenario","validateDemoDelivery"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
     if(!consumeRepBudget_(action))repFail_("DEMO_DAILY_LIMIT");
     return withScriptLock_(function(){
       try{
+        if(routing.mode!==noticeRouting_().mode)repFail_("REP_RECEIPT_SCOPE");
         if(action==="activateSession"){
+          checkScope(p);
           const a=repAssignment_(p,false);
           if(!repIdOk_(p.deviceId)||typeof p.sessionCode!=="string"||!/^[A-F0-9]{32}$/.test(p.sessionCode)||bridgeDigest_(p.sessionCode)!==a.d.repSession.codeHash||
              String(p.repCode||"")!==String(a.rep.accessCode||"")||!a.rep.accessCode)repFail_("REP_CODE_INVALID");
           const token=bridgeDigest_("REP-GRANT:"+p.sessionCode+":"+p.deviceId);
-          const g={assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
+          const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
           const props=PropertiesService.getScriptProperties(), binding="REP_DEVICE_"+g.sessionId;
           if(props.getProperty(binding)&&JSON.parse(props.getProperty(binding)).deviceId!==p.deviceId)repFail_("REP_DEVICE_BOUND");
           props.setProperty(binding,JSON.stringify({deviceId:p.deviceId,expiresAt:g.expiresAt}));props.setProperty("REP_GRANT_"+bridgeDigest_(token),JSON.stringify(g));
-          return jsonOut_({ok:true,grant:token,expiresAt:g.expiresAt,bundle:a.bundle});
+          return jsonOut_({ok:true,grant:token,expiresAt:g.expiresAt,bundle:a.bundle,receiptMode:routing.mode,receiptVersion:1});
         }
-        const {g,a}=repGrant_(p,action==="submitFieldReport"||action==="retrieveRepAttachment");
+        const {g,a}=repGrant_(p,["submitFieldReport","retrieveRepAttachment","sendVoteReceipt"].includes(action));
+        if((g.mode||"demo")!==routing.mode)repFail_("REP_RECEIPT_SCOPE");
+        checkScope(g);
+        if(action==="sendVoteReceipt")return jsonOut_(repReceipt_(p,g,a,routing));
         if(action==="uploadRepAttachment")return jsonOut_(repUpload_(p,g,a));
         if(action==="submitFieldReport")return jsonOut_(repReport_(p,g,a));
         if(action==="retrieveRepAttachment"){
