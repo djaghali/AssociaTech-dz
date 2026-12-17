@@ -39,9 +39,11 @@ with sync_playwright() as pw:
     page.click('#loginForm button')
     page.wait_for_function("document.querySelector('#nationalShares')?.textContent.includes('225')")
     assert 'ملغاة' in page.inner_text('#mainContent') and '9.3٪' in page.inner_text('#nationalShares')
+    ev('state.archive.push({...localRows("archive")[0], id:"ARC-NODATE", accreditedAt:"", inspectionVisa:"TEST"})')
     for role in ['INSPECTION','DJS-BUREAU','DJS-DIRECTOR']:
         ev('r=>goAs(r)',role)
         assert page.locator('.stat-ring').count()==8
+        assert ev('document.querySelectorAll(".stat-counts b")[3].textContent == localRows("archive").length-1')
         assert page.locator('#mainContent table,#mainContent button').count()==0
         assert page.locator('#nationalShares').inner_text().count('225')==1
         assert ev('document.querySelectorAll(".stat-counts b")[1].textContent == localRows("dossiers").length')
@@ -59,6 +61,9 @@ with sync_playwright() as pw:
             ev('AT_FLOWS.openCorrection(localRows("archive")[0].id)')
             assert page.locator('#pvCorrection').count()==0
         if role=='MJS-ADMIN':ev('App.go("settings")')
+    assert 'دون تاريخ اعتماد' in page.inner_text('#mainContent')
+    ev('AT_FLOWS.openCorrection("ARC-NODATE")')
+    assert page.locator('#pvCorrection').count()==0
     ev('AT_FLOWS.openCorrection(state.archive.find(x=>x.wilaya!=="04").id)')
     assert page.locator('#pvCorrection').count()==0
     ev('''() => { window.FB={ref:()=>({}),update:async(ref,updates)=>window.writes.push(updates)};window.writes=[];
