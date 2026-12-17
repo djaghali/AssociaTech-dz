@@ -545,7 +545,8 @@ function reportPdfHtml_(report, club) {
   const year = report.fiscalYear || String(report.heldAt || report.accreditedAt || "").slice(0, 4);
   const kind = report.type === "AGE" ? "الانتخابية" : report.type === "AGEx" ? "الاستثنائية" : "العادية";
   const noQuorum = report.documentKind === "NO_QUORUM";
-  const title = noQuorum ? "محضر إثبات عدم اكتمال النصاب" : "محضر الجمعية العامة " + kind;
+  const title = (report.originalVisa ? "محضر تصحيحي — " : "") +
+    (noQuorum ? "محضر إثبات عدم اكتمال النصاب" : "محضر الجمعية العامة " + kind);
   const issuer = report.issuerRole || ("المفتشية الولائية — الولاية " + report.wilaya);
   const opening = report.openingNote || ("افتتحت الجلسة من طرف رئيس النادي " + (report.presidentName || "") + " مرحباً بالحضور ومذكراً بجدول الأعمال المتمثل في:");
   const present = Number(report.presentCount || 0);
@@ -563,11 +564,9 @@ function reportPdfHtml_(report, club) {
       " (" + y + " نعم، " + n + " لا" + (a ? " و" + a + " ممتنع" : "") + "). " + e(v.excludeExecNote || "") + "</p>";
   }).join("");
   const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+(item.executiveAllowed?"":" — استثناء المكتب التنفيذي")+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
-  const tickets=noQuorum ? [] : rows(report.voteCodesSheet).filter(t=>t&&repCodeValid_(t.voteCode));
-  const annex=tickets.length ? '<section style="page-break-before:always"><h2>ملحق التحقق من أوراق التصويت</h2><table><tr><th>رمز الورقة</th><th>الاختيارات المسجلة</th></tr>'+
-    tickets.sort((a,b)=>a.voteCode.localeCompare(b.voteCode)).map(t=>'<tr><td dir="ltr">'+e(t.voteCode)+'</td><td>'+
-      Object.entries(t.choices||{}).filter(([k,v])=>/^A-\d+(-R\d+)?$/.test(k)&&typeof v==="string").map(([,v])=>e(v)).join("<br>")+'</td></tr>').join("")+'</table></section>' : "";
   const meta = [
+    ["المحضر الأصلي", report.originalVisa],
+    ["تعليل التصحيح", report.correctionReason],
     ["تأشيرة المفتشية", report.inspectionVisa],
     ["تاريخ التأشير والاعتماد", report.visaDate || report.accreditedAt],
     ["الاشتراك السنوي المحدد", report.subscriptionFee ? report.subscriptionFee + " دج" : "—"],
@@ -591,7 +590,7 @@ function reportPdfHtml_(report, club) {
     '</div><h1>' + title + ' لسنة ' + e(year) + '</h1><b>' + text(report.assocName) + '</b><div class="issuer">الجهة المصدرة: ' + e(issuer) +
     '</div></td><td style="width:118px;text-align:center">' + qr + '<div style="direction:ltr">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
     paragraphs + (report.summary ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
-    '<table class="meta">' + meta + '</table>'+annex+'</body></html>';
+    '<table class="meta">' + meta + '</table></body></html>';
 }
 
 function reportPdf_(report, club, reportId) {
@@ -633,7 +632,22 @@ function sendRoutedNotice_(data, grant, publicDemo) {
         return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_FOUND" });
       }
       if (!report.inspectionVisa || !report.accreditedAt) return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_ACCREDITED" });
-      attachment = reportPdf_(report, registeredTarget, data.reportId);
+      let printable = report;
+      if (data.correctionId) {
+        const cid = data.correctionId;
+        if (grant.role !== "INSPECTION" || !/^COR-[A-Z0-9_-]{1,100}$/.test(cid)) return jsonOut_({ok:false,error:"BRIDGE_OPERATION_FORBIDDEN"});
+        const c = (report.corrections || {})[cid];
+        if (!c || c.id !== cid || c.originalArchiveId !== data.reportId || c.wilaya !== report.wilaya ||
+            c.assocId !== report.assocId || !c.visaDate || !c.inspectionVisa || (!c.reason && !Object.keys(c.evidence || {}).length)) {
+          return jsonOut_({ok:false,error:"MAIL_REPORT_NOT_FOUND"});
+        }
+        printable = Object.assign({}, report, {
+          originalVisa: report.inspectionVisa, correctionReason: c.reason || "مستند مؤيد محفوظ لدى المفتشية",
+          place: c.place, inspectionNote: c.inspectionNote || "", issuerRole: c.issuerRole,
+          inspectionVisa: c.inspectionVisa, visaDate: c.visaDate, qrImage: c.qrImage
+        });
+      }
+      attachment = reportPdf_(printable, registeredTarget, data.correctionId || data.reportId);
     }
     return sendNoticeMessage_(data, recipient, attachment);
   } catch (error) {
@@ -709,12 +723,30 @@ function publicDemoRequest_(request) {
   if (!consumeDemoBudget_(operation)) return { error: "DEMO_DAILY_LIMIT" };
   const key = request.routeKind === "bureau" ? "directorate" : request.routeKind;
   const address = routing.addresses[key];
-  const driveOnly = role === "ADMIN-ALL";
+  const driveOnly = role === "ADMIN-ALL" || request.storageOnly === true;
   return { action: "upload", type: "FILE", subject: request.subject, body: request.body,
     scope: { wilaya: meta.wilaya, assocId: meta.assocId || "" }, uploadId: meta.id,
     publicDemo: true, fileName: request.fileName, mimeType: String(request.mimeType || "application/octet-stream").slice(0, 120),
     dataBase64: rawBytes, to: driveOnly || !address ? [] : [address],
     routingError: !driveOnly && !address ? "MAIL_RECIPIENT_NOT_FOUND" : "" };
+}
+
+function overviewTotals_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get("overview-totals-v1");
+  if (cached) return JSON.parse(cached);
+  const clubs = new Set(), assemblies = new Set();
+  const documents = firebaseMailRecord_("associatech_dz_clubs");
+  for (const doc of Object.values(documents || {})) {
+    if (!doc || doc.deleted || !doc.club || !doc.club.id) continue;
+    clubs.add(doc.club.id);
+    for (const d of Object.values(doc.dossiers || {})) {
+      if (d && d.id && !d.deleted && (!d.assocId || d.assocId === doc.club.id)) assemblies.add(d.id);
+    }
+  }
+  const totals = {ok:true, associations:clubs.size, assemblies:assemblies.size};
+  cache.put("overview-totals-v1", JSON.stringify(totals), 20);
+  return totals;
 }
 
 function doPost(e) {
@@ -725,6 +757,10 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if (data.action === "overviewTotals") {
+    try { return jsonOut_(overviewTotals_()); }
+    catch (error) { return jsonOut_({ok:false,error:"OVERVIEW_UNAVAILABLE"}); }
+  }
   if (data.action === "repMobile") return repMobile_(data);
   if (data.action === "noticeRouting") {
     try {
