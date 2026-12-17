@@ -132,7 +132,6 @@ window.AT_SEED = (() => {
       maxFileKB: base.maxFileKB || 700,
       enforceReasonRequired: base.enforceReasonRequired !== false,
       enforceAgeAppealLock: base.enforceAgeAppealLock !== false,
-      enforceSixDocsLock: base.enforceSixDocsLock !== false,
       enableExtendedWilayas: base.enableExtendedWilayas !== false,
       centralEmail: base.centralEmail || DEFAULT_CENTRAL_EMAIL,
       firebaseProjectId: base.firebaseProjectId || DEFAULT_FB_PROJECT_ID,
@@ -191,7 +190,6 @@ window.AT_SEED = (() => {
     const counts = [5, 4, 3, 3, 3, 3, 3, 3, 3, 2];
     const execTitles = window.AT_CONST?.EXEC_TITLES || ["الرئيس", "الأمين العام", "أمين المال", "عضو تنفيذي", "عضو تنفيذي"];
     const mandatoryAgendaDefaults = window.AT_CONST?.MANDATORY_AGENDA_DEFAULTS || {};
-    const mandatorySixDocs = window.AT_CONST?.MANDATORY_SIX_DOCS || [];
 
     const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
     const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
@@ -353,7 +351,6 @@ window.AT_SEED = (() => {
             inspectionVisa: autoVisa,
             visaDate: isAccredited ? "2026-12-01" : "",
             inspectionNote: isAccredited ? "تم التحقق من المحضر الوارد من التطبيق والوثائق المرفقة والمسلمة." : "",
-            checkedDocs: isAccredited ? mandatorySixDocs.map(d => d.key) : [],
             subscriptionFee: "1500",
             place: `دار الشباب - ${n}`,
             presidentName: members[0].name,

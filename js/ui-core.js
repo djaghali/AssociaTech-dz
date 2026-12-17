@@ -191,7 +191,7 @@ window.UI = (() => {
   }
 
   const head = (t, d = "", actions = "") =>
-    `<div class="page-h"><div><h1>${U.esc(t)}</h1><p>${U.esc(d)}</p></div><div class="toolbar no-print">${actions}</div></div>`;
+    `<div class="page-h"><div><h1>${U.esc(t)}</h1>${d ? `<p>${U.esc(d)}</p>` : ""}</div><div class="toolbar no-print">${actions}</div></div>`;
 
   const table = (ths, rows, empty = "لا توجد بيانات.") =>
     rows.length

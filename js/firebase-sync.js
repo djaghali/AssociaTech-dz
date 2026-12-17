@@ -19,7 +19,7 @@ window.AT_SYNC = (() => {
   let lastSyncTime = null;
   let lastSyncError = "";
   let isSyncing = false;
-  let nationalLoaded = false;
+  let overviewRequest = null, overviewExpiry = 0;
   let unsubscribers = [];
 
   function sanitizeKey(raw, fallback = "item") {
@@ -309,12 +309,19 @@ window.AT_SYNC = (() => {
       }
 
       // 4) الأرشيف الدائم
-      if (forceAll || dirty.archive) {
-        (window.state.archive || []).slice(0, 120).forEach(arc => {
-          const safeAid = sanitizeKey(arc.id, "arc");
-          seenDocMeta.set(`arc:${safeAid}`, { updatedAt: nowIso, rev: nextRev });
-          updates[`${COLS.archive}/${safeAid}`] = sanitizePayloadForRtdb({ ...arc, updatedAt: nowIso });
-        });
+      // Corrections append a single child. A normal approval writes only its new archive.
+      for (const arc of window.state.archive || []) {
+        const path = `${COLS.archive}/${sanitizeKey(arc.id, "arc")}`;
+        if (forceAll || dirty.archive || dirty.archiveIds.includes(arc.id)) {
+          seenDocMeta.set(`arc:${arc.id}`, { updatedAt: nowIso, rev: nextRev });
+          updates[path] = sanitizePayloadForRtdb({ ...arc, updatedAt: nowIso });
+        } else if (dirty.correctionIds.length) {
+          for (const id of dirty.correctionIds) {
+            const item = arc.corrections?.[id];
+            if (item?.originalArchiveId !== arc.id) continue;
+            updates[`${path}/corrections/${sanitizeKey(id)}`] = sanitizePayloadForRtdb(item);
+          }
+        }
       }
 
       // 5) السجل الرقمي
@@ -506,10 +513,16 @@ window.AT_SYNC = (() => {
     let changed = false;
     const arcMap = new Map((window.state.archive || []).map(x => [x.id, x]));
     iterateSnapshotDocs(archiveSnap, (ad, key) => {
-      if (ad?.id && shouldAcceptDoc(`arc:${ad.id}`, ad)) {
-        arcMap.set(ad.id, ad);
-        changed = true;
-      }
+      if (!ad?.id) return;
+      const old = arcMap.get(ad.id);
+      const incoming = shouldAcceptDoc(`arc:${ad.id}`, ad);
+      const corrections = { ...old?.corrections, ...ad.corrections };
+      // An appended correction doesn't change the original timestamp.
+      if (!incoming && old && Object.keys(corrections).length === Object.keys(old.corrections || {}).length) return;
+      const merged = { ...(incoming || !old ? ad : old) };
+      if (Object.keys(corrections).length) merged.corrections = corrections;
+      arcMap.set(ad.id, merged);
+      changed = true;
     });
     if (changed) window.state.archive = Array.from(arcMap.values());
     return changed;
@@ -616,7 +629,6 @@ window.AT_SYNC = (() => {
         mergeFilesSnapshot(filesSnap);
         mergeArchiveSnapshot(archiveSnap);
         mergeFieldReports(reportsSnap);
-        nationalLoaded = true;
       } else {
         const w = scope.wilaya;
         const [clubsSnap, natGovSnap, wGovSnap, filesSnap, archiveSnap, reportsSnap] = await Promise.all([
@@ -652,28 +664,19 @@ window.AT_SYNC = (() => {
     }
   }
 
+  // Local accounts receive two counts only, never other wilayas' records.
   async function loadNationalOverviewData() {
-    if (!window.FB || nationalLoaded) return false;
-    try {
-      const [clubsSnap, archiveSnap] = await Promise.all([
-        window.FB.get(window.FB.ref(window.FB.db, COLS.clubs)),
-        window.FB.get(window.FB.ref(window.FB.db, COLS.archive))
-      ]);
-      mergeClubSnapshot(clubsSnap);
-      mergeArchiveSnapshot(archiveSnap);
-      nationalLoaded = true;
-      window.AT_STATE.persistLocal();
-      window.AT_STATE.emit("state:changed", { source: "remote" });
-      return true;
-    } catch {
-      return false;
+    if (!overviewRequest || Date.now() >= overviewExpiry) {
+      overviewExpiry = Date.now() + 30000;
+      overviewRequest = window.AT_MAIL.overviewTotals().then(data => data?.ok ? data : null).catch(() => null);
     }
+    return overviewRequest;
   }
 
   function stopListeners() {
     unsubscribers.forEach(fn => { try { fn(); } catch {} });
     unsubscribers = [];
-    nationalLoaded = false;
+    overviewRequest = null;
   }
 
   function attachRealtimeListeners() {

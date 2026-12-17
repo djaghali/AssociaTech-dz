@@ -53,8 +53,8 @@ window.AT_ADMIN_PAGES = (() => {
   function renderGeneralSettingsTab(s) {
     return `
       <div class="panel">
-        <h3>مختبر النماذج الاختبارية — 13 نموذجًا</h3>
-        <div class="alert alert-info">اختيار نموذج لا يغير الإعدادات والصلاحيات؛ تحميله بعد التأكيد يستبدل البيانات الحالية محلياً وفي Firebase. استخدمه في البيئة التجريبية فقط. حالات الملفات والاتصال والهوية تحتاج اختباراً فعلياً؛ لا تعني البيانات الاصطناعية نجاحها.</div>
+        <h3>نماذج التجربة</h3>
+        <div class="alert alert-info">تحميل النموذج يستبدل البيانات المحلية وبيانات Firebase ويحفظ الإعدادات والصلاحيات.</div>
         <div class="toolbar">
           <button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار نموذج تجريبي</button>
           <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()"><i class="fas fa-clipboard-check"></i> سجل نتائج التجربة</button>
@@ -66,7 +66,6 @@ window.AT_ADMIN_PAGES = (() => {
           ${Object.values(window.AT_SEED.DEMO_MODELS).map(m=>`<tr><td><b>${U.esc(m.label)}</b><div class="small muted">${U.esc(m.description)}</div></td><td>${m.wilayaLimit}</td><td>${m.cases.map(k=>U.esc(window.AT_SEED.CASES[k].title)).join(" • ")}</td></tr>`).join("")}
           </tbody></table></div>
         </details>
-        <p class="small muted">نتيجة المزامنة الفعلية تُراجع في طابور العمليات، ويُتحقق من البريد وDrive والأجهزة الفعلية منفصلًا. لا يفيد إنشاء النموذج بأن هذه الاختبارات نجحت.</p>
       </div>
       <div class="panel">
         <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
@@ -106,7 +105,6 @@ window.AT_ADMIN_PAGES = (() => {
           <div class="doc-check-list">
             <label class="doc-check-item"><input type="checkbox" id="set_reason" ${s.enforceReasonRequired ? "checked" : ""}><span>إلزامية التعليل الكتابي (إضافة/شطب عضو، رفض، حذف)</span></label>
             <label class="doc-check-item"><input type="checkbox" id="set_ageLock" ${s.enforceAgeAppealLock ? "checked" : ""}><span>القفل التلقائي للانتخابية (AGE) عند وجود طعن معلق</span></label>
-            <label class="doc-check-item"><input type="checkbox" id="set_sixLock" ${s.enforceSixDocsLock ? "checked" : ""}><span>قفل اعتماد المفتشية حتى التأشير على الوثائق الست</span></label>
           </div>
           ${renderExecutiveVotePolicy(s)}
           <div class="modal-actions">
@@ -151,11 +149,10 @@ window.AT_ADMIN_PAGES = (() => {
 
     return `
       <div class="panel">
-        <h3>مصفوفة الصلاحيات الديناميكية (Separation of Duties)</h3>
-        <div class="alert alert-info">يمكن للإدارة المركزية تعديل صلاحيات الأدوار هنا وحفظها في Firebase Realtime Database دون تعديل الكود البرمجي.</div>
+        <h3>صلاحيات الأدوار</h3>
         <div class="toolbar">
-          <button type="button" class="btn btn-primary" onclick="AT_ADMIN_PAGES.savePermissionsMatrix()"><i class="fas fa-save"></i> حفظ مصفوفة الصلاحيات</button>
-          <button type="button" class="btn btn-warn" onclick="AT_ADMIN_PAGES.resetPermissionsMatrix()"><i class="fas fa-rotate-left"></i> استعادة الصلاحيات القانونية الافتراضية</button>
+          <button type="button" class="btn btn-primary" onclick="AT_ADMIN_PAGES.savePermissionsMatrix()"><i class="fas fa-save"></i> حفظ الصلاحيات</button>
+          <button type="button" class="btn btn-warn" onclick="AT_ADMIN_PAGES.resetPermissionsMatrix()"><i class="fas fa-rotate-left"></i> استعادة الصلاحيات الافتراضية</button>
         </div>
         <div class="table-wrap">
           <table class="perm-matrix">
@@ -263,7 +260,7 @@ window.AT_ADMIN_PAGES = (() => {
 
       return window.UI.head(
         "المديريات والجهات المسجّلة",
-        "تنشئ الإدارة المركزية المديريات الولائية ومكاتب الجمعيات والمفتشيات وتولّد رموز الدخول.",
+        "",
         canManage ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.registerEntity()"><i class="fas fa-plus"></i> إنشاء جهة وحساب</button>` : ""
       )
       + `<div class="alert alert-info">البريد المعتمد للإرسال: <b class="ltr">${U.esc(M.effectiveMail({ email: "" }))}</b> (${P.getSettings().mailMode === "central" ? "بريد مركزي" : "بريد لكل جهة"})</div>`
@@ -274,8 +271,8 @@ window.AT_ADMIN_PAGES = (() => {
     conflicts() {
       const conflicts = S.detectNinConflicts();
       return window.UI.head(
-        "رصد تعدد العهدات (NIN Conflict Detection)",
-        "مراقبة حالات فوز أو تولي نفس رقم التعريف الوطني (NIN) لرئاسة أكثر من جمعية رياضية معتمدة.",
+        "تعدد العهدات",
+        "",
         `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
       )
       + (conflicts.length
@@ -317,7 +314,7 @@ window.AT_ADMIN_PAGES = (() => {
 
       return window.UI.head(
         "التقارير والمؤشرات",
-        "متابعة نسب اكتمال النصاب القانوني، المحاضر المعتمدة، والطعون عبر الولايات.",
+        "",
         `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
       )
       + `<div class="panel"><h3>نسبة المحاضر المعتمدة حسب الولاية</h3><div class="chart-box"><canvas id="c3"></canvas></div></div>
@@ -341,8 +338,8 @@ window.AT_ADMIN_PAGES = (() => {
       });
 
       return window.UI.head(
-        "السجل الرقمي للتدقيق (Audit Log)",
-        "توثيق غير قابل للتلاعب لجميع الإجراءات والتعليلات والعمليات الحساسة.",
+        "سجل العمليات",
+        "",
         `${canFilterSensitive ? `<button type="button" class="btn ${logsSensitiveOnly ? "btn-danger" : ""}" aria-pressed="${logsSensitiveOnly}" onclick="AT_ADMIN_PAGES.toggleSensitiveLogs()"><i class="fas fa-shield-halved"></i> ${logsSensitiveOnly ? "عرض كل السجلات" : "العمليات الحساسة فقط"}</button>` : ""}
          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.exportLogs()"><i class="fas fa-download"></i> تصدير CSV</button>
          <button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة</button>`
@@ -368,7 +365,7 @@ window.AT_ADMIN_PAGES = (() => {
           ? renderPermissionsTab()
           : renderBridgeTab(s);
 
-      return window.UI.head("الإعدادات والصلاحيات والربط", "تخصيص الضوابط القانونية، مصفوفة الصلاحيات، وإعدادات Firebase وجسر البريد.") + tabsHtml + contentHtml;
+      return window.UI.head("الإعدادات والصلاحيات والربط", "") + tabsHtml + contentHtml;
     }
   };
 
@@ -388,7 +385,6 @@ window.AT_ADMIN_PAGES = (() => {
     s.enableExtendedWilayas = U.$("set_extW").value === "true";
     s.enforceReasonRequired = Boolean(U.$("set_reason").checked);
     s.enforceAgeAppealLock = Boolean(U.$("set_ageLock").checked);
-    s.enforceSixDocsLock = Boolean(U.$("set_sixLock").checked);
 
     window.App.populateWilayasDatalist();
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
@@ -412,7 +408,7 @@ window.AT_ADMIN_PAGES = (() => {
     S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية");
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
-    window.UI.toast("تم حفظ مصفوفة الصلاحيات ومزامنتها.", "ok");
+    window.UI.toast("تم حفظ الصلاحيات ومزامنتها.", "ok");
   }
 
   async function resetPermissionsMatrix() {

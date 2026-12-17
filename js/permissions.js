@@ -31,7 +31,7 @@ window.AT_PERMS = (() => {
     { key: "appeal.register", group: "الترشحات والطعون", label: "تسجيل طعن وإحالته لمدير الشباب والرياضة" },
     { key: "appeal.decide", group: "الترشحات والطعون", label: "البت الحصري في الطعون (تعليل إجباري)" },
 
-    { key: "pv.accredit", group: "المفتشية والأرشيف", label: "تدقيق الوثائق الست والاعتماد النهائي للمحضر" },
+    { key: "pv.accredit", group: "المفتشية والأرشيف", label: "تدقيق المحاضر واعتمادها" },
     { key: "archive.view", group: "المفتشية والأرشيف", label: "الاطلاع على الأرشيف الدائم وطباعة المحاضر" },
 
     { key: "files.upload", group: "الملفات والبريد", label: "رفع ملف وإرساله عبر البريد" },
@@ -101,7 +101,6 @@ window.AT_PERMS = (() => {
     maxFileKB: 700,
     enforceReasonRequired: true,
     enforceAgeAppealLock: true,
-    enforceSixDocsLock: true,
     enableExtendedWilayas: true,
     driveSyncUrl: window.AT_CONFIG?.driveSyncUrl || "",
     centralEmail: window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL,
