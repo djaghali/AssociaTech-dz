@@ -8,7 +8,7 @@
   <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@4.5.9/index.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <link rel="stylesheet" href="css/styles.css?v=20261216.5">
+  <link rel="stylesheet" href="css/styles.css?v=20261217.2">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
@@ -19,11 +19,10 @@
     <div class="login-card">
       <div class="login-brand">
         <img src="assets/logo-associatech-dz.jpg" alt="AssociaTech-DZ">
-        <p class="small muted" id="loginTagline" style="margin-top:12px">منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث</p>
+        <p class="small muted" id="loginTagline" style="margin-top:12px">تسيير الجمعيات الرياضية — نسخة تجريبية</p>
       </div>
       <div class="login-form" id="entryGate">
         <h2>الدخول إلى المنصة</h2>
-        <p class="sub">أدخل رمز الدخول الأولي المكوّن من أربعة أرقام، وستظهر شاشة تسجيل الدخول تلقائيًا.</p>
         <form id="entryGateForm" onsubmit="App.unlockEntry(event)">
           <div class="form-group">
             <label class="form-label" for="entryCode">رمز الدخول الأولي</label>
@@ -34,14 +33,13 @@
       </div>
       <div class="login-form hidden" id="roleLogin">
         <h2>تسجيل الدخول</h2>
-        <p class="sub">أدخل رمز الدخول السري الخاص بالهيئة الإدارية أو الرقابية للوصول إلى فضائك.</p>
         <form id="loginForm" onsubmit="App.handleLogin(event)">
           <div class="form-group">
             <label class="form-label" for="loginPass">رمز الدخول السري</label>
             <input class="form-input ltr" type="password" id="loginPass" autocomplete="current-password" placeholder="أدخل رمز الدخول…" required>
           </div>
           <div class="login-error" id="loginError"></div>
-          <button class="btn btn-primary btn-block" type="submit"><i class="fas fa-right-to-bracket"></i> الدخول إلى الفضاء</button>
+          <button class="btn btn-primary btn-block" type="submit"><i class="fas fa-right-to-bracket"></i> دخول</button>
         </form>
         <div class="demo">
           <div class="demo-actions">
@@ -49,7 +47,7 @@
             <button class="btn btn-sm btn-danger" type="button" onclick="App.resetDemo()"><i class="fas fa-rotate"></i> إعادة تهيئة واختيار نموذج</button>
           </div>
           <div id="demoBox" style="margin-top:10px">
-            <div class="demo-t"><i class="fas fa-hand-pointer"></i> اضغط على أي كود ليُملأ تلقائياً ويتم الدخول فوراً:</div>
+            <div class="demo-t"><i class="fas fa-hand-pointer"></i> رموز الدخول</div>
             <div id="demoList"></div>
           </div>
         </div>
@@ -103,7 +101,7 @@
   <datalist id="dz-wilayas"></datalist>
 
   <!-- إعدادات الأساس -->
-  <script src="js/config.js?v=20261216.5"></script>
+  <script src="js/config.js?v=20261217.2"></script>
 
   <!-- تهيئة Firebase SDK (Realtime Database) -->
   <script type="module">
@@ -144,16 +142,16 @@
   </script>
 
   <!-- الوحدات البرمجية بالترتيب -->
-  <script src="js/permissions.js?v=20261216.5"></script>
-  <script src="js/seed.js?v=20261216.5"></script>
-  <script src="js/state.js?v=20261216.5"></script>
-  <script src="js/firebase-sync.js?v=20261216.5"></script>
-  <script src="js/email-bridge.js?v=20261216.5"></script>
-  <script src="js/drive-sync.js?v=20261216.5"></script>
-  <script src="js/ui-core.js?v=20261216.5"></script>
-  <script src="js/workflows.js?v=20261217.1"></script>
-  <script src="js/pages.js?v=20261216.5"></script>
-  <script src="js/admin-pages.js?v=20261216.5"></script>
-  <script src="js/app.js?v=20261216.5"></script>
+  <script src="js/permissions.js?v=20261217.2"></script>
+  <script src="js/seed.js?v=20261217.2"></script>
+  <script src="js/state.js?v=20261217.2"></script>
+  <script src="js/firebase-sync.js?v=20261217.2"></script>
+  <script src="js/email-bridge.js?v=20261217.2"></script>
+  <script src="js/drive-sync.js?v=20261217.2"></script>
+  <script src="js/ui-core.js?v=20261217.2"></script>
+  <script src="js/workflows.js?v=20261217.2"></script>
+  <script src="js/pages.js?v=20261217.2"></script>
+  <script src="js/admin-pages.js?v=20261217.2"></script>
+  <script src="js/app.js?v=20261217.2"></script>
 </body>
 </html>

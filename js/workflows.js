@@ -430,7 +430,7 @@ window.AT_FLOWS = (() => {
       if (!P.hasPerm("ga.request")) return window.UI.toast("غير مخوّل لإضافة ملفات إلى الطلب.", "err");
       const d = window.state.dossiers.find(x => x.id === id);
       if (!d) return;
-      const v = await window.UI.formModal({ title: `إضافة ملف — ${d.assocName}`, desc: "يُضاف الملف إلى مرفقات طلب الجمعية العامة.", ok: "رفع الملف", fields: [{ id: "file", label: "اختر ملفاً", type: "file", required: true }] });
+      const v = await window.UI.formModal({ title: `إضافة ملف — ${d.assocName}`, ok: "رفع الملف", fields: [{ id: "file", label: "اختر ملفاً", type: "file", required: true }] });
       if (!v?.file) return;
       const up = await M.uploadCore(v.file, { subject: `مرفق طلب جمعية عامة — ${d.assocName}`, category: "وثيقة إدارية", toKey: "central", assocId: d.assocId, dossierId: d.id });
       if (up === false) return;
@@ -452,7 +452,6 @@ window.AT_FLOWS = (() => {
       const maxFileKB = getSettingsSafe().maxFileKB || DEFAULT_MAX_FILE_KB;
       const v = await window.UI.formModal({
         title: "إيداع طلب عقد جمعية عامة",
-        desc: "في التشغيل الفعلي تصل الطلبات مع وثائقها تلقائياً من تطبيق الجمعية. يجب إرفاق ملف الوثائق مع الطلب.",
         ok: "إيداع الطلب",
         fields: [
           { id: "a", label: "الجمعية", type: "select", options: opts, required: true },
@@ -556,7 +555,6 @@ window.AT_FLOWS = (() => {
       const attsBox = `<div class="alert alert-info"><b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}</div>`;
       const v = await window.UI.formModal({
         title: `اعتماد وقبول طلب الجمعية العامة — ${d.assocName}`,
-        desc: d.type === "AGE" ? "جمعية انتخابية: راجع الوثائق المرفقة واضبط تاريخ الانتخاب ونقاط جدول الأعمال." : "راجع الوثائق المرفقة من التطبيق، ثم اعتمد الطلب وعيّن ممثل المديرية.",
         alertHtml: attsBox,
         ok: "اعتماد وتعيين الممثل",
         fields: [
@@ -976,7 +974,7 @@ window.AT_FLOWS = (() => {
     const ageLocked = S.hasPendingAgeAppeal(d.assocId, d.id);
     const editable = !["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(d.status);
     const actions = `<section class="panel" style="margin-top:14px"><h3>إجراءات الطلب</h3>
-      <p class="small muted">تُنفذ الخطوات من هنا وفق حالة الطلب وصلاحيات حسابك.</p><div class="row-actions">
+      <div class="row-actions">
       ${P.hasPerm("ga.request") && editable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.addDossierFiles('${U.esc(d.id)}')">إضافة ملفات</button>` : ""}
       ${P.hasPerm("ga.agenda") && editable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.addAgenda('${U.esc(d.id)}')">إضافة نقطة لجدول الأعمال</button>` : ""}
       ${P.hasPerm("ga.approve") && d.status === "PENDING" ? `<button type="button" class="btn btn-sm btn-primary" ${ageLocked ? "disabled" : ""} onclick="AT_FLOWS.approveGA('${U.esc(d.id)}')">اعتماد الطلب وتعيين ممثل</button>` : ""}
@@ -1070,7 +1068,6 @@ window.AT_FLOWS = (() => {
       if (!c) return;
       const v = await window.UI.formModal({
         title: `تقديم طعن في رفض الترشح — ${c.name}`,
-        desc: "يُرحّل الترشح المرفوض مباشرة إلى جدول الطعون ويُحال للطعن الإداري للمدير. إرفاق ملف غير إلزامي.",
         ok: "تقديم الطعن وإحالته للمدير",
         fields: [
           { id: "email", label: "البريد الإلكتروني للمعني", type: "email", value: "appeal@model.dz", required: true },
@@ -1105,7 +1102,6 @@ window.AT_FLOWS = (() => {
       const maxFileKB = getSettingsSafe().maxFileKB || DEFAULT_MAX_FILE_KB;
       const v = await window.UI.formModal({
         title: "تسجيل طعن وإحالته لمدير الشباب والرياضة",
-        desc: "مكتب الجمعيات يسجل الطعن ويحيله فقط دون البت فيه. في الجمعية الانتخابية يُغلق الاعتماد حتى يفصل المدير.",
         ok: "تسجيل وإحالة",
         fields: [
           { id: "a", label: "الجمعية", type: "select", options: window.App.assocOptions(), required: true },
@@ -1210,6 +1206,20 @@ window.AT_FLOWS = (() => {
   }
 
   /* ------------ 5. المفتشية: التدقيق والاعتماد والأرشفة والتنظيف ------------ */
+  function attachmentPicker(label, attrs) {
+    return `<label class="attachment-picker">
+      <span>${U.esc(label)}</span><b>إرفاق</b>
+      <input type="file" aria-label="${U.esc(label)}" ${attrs} multiple onchange="AT_FLOWS.showAttachmentNames(this)">
+      <small aria-live="polite"></small>
+    </label>`;
+  }
+
+  function showAttachmentNames(input) {
+    const label = input.closest(".attachment-picker");
+    label.querySelector("small").textContent = Array.from(input.files, f => f.name).join("، ");
+    label.querySelector("b").textContent = input.files.length ? "تغيير" : "إرفاق";
+  }
+
   function openInspectionWorkbench(pvId) {
     if (!P.hasPerm("pv.accredit")) return window.UI.toast(`الاعتماد النهائي للمحضر من صلاحية ${U.roleLabel("INSPECTION", window.currentUser?.wilaya)}.`, "err");
     const r = window.state.results.find(x => x.id === pvId);
@@ -1219,43 +1229,35 @@ window.AT_FLOWS = (() => {
     }
 
     const assoc = findA(r.assocId);
-    const dossier = window.state.dossiers.find(d => d.id === r.dossierId) || window.state.dossiers.find(d => d.assocId === r.assocId);
+    const dossier = window.state.dossiers.find(d => d.id === r.dossierId && d.assocId === r.assocId && d.wilaya === r.wilaya);
     const ageLocked = r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId);
     const settings = getSettingsSafe();
     const minLen = Number(settings.minVisaLength || DEFAULT_MIN_VISA_LEN);
-    const maxFileKB = settings.maxFileKB || DEFAULT_MAX_FILE_KB;
-    const enforceSix = r.documentKind !== "NO_QUORUM" && settings.enforceSixDocsLock !== false;
-    const preChecked = new Set(r.checkedDocs || []);
     const defaultDate = U.today();
     const autoVisa = r.inspectionVisa || U.generateAutoVisa(r.wilaya, assoc?.accreditation, defaultDate);
 
-    const docsHtml = window.AT_CONST.MANDATORY_SIX_DOCS.map(doc => `
-      <label class="doc-check-item">
-        <input type="checkbox" class="insp-doc-chk" value="${doc.key}" ${preChecked.has(doc.key) ? "checked" : ""}>
-        <span>${U.esc(doc.label)}</span>
-      </label>
-    `).join("");
-
-    const allDossierAtts = [
-      ...(Array.isArray(r.attachments) ? r.attachments : []),
-      ...(Array.isArray(dossier?.attachments) ? dossier.attachments : [])
-    ];
-    const uniqueAtts = Array.from(new Map(allDossierAtts.map(a => [a.id || a.name, a])).values());
+    const docsHtml = window.AT_CONST.INSPECTION_ATTACHMENTS.map((label, index) =>
+      attachmentPicker(label, `class="insp-file" data-slot="${index}"`)).join("");
+    const refs = Object.values(r.attachmentRefs || {});
     const portalFiles = (window.state.files || []).filter(f =>
-      (r.dossierId && f.dossierId === r.dossierId) || f.assocId === r.assocId
+      f.wilaya === r.wilaya && f.assocId === r.assocId &&
+      ((r.dossierId && f.dossierId === r.dossierId) || refs.some(a => a.fileId === f.id))
     );
+    const allDossierAtts = [...Object.values(r.attachments || {}), ...Object.values(dossier?.attachments || {}), ...refs];
+    const uniqueAtts = Array.from(new Map(allDossierAtts.map(a => [a.fileId || a.id || a.name, a])).values())
+      .filter(a => !portalFiles.some(f => f.id === (a.fileId || a.id)));
 
     const attachedListHtml = (uniqueAtts.length || portalFiles.length)
       ? `<ul style="padding-right:18px;margin:6px 0">
-          ${uniqueAtts.map(a => `<li><b>${U.esc(a.name)}</b> <span class="badge b-info">${U.esc(a.category || "وثيقة التطبيق / الجمعية")}</span> <span class="small muted">(${U.fmtSize(a.size || 0)})</span></li>`).join("")}
+          ${uniqueAtts.map(a => `<li><b>${U.esc(a.name || a.fileName || a.fileId)}</b> <span class="badge b-info">${U.esc(a.category || "وثيقة التطبيق / الجمعية")}</span> <span class="small muted">(${U.fmtSize(a.size || 0)})</span></li>`).join("")}
           ${portalFiles.map(f => `<li><b>${U.esc(f.name)}</b> <span class="badge b-ok">${U.esc(f.category)}</span> <button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${f.id}')">معاينة الملف</button></li>`).join("")}
         </ul>`
-      : `<div class="small muted">لا توجد ملفات مرفقة مسجلة لهذا المحضر.</div>`;
+      : "";
 
     window.UI.openModal(
       `تدقيق واعتماد محضر — ${r.assocName}`,
       `
-      ${ageLocked ? `<div class="alert alert-danger"><i class="fas fa-lock"></i> <b>قفل الانتخابية مفعل:</b> لا يمكن اعتماد النتائج لوجود طعن قيد الانتظار لدى ${U.esc(U.roleLabel("DJS-DIRECTOR", r.wilaya))}.</div>` : ""}
+      ${ageLocked ? `<div class="alert alert-danger">يتعذر الاعتماد لوجود طعن معلّق.</div>` : ""}
       <div class="pv-header-grid">
         <div class="alert alert-info" style="flex:1;margin:0">
           <b>الجمعية:</b> ${U.esc(r.assocName)} (${U.esc(U.wName(r.wilaya))}) — ${U.gaType(r.type)}<br>
@@ -1268,34 +1270,31 @@ window.AT_FLOWS = (() => {
       </div>
 
       <div class="panel" style="margin-bottom:12px;padding:12px">
-        <h3 style="margin-bottom:4px"><i class="fas fa-paperclip"></i> الوثائق المرفقة من التطبيق أو المسلّمة من الجمعية</h3>
+        <h3 style="margin-bottom:4px"><i class="fas fa-paperclip"></i> المرفقات</h3>
         ${attachedListHtml}
-        <div class="form-group" style="margin-top:10px;margin-bottom:0">
-          <label class="form-label" for="inspExtraFile">إضافة ملفات أخرى من طرف المفتشية (اختياري، <= ${maxFileKB} KB)</label>
-          <input class="form-input" type="file" id="inspExtraFile" multiple>
+        <div class="grid2 inspection-files">${docsHtml}
+          ${attachmentPicker("ملفات أخرى", 'class="insp-file" id="inspExtraFile"')}
         </div>
       </div>
 
-      ${r.documentKind === "NO_QUORUM" ? `<div class="alert alert-info">هذا محضر إثبات عدم اكتمال النصاب؛ يُدقق ويؤشر دون قفل الوثائق الست الخاصة بمحضر انعقاد الجمعية.</div>` : `<h3 style="margin-bottom:6px">مطابقة الوثائق الإجبارية الست:</h3><div class="doc-check-list">${docsHtml}</div>`}
-
       <div class="grid2" style="margin-top:10px">
         <div class="form-group">
-          <label class="form-label" for="inspVisa">تأشيرة المفتشية الأوتوماتيكية (تتغير حسب الولاية والسنة والاعتماد) *</label>
+          <label class="form-label" for="inspVisa">التأشيرة الأوتوماتيكية للمفتشية</label>
           <input class="form-input ltr" id="inspVisa" value="${U.esc(autoVisa)}" readonly style="background:#f4fbf7;font-weight:800;color:var(--primary)">
         </div>
         <div class="form-group">
-          <label class="form-label" for="inspDate">تاريخ التأشير *</label>
+          <label class="form-label" for="inspDate">تاريخ التأشير</label>
           <input class="form-input" type="date" id="inspDate" value="${U.esc(defaultDate)}" readonly>
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label" for="inspNote">ملاحظات الرقابة الميدانية والمستندية</label>
-        <textarea class="form-input" id="inspNote" placeholder="سجل أي ملاحظات تدقيقية...">${U.esc(r.inspectionNote || "")}</textarea>
+        <label class="form-label" for="inspNote">ملاحظات</label>
+        <textarea class="form-input" id="inspNote">${U.esc(r.inspectionNote || "")}</textarea>
       </div>
-      <div id="inspLockHint" class="alert alert-warn" style="margin-top:6px"></div>
+      ${autoVisa.length < minLen ? '<div class="alert alert-warn">تعذّر توليد التأشيرة.</div>' : ""}
       <div class="modal-actions">
-        <button type="button" class="btn btn-primary" id="inspSubmitBtn" onclick="AT_FLOWS.confirmAccreditation('${U.esc(r.id)}')">
-          <i class="fas fa-stamp"></i> الاعتماد النهائي (تأشيرة + QR) والرفع والأرشفة
+        <button type="button" class="btn btn-primary" id="inspSubmitBtn" ${ageLocked || autoVisa.length < minLen ? "disabled" : ""} onclick="AT_FLOWS.confirmAccreditation('${U.esc(r.id)}')">
+          <i class="fas fa-stamp"></i> الاعتماد النهائي
         </button>
         <button class="btn" type="button" onclick="UI.closeModal()">إلغاء</button>
       </div>
@@ -1303,53 +1302,33 @@ window.AT_FLOWS = (() => {
       true
     );
 
-    const evaluateLock = () => {
-      const chks = Array.from(document.querySelectorAll(".insp-doc-chk"));
-      const checkedCount = chks.filter(c => c.checked).length;
-      const dateVal = (U.$("inspDate")?.value || "").trim();
-      const visaInput = U.$("inspVisa");
-      if (visaInput && !r.inspectionVisa) {
-        visaInput.value = U.generateAutoVisa(r.wilaya, assoc?.accreditation, dateVal || U.today());
-      }
-      const visaVal = (visaInput?.value || "").trim();
-      const qrBox = U.$("inspQrPreview");
-      if (qrBox && visaVal) {
-        qrBox.innerHTML = U.renderQrHtml({
-          ...r,
-          heldAt: r.heldAt || dossier?.submittedAt || U.today(),
-          inspectionVisa: visaVal,
-          visaDate: dateVal || U.today()
-        });
-      }
+  }
 
-      const docsOk = !enforceSix || checkedCount === window.AT_CONST.MANDATORY_SIX_DOCS.length;
-      const visaOk = visaVal.length >= minLen;
-      const ready = docsOk && visaOk && Boolean(dateVal) && !ageLocked;
-
-      const btn = U.$("inspSubmitBtn");
-      const hint = U.$("inspLockHint");
-      if (btn) btn.disabled = !ready;
-      if (hint) {
-        if (ready) {
-          hint.className = "alert alert-ok";
-          hint.innerHTML = `<i class="fas fa-unlock"></i> شروط الاعتماد مستوفاة. التأشيرة الأوتوماتيكية: <b class="ltr">${U.esc(visaVal)}</b> — سيُدرج رمز QR ويُنقل الملف للأرشيف الدائم.`;
-        } else {
-          hint.className = "alert alert-warn";
-          hint.innerHTML = `<i class="fas fa-lock"></i> <b>قفل الاعتماد مفعّل:</b> الوثائق المؤشّرة (${checkedCount}/6)${ageLocked ? " • وجود طعن معلق" : ""}.`;
-        }
-      }
-    };
-
-    document.querySelectorAll(".insp-doc-chk").forEach(el => el.addEventListener("change", evaluateLock));
-    U.$("inspDate")?.addEventListener("change", evaluateLock);
-    evaluateLock();
+  async function inspectionFiles(report, subject, inputs) {
+    const selected = Array.from(inputs).flatMap(input => Array.from(input.files || [], file => ({
+      file, category: window.AT_CONST.INSPECTION_ATTACHMENTS[input.dataset.slot] || input.dataset.category || "أخرى"
+    })));
+    const limit = Number(getSettingsSafe().maxFileKB || DEFAULT_MAX_FILE_KB);
+    if (selected.some(({ file }) => file.size > limit * 1024 || !file.size)) {
+      window.UI.toast(`اختر ملفات غير فارغة بحد أقصى ${limit} كيلوبايت للملف.`, "err");
+      return null;
+    }
+    const files = [];
+    for (const {file, category} of selected) {
+      const up = await M.uploadCore(file, { subject, category, storageOnly: true, toKey: "central",
+        assocId: report.assocId, dossierId: report.dossierId || "" });
+      if (!up) return null;
+      files.push({id: up.id, name: up.name, size: up.size, category});
+    }
+    return files;
   }
 
   async function confirmAccreditation(pvId) {
     return runGuarded(`confirmAccreditation:${pvId}`, async () => {
       if (!P.hasPerm("pv.accredit")) return;
       const r = window.state.results.find(x => x.id === pvId);
-      if (!r) return;
+      if (!r || r.accredited || window.state.archive.some(a => a.pvId === pvId) ||
+          (!window.App.isNat() && r.wilaya !== window.currentUser.wilaya)) return;
       const activeDossier = window.state.dossiers.find(x => x.id === r.dossierId);
       if (r.source === "APP" && r.documentKind !== "NO_QUORUM" &&
           (!activeDossier || activeDossier.status !== "HELD" ||
@@ -1357,16 +1336,12 @@ window.AT_FLOWS = (() => {
         return window.UI.toast("المحضر لا يطابق الدورة النشطة؛ يحتاج مراجعة.", "err");
       }
       const assoc = findA(r.assocId);
-      const chks = Array.from(document.querySelectorAll(".insp-doc-chk")).filter(c => c.checked).map(c => c.value);
       const visaDate = U.today();
       const visa = (U.$("inspVisa")?.value || "").trim() || U.generateAutoVisa(r.wilaya, assoc?.accreditation, visaDate);
       const note = (U.$("inspNote")?.value || "").trim();
       const settings = getSettingsSafe();
       const minLen = Number(settings.minVisaLength || DEFAULT_MIN_VISA_LEN);
 
-      if (r.documentKind !== "NO_QUORUM" && settings.enforceSixDocsLock !== false && chks.length < window.AT_CONST.MANDATORY_SIX_DOCS.length) {
-        return window.UI.toast("يجب التأشير على جميع الوثائق الإجبارية الست لفتح قفل الاعتماد.", "err");
-      }
       if (visa.length < minLen || !visaDate) {
         return window.UI.toast("تعذر توليد التأشيرة أو التاريخ.", "err");
       }
@@ -1374,23 +1349,11 @@ window.AT_FLOWS = (() => {
         return window.UI.toast("لا يمكن الاعتماد لوجود طعن معلق في الجمعية الانتخابية.", "err");
       }
 
-      const extraInput = U.$("inspExtraFile");
-      const extraFiles = Array.isArray(r.extraFiles) ? [...r.extraFiles] : [];
-      if (extraInput && extraInput.files && extraInput.files.length) {
-        for (const file of Array.from(extraInput.files)) {
-          const up = await M.uploadCore(file, {
-            subject: `مرفق تدقيق المفتشية — ${r.assocName} (${visa})`,
-            category: "وثيقة إدارية",
-            toKey: "central",
-            assocId: r.assocId,
-            dossierId: r.dossierId || ""
-          });
-          if (up === false) return;
-          if (up) extraFiles.push({ id: up.id, name: up.name, size: up.size });
-        }
-      }
-
-      const dossier = window.state.dossiers.find(d => d.id === r.dossierId) || window.state.dossiers.find(d => d.assocId === r.assocId && d.status === "HELD");
+      const added = await inspectionFiles(r, `مرفق تدقيق — ${r.assocName} (${visa})`, document.querySelectorAll(".insp-file"));
+      if (!added || !P.hasPerm("pv.accredit") || r.accredited || (!window.App.isNat() && r.wilaya !== window.currentUser?.wilaya)) return;
+      if (r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId)) return window.UI.toast("يوجد طعن معلّق.", "err");
+      const extraFiles = [...Object.values(r.extraFiles || {}), ...added];
+      const dossier = activeDossier;
       const heldAt = r.heldAt || dossier?.submittedAt || U.today();
       const qrPayload = U.buildPvQrText({
         ...r,
@@ -1409,7 +1372,6 @@ window.AT_FLOWS = (() => {
         inspectionVisa: visa,
         visaDate,
         inspectionNote: note,
-        checkedDocs: chks,
         extraFiles,
         qrPayload,
         inspectedBy: window.currentUser?.name || U.roleLabel("INSPECTION", r.wilaya),
@@ -1473,32 +1435,28 @@ window.AT_FLOWS = (() => {
           voteCodesSheet: codeSheet(r,dossier),
           summary: r.summary,
           extraFiles,
+          attachmentRefs: Object.values(r.attachmentRefs || {}),
           qrPayload,
           cleanedAt: U.nowStr()
         });
       }
 
-      if (r.documentKind !== "NO_QUORUM") {
-        const removedCandidates = window.state.candidates.filter(c => c.assocId === r.assocId);
-        const removedAppeals = window.state.appeals.filter(a => a.assocId === r.assocId);
-        window.state.candidates = window.state.candidates.filter(c => c.assocId !== r.assocId);
-        window.state.appeals = window.state.appeals.filter(a => a.assocId !== r.assocId);
+      if (r.documentKind !== "NO_QUORUM" && dossier?.id) {
+        const belongs = item => item.assocId === r.assocId && item.dossierId === dossier.id;
+        const removedCandidates = window.state.candidates.filter(belongs);
+        const removedAppeals = window.state.appeals.filter(belongs);
+        window.state.candidates = window.state.candidates.filter(c => !belongs(c));
+        window.state.appeals = window.state.appeals.filter(a => !belongs(a));
         const removedFileIds = new Set([...removedCandidates, ...removedAppeals].map(x => x.fileId).filter(Boolean));
-        window.state.files = window.state.files.filter(f => f.assocId !== r.assocId || (!removedFileIds.has(f.id) && !["ملف ترشح", "طعن"].includes(f.category)));
-        window.state.dossiers.filter(x => x.assocId === r.assocId).forEach(x => {
-          x.attachments = (x.attachments || []).filter(att => !removedFileIds.has(att.id) && !["ملف ترشح", "طعن"].includes(att.category));
-        });
-        if (removedAppeals.length) {
-          const auditPhrase = `إشعار: أُغلقت ${removedAppeals.length} طعون مرتبطة بالجمعية بعد اعتماد محضرها، وأزيلت ملفاتها التشغيلية.`;
-          window.state.auditLogs = window.state.auditLogs.filter(log => !(log.wilaya === r.wilaya && String(log.action || "").match(/طعن|ترشح/) && String(log.details || "").includes(r.assocName)));
-          S.logAudit("إشعار طعن بعد اعتماد الجمعية", r.assocName, r.wilaya, auditPhrase);
-        }
+        window.state.files = window.state.files.filter(f => f.assocId !== r.assocId || !removedFileIds.has(f.id));
+        dossier.attachments = Object.values(dossier.attachments || {}).filter(att => !removedFileIds.has(att.id));
+        if (removedAppeals.length) S.logAudit("إغلاق طعون الجمعية", r.assocName, r.wilaya, `${removedAppeals.length} طعون`);
       }
 
-      S.notify("اعتماد وأرشفة محضر رسمي", `${r.assocName} — تأشيرة ${visa}. تم توليد رمز QR والرفع للوزارة.`, r.assocId);
+      S.notify("اعتماد وأرشفة محضر رسمي", `${r.assocName} — تأشيرة ${visa}.`, r.assocId);
       S.logAudit("اعتماد المفتشية وأرشفة المحضر", `${r.assocName} — تأشيرة ${visa}`, r.wilaya);
-      await S.saveState({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archive: true, files: true, audit: true });
       const archivedReport = window.state.archive.find(item => item.pvId === r.id);
+      await S.saveState({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archiveId: archivedReport.id, files: true, audit: true });
       const delivery = archivedReport && await M.sendMail(
         `اعتماد رسمي لمحضر الجمعية العامة — ${r.assocName} (${visa})`,
         `تأشيرة المفتشية: ${visa} بتاريخ ${visaDate}\nالخلاصة: ${r.summary}`,
@@ -1528,16 +1486,15 @@ window.AT_FLOWS = (() => {
   function printPV(mode) {
     const stamp = U.$("pvPrintAttribution");
     if (stamp) stamp.textContent = stamp.dataset.printLabel;
-    document.body.classList.remove("pv-print-doc", "pv-print-all");
-    document.body.classList.add(mode === "all" ? "pv-print-all" : "pv-print-doc");
-    const clearPrintMode = () => document.body.classList.remove("pv-print-doc", "pv-print-all");
+    const clearPrintMode = () => document.body.classList.remove("pv-print-doc", "pv-print-codes", "pv-print-all");
+    clearPrintMode();
+    document.body.classList.add(mode === "all" ? "pv-print-all" : mode === "codes" ? "pv-print-codes" : "pv-print-doc");
     window.addEventListener("afterprint", clearPrintMode, { once: true });
-    window.setTimeout(clearPrintMode, 1000);
     window.print();
   }
 
   function codeSheet(r,d){
-    if (!r || (window.App.role()==="DJS-DIRECTOR" && r.wilaya!==window.currentUser?.wilaya)) return [];
+    if (!r || !window.App.vis([r]).length) return [];
     const linked=d && d.id===r.dossierId && d.assocId===r.assocId && d.wilaya===r.wilaya &&
       Number(d.convocationRound||1)===Number(r.convocationRound||1);
     const sheet=r.voteCodesSheet ?? (linked && r.source!=="APP" ? d.voteCodesSheet : []);
@@ -1573,9 +1530,90 @@ window.AT_FLOWS = (() => {
     </div>`;
   }
 
-  function viewPV(id) {
-    const r = window.state.results.find(x => x.id === id) || window.state.archive.find(x => x.id === id);
-    if (!r || (window.App.role()==="DJS-DIRECTOR" && r.wilaya!==window.currentUser?.wilaya)) return;
+  function canCorrect(arc) {
+    return !!(arc?.accreditedAt && arc.inspectionVisa && window.currentUser?.role === "INSPECTION" &&
+      arc.wilaya === window.currentUser.wilaya && P.hasPerm("pv.accredit") && P.hasPerm("archive.view"));
+  }
+
+  function versions(arc) {
+    return Object.values(arc.corrections || {}).filter(c => c?.originalArchiveId === arc.id && c.id &&
+      c.assocId === arc.assocId && c.wilaya === arc.wilaya && arc.corrections[c.id] === c)
+      .sort((a,b) => String(a.createdAt).localeCompare(String(b.createdAt)) || a.id.localeCompare(b.id));
+  }
+
+  // Never merge arbitrary fields from a correction into the certified report.
+  function correctedView(arc, c) {
+    return { ...arc, place: c.place, inspectionNote: c.inspectionNote || "",
+      originalVisa: arc.inspectionVisa, correctionReason: c.reason || "", issuerRole: c.issuerRole,
+      inspectionVisa: c.inspectionVisa, visaDate: c.visaDate, qrImage: c.qrImage || "", qrPayload: c.qrPayload || "",
+      extraFiles: [...Object.values(arc.extraFiles || {}), ...Object.values(c.evidence || {})] };
+  }
+
+  function openCorrection(id) {
+    const arc = window.state.archive.find(a => a.id === id);
+    if (!canCorrect(arc)) return;
+    const current = versions(arc).at(-1) || arc;
+    window.UI.openModal("محضر تصحيحي — " + arc.assocName, `
+      <form id="pvCorrection">
+        <p>المحضر الأصلي <b dir="ltr">${U.esc(arc.inspectionVisa)}</b></p>
+        <label class="form-group">مكان الانعقاد<input class="form-input" name="place" maxlength="240" value="${U.esc(current.place || "")}"></label>
+        <label class="form-group">ملاحظات<textarea class="form-input" name="note" maxlength="2000">${U.esc(current.inspectionNote || "")}</textarea></label>
+        <label class="form-group">تعليل التصحيح أو إرفاق مستند<textarea class="form-input" name="reason" maxlength="2000"></textarea></label>
+        ${attachmentPicker("المستندات المؤيدة", 'name="evidence" data-category="مستند تصحيحي"')}
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">اعتماد المحضر التصحيحي</button>
+          <button type="button" class="btn" onclick="UI.closeModal()">إلغاء</button>
+        </div>
+      </form>`);
+    const form = U.$("pvCorrection");
+    form.onsubmit = event => {
+      event.preventDefault();
+      return runGuarded("correct:" + id, async () => {
+        const latest = () => window.state.archive.find(a => a.id === id);
+        const unchanged = () => canCorrect(latest()) && (versions(latest()).at(-1) || latest()).id === current.id;
+        if (!unchanged()) return window.UI.toast("أعد فتح آخر نسخة من المحضر.", "warn");
+        const fields = form.elements;
+        const place = fields.place.value.trim(), note = fields.note.value.trim(), reason = fields.reason.value.trim();
+        if (!place && current.place) return window.UI.toast("أدخل مكان الانعقاد.", "warn");
+        if (place === (current.place || "").trim() && note === (current.inspectionNote || "").trim())
+          return window.UI.toast("لم يتغيّر المكان أو الملاحظات.", "warn");
+        if (!reason && !fields.evidence.files.length) return window.UI.toast("أدخل تعليلًا أو أرفق مستندًا.", "warn");
+        const correctionId = U.uid("COR");
+        const visa = arc.inspectionVisa + "-C" + String(versions(arc).length + 1).padStart(2, "0") + "-" + correctionId.slice(-4);
+        const evidence = await inspectionFiles(arc, `محضر تصحيحي — ${visa}`, [fields.evidence]);
+        if (!evidence) return;
+        if (!reason && !evidence.some(ref => window.state.files.some(f => f.id === ref.id && f.driveId))) {
+          return window.UI.toast("تعذّر رفع المستند. أعد المحاولة أو اكتب التعليل.", "warn");
+        }
+        if (!unchanged()) return window.UI.toast("أعد فتح آخر نسخة من المحضر.", "warn");
+        const c = { id: correctionId, originalArchiveId: id, previousId: current.id,
+          assocId: arc.assocId, wilaya: arc.wilaya, inspectionVisa: visa, visaDate: U.today(),
+          issuerRole: U.roleLabel("INSPECTION", arc.wilaya), createdAt: new Date().toISOString(),
+          place, inspectionNote: note, reason, evidence };
+        const revised = correctedView(arc, c);
+        c.qrPayload = U.buildPvQrText(revised);
+        c.qrImage = U.pvQrDataUrl(revised);
+        const original = latest();
+        original.corrections = { ...original.corrections, [correctionId]: c };
+        S.logAudit("اعتماد محضر تصحيحي", `${arc.assocName} — ${arc.inspectionVisa} ← ${visa}`, arc.wilaya,
+          reason || evidence.map(f => f.name).join("، "));
+        await S.saveState({ correctionId, files: !!evidence.length, audit: true });
+        const delivery = await M.sendMail(`محضر تصحيحي — ${arc.assocName} (${visa})`,
+          `المحضر الأصلي ${arc.inspectionVisa} — التأشيرة التصحيحية ${visa}`, noticeTarget("association", findA(arc.assocId)),
+          "PV_ACCREDITED", {reportId: id, correctionId});
+        window.UI.closeModal();
+        window.App.render();
+        window.UI.toast(delivery?.ok ? "اعتُمد المحضر التصحيحي وأُرسل إلى الجمعية." : "حُفظ التصحيح وتعذّر تأكيد الإرسال.", delivery?.ok ? "ok" : "warn");
+      });
+    };
+  }
+
+  function viewPV(id, correctionId) {
+    const base = window.state.results.find(x => x.id === id) || window.state.archive.find(x => x.id === id);
+    if (!base || !window.App.vis([base]).length) return;
+    const version = correctionId && versions(base).find(c => c.id === correctionId);
+    if (correctionId && !version) return;
+    const r = version ? correctedView(base, version) : base;
     const dossier = window.state.dossiers.find(d => d.id === r.dossierId && d.assocId === r.assocId && d.wilaya === r.wilaya);
     const assoc = findA(r.assocId);
     const noQuorumReport = r.documentKind === "NO_QUORUM";
@@ -1617,7 +1655,7 @@ window.AT_FLOWS = (() => {
     const voteCodes = codeSheet(r,dossier);
 
     const extraHtml = Array.isArray(r.extraFiles) && r.extraFiles.length
-      ? `<div style="margin-top:10px" class="no-print"><b>ملفات تدقيق إضافية:</b> ${r.extraFiles.map(ef => `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(ef.id)}')">${U.esc(ef.name)}</button>`).join(" ")}</div>`
+      ? `<div style="margin-top:10px" class="no-print"><b>المرفقات</b> ${r.extraFiles.map(ef => `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(ef.id)}')">${U.esc([ef.category, ef.name].filter(Boolean).join(" — "))}</button>`).join(" ")}</div>`
       : "";
 
     const agendaHtml = noQuorumReport ? "" : agendaList.length
@@ -1661,9 +1699,9 @@ window.AT_FLOWS = (() => {
     window.UI.openModal(
       `${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : "محضر الجمعية العامة الرسمي"} — ${r.assocName}`,
       `<div class="tabs no-print" role="tablist" aria-label="أقسام المحضر الرسمي">
-        <button type="button" role="tab" aria-selected="true" class="tab-btn pv-tab-btn active" data-pv-tab="doc" onclick="AT_FLOWS.switchPvSection('doc')"><i class="fas fa-file-contract"></i> نموذج المحضر الرسمي</button>
+        <button type="button" role="tab" aria-selected="true" class="tab-btn pv-tab-btn active" data-pv-tab="doc" onclick="AT_FLOWS.switchPvSection('doc')"><i class="fas fa-file-contract"></i> المحضر</button>
         <button type="button" role="tab" aria-selected="false" class="tab-btn pv-tab-btn" data-pv-tab="attendance" onclick="AT_FLOWS.switchPvSection('attendance')"><i class="fas fa-table"></i> بطاقة إمضاء الحضور (${attendanceRows.length})</button>
-        <button type="button" role="tab" aria-selected="false" class="tab-btn pv-tab-btn" data-pv-tab="votecodes" onclick="AT_FLOWS.switchPvSection('votecodes')"><i class="fas fa-shield-check"></i> أكواد التصويت (${voteCodes.length})</button>
+        <button type="button" role="tab" aria-selected="false" class="tab-btn pv-tab-btn" data-pv-tab="votecodes" onclick="AT_FLOWS.switchPvSection('votecodes')"><i class="fas fa-shield-check"></i> ملحق التصويت (${voteCodes.length})</button>
         <button type="button" role="tab" aria-selected="false" class="tab-btn pv-tab-btn" data-pv-tab="all" onclick="AT_FLOWS.switchPvSection('all')"><i class="fas fa-layer-group"></i> عرض الكل</button>
       </div>
 
@@ -1672,7 +1710,7 @@ window.AT_FLOWS = (() => {
           <div class="pv-header-grid">
             <div style="flex:1">
               <div class="small muted">${U.esc(U.wName(r.wilaya))} • اعتماد رقم: <span class="ltr">${U.esc(r.accreditation || assoc?.accreditation || "—")}</span></div>
-              <h2 class="pv-doc-title">${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : `محضر الجمعية العامة ${gaTitleWord}`} لسنة ${U.esc(fiscalYear)}</h2>
+              <h2 class="pv-doc-title">${version ? "محضر تصحيحي — " : ""}${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : `محضر الجمعية العامة ${gaTitleWord}`} لسنة ${U.esc(fiscalYear)}</h2>
               <div class="pv-doc-club">${U.esc(r.assocName)}</div>
             </div>
             <div class="pv-qr-stack">
@@ -1704,6 +1742,8 @@ window.AT_FLOWS = (() => {
 
           <div class="pv-doc-meta-box">
             <dl class="kv">
+              ${version ? `<dt>تأشيرة المحضر الأصلي</dt><dd dir="ltr">${U.esc(base.inspectionVisa)}</dd>
+                <dt>تعليل التصحيح</dt><dd>${U.esc(version.reason || "مستند مؤيد محفوظ لدى المفتشية")}</dd>` : ""}
               <dt>تأشيرة المفتشية</dt><dd class="ltr"><b>${U.esc(r.inspectionVisa || "قيد التدقيق")}</b></dd>
               <dt>تاريخ التأشير والاعتماد</dt><dd>${U.esc(r.visaDate || r.accreditedAt || "—")}</dd>
               <dt>الاشتراك السنوي المحدد</dt><dd>${U.esc(r.subscriptionFee || "—")} دج</dd>
@@ -1740,12 +1780,12 @@ window.AT_FLOWS = (() => {
         </section>
 
         <section class="pv-section pv-doc-paper pv-page-break hidden" data-pv-sec="votecodes">
-          <h3 style="margin-bottom:6px"><i class="fas fa-shield-check"></i> التحقق من ورقة التصويت</h3>
-          <p class="small muted" style="margin-bottom:10px">أدخل الرمز الوارد في إيصالك الإلكتروني لعرض جميع اختيارات ورقتك في هذا المحضر.</p>
+          <h3 style="margin-bottom:6px"><i class="fas fa-shield-check"></i> أكواد التصويت والنتائج</h3>
+          <p>${U.esc(r.assocName)} — ${U.esc(r.inspectionVisa || heldAt)}</p>
           <div class="toolbar no-print">
-            <input class="form-input ltr" id="pvVoteCodeInput" aria-label="أدخل كود التصويت للتحقق" placeholder="أدخل كود التصويت للتحقق (مثال: VT-...)" oninput="AT_FLOWS.verifyVoteCode('${U.esc(r.id)}', this.value)">
+            <input class="form-input ltr" id="pvVoteCodeInput" aria-label="أدخل كود التصويت للتحقق" placeholder="كود التصويت" oninput="AT_FLOWS.verifyVoteCode('${U.esc(r.id)}', this.value)">
           </div>
-          <div id="pvVoteVerifyResult"></div>
+          <div id="pvVoteVerifyResult" class="no-print"></div>
           ${voteCodes.length
             ? `<div class="table-wrap" style="margin-top:8px">
                 <table class="pv-att-table">
@@ -1765,6 +1805,7 @@ window.AT_FLOWS = (() => {
 
       <div class="modal-actions no-print">
         <button type="button" class="btn btn-primary" onclick="AT_FLOWS.printPV('doc')"><i class="fas fa-print"></i> طباعة المحضر فقط</button>
+        ${voteCodes.length ? `<button type="button" class="btn" onclick="AT_FLOWS.printPV('codes')">طباعة ملحق التصويت</button>` : ""}
         <button type="button" class="btn" onclick="AT_FLOWS.printPV('all')"><i class="fas fa-paperclip"></i> طباعة المحضر والمرفقات</button>
         <button type="button" class="btn" onclick="UI.closeModal()">إغلاق</button>
       </div>`,
@@ -2129,7 +2170,7 @@ window.AT_FLOWS = (() => {
     addMember, editMemberEmail, removeMember, togglePaid, importMembers,
     requestGA, approveGA, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
-    openInspectionWorkbench, confirmAccreditation, viewPV, switchPvSection, printPV, verifyVoteCode,
+    showAttachmentNames, openInspectionWorkbench, confirmAccreditation, canCorrect, versions, openCorrection, viewPV, switchPvSection, printPV, verifyVoteCode,
     registerRepresentative, approveRepresentativeRequest, rejectRepresentativeRequest,
     registerEntity, toggleEntity, regenEntity, regenRepresentative,
     sendNotice, refreshNoticeRecipients, toggleNoticeRecipient, selectAllNoticeRecipients, changeNoticeCategory, submitNotice,

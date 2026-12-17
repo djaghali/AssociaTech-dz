@@ -175,7 +175,7 @@ window.AT_MAIL = (() => {
     };
     if (routing.mode === "demo") {
       return demoRequest({ action: "notice", ...request, recipient: payload.recipient,
-        noticeType: payload.type, reportId: payload.reportId });
+        noticeType: payload.type, reportId: payload.reportId, correctionId: payload.correctionId });
     }
     if (interactive && !await ensureBridge()) return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
     if (isDriveOnly()) return { ok: false, error: "MAIL_DISABLED" };
@@ -186,7 +186,7 @@ window.AT_MAIL = (() => {
       return bridgeRequest({ action: "mail", to: payload.registeredEmail, subject: payload.subject, body: payload.body });
     }
     if (!payload.recipient) return { ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" };
-    return bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId });
+    return bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId, correctionId: payload.correctionId });
   }
 
   async function clearDeliveredRecipient(payload) {
@@ -213,7 +213,7 @@ window.AT_MAIL = (() => {
       recipient: target?.recipient,
       registeredEmail: type === "APPEAL_DECISION" ? target?.email : undefined,
       mode: options.mode,
-      reportId: options.reportId
+      reportId: options.reportId, correctionId: options.correctionId
     };
     const noticeId = U.uid("MAIL-NOTICE");
     return postNotice(payload, noticeId, true).then(async res => {
@@ -336,12 +336,13 @@ window.AT_MAIL = (() => {
     const b64 = await toB64(blob);
     const routing = bridgeConnected() ? { ok: true, mode: "registered" } : await getNoticeRouting();
     const connected = bridgeConnected() || (routing.ok && routing.mode === "demo") || (interactive && await ensureBridge());
-    const mailTo = isDriveOnly() ? "" : rec?.email || "";
+    const mailTo = isDriveOnly() || meta.storageOnly ? "" : rec?.email || "";
     const res = connected ? await bridgePost({
       type: "FILE",
       to: mailTo,
-      routeKind: rec?.routeKind,
-      recipient: rec?.recipient,
+      storageOnly: !!meta.storageOnly,
+      routeKind: meta.storageOnly ? undefined : rec?.routeKind,
+      recipient: meta.storageOnly ? undefined : rec?.recipient,
       subject: `[AssociaTech-DZ] ${meta.subject}`,
       body: `من: ${window.AT_UTILS.roleLabel(meta.fromRole, meta.wilaya)}\nإلى: ${meta.toLabel}\nالتصنيف: ${meta.category}\n${meta.note || ""}`,
       fileName: meta.name,
@@ -395,6 +396,7 @@ window.AT_MAIL = (() => {
       size: file.size,
       subject: o.subject,
       category: o.category,
+      storageOnly: o.storageOnly === true,
       note: o.note || "",
       fromUser: u.username,
       fromName: u.name,
@@ -806,6 +808,7 @@ window.AT_MAIL = (() => {
     canRetryNotices,
     usesDemoNoticeRouting,
     getNoticeRouting,
+    overviewTotals: () => callStaticBridge({ action: "overviewTotals" }),
     noticeSettings,
     disconnectBridge,
     bridgePost,
