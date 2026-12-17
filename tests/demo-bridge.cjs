@@ -14,7 +14,7 @@ const blob = (data,mime,name)=> ({data,mime,name,getBytes:()=>Buffer.from(data),
 const ctx = vm.createContext({
   console, Date, JSON,
   ContentService:{MimeType:{JSON:'json'},createTextOutput: s => ({setMimeType(){return JSON.parse(s)}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),getProperties:()=>Object.fromEntries(props),setProperties:x=>Object.entries(x).forEach(([k,v])=>props.set(k,v)),deleteProperty:k=>props.delete(k)})},
   LockService:{getScriptLock:()=>({tryLock(){if(lock)return false;lock=true;return true},releaseLock(){lock=false}})},
   CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},
   DriveApp:{getFoldersByName:()=>it([folder]),getFileById:id=>files.find(f=>f.getId()===id)},
@@ -155,3 +155,92 @@ for (let i=1;i<=18;i++) {
  if(i===8)assert.equal(q.bundle.agenda.find(x=>x.kind==='EXECUTIVE').seats,2);
 }
 console.log('PASS: 18 scoped Android demo scenarios');
+
+// One ticket for all eligible items. No external services in this suite.
+const voteCode='VT-1A2B-3C4D-5E6F-7890', otherCode='VT-1111-2222-3333-4444';
+const setupTickets=(letter,members,extra={})=>{
+  const secret=letter.repeat(32);
+  const d={...assigned,convocationRound:2,id:'DOS-'+letter,assocId:'ASSOC-'+letter,
+    agenda:['التقرير المالي','التقرير الأدبي'],members,...extra,
+    repSession:{...assigned.repSession,codeHash:crypto.createHash('sha256').update(secret).digest('hex')}};
+  records['associatech_dz_clubs/'+d.assocId]={wilaya:'04',dossiers:[d],candidates:[],appeals:[]};
+  const request={...activate,assocId:d.assocId,dossierId:d.id,sessionCode:secret};
+  return {d,request};
+};
+const roster=assigned.members.map((m,i)=>({...m,email:'receiver'+i+'@example.org'}));
+const trial=setupTickets('D',roster);
+const dg=mobile(trial.request);
+assert.equal(dg.receiptVersion,1);
+const sendTicket=(g,overrides={})=>mobile({operation:'sendVoteReceipt',mode:g.receiptMode,
+  memberId:'M-1',voteCode,deviceId:scope.deviceId,grant:g.grant,sessionId:g.bundle.sessionId,...overrides});
+const before=mail.length;
+for (const [override,err] of [
+  [{memberId:'M-2'},'REP_RECEIPT_INELIGIBLE'],[{memberId:'M-3'},'REP_RECEIPT_INELIGIBLE'],
+  [{deviceId:'another'},'REP_GRANT_EXPIRED'],[{sessionId:'other'},'REP_RECEIPT_SCOPE'],
+  [{to:'else@example.org'},'REP_RECEIPT_INVALID'],[{choices:{a:'yes'}},'REP_RECEIPT_INVALID'],
+  [{voteCode:'123'},'REP_RECEIPT_INVALID'],[{mode:'registered'},'REP_RECEIPT_SCOPE']
+])assert.equal(sendTicket(dg,override).error,err);
+mailFailure=true;
+assert.equal(sendTicket(dg).error,'REP_RECEIPT_SEND_FAILED');
+assert.equal(mail.length,before);
+mailFailure=false;
+assert.equal(sendTicket(dg).mailSent,true);
+assert.equal(sendTicket(dg).duplicate,true);
+assert.equal(sendTicket(dg,{voteCode:otherCode}).error,'REP_RECEIPT_CONFLICT');
+assert.equal(mail.length,before+1);
+assert.equal(mail.at(-1)[0],ctx.noticeRouting_().addresses.members);
+assert.match(mail.at(-1)[1],/إيصال/);
+assert.ok(mail.at(-1)[2].includes(voteCode));
+assert.doesNotMatch(mail.at(-1)[2],/Synthetic|التقرير المالي|@|نعم|M-1/);
+assert.ok(!JSON.stringify([...props]).includes(voteCode));
+const dr={...mobileReport,sessionId:dg.bundle.sessionId,attachmentRefs:[],voteItems:[{yes:1,no:0,abstain:0},{yes:0,no:1,abstain:0}]};
+const postReport=(g,r)=>mobile({operation:'submitFieldReport',deviceId:scope.deviceId,grant:g.grant,report:r});
+const row={voteCode,choices:{'A-1':'yes','A-2':'no'}};
+assert.equal(postReport(dg,dr).error,'REP_VOTE_SHEET_REQUIRED');
+for(const bad of [[{...row,memberId:'M-1'}],[{...row,email:'a@example.org'}],[{...row,choices:{'A-1':'no','A-2':'yes'}}],[row,row],[{...row,choices:{'A-1':'yes'}}]]){
+ assert.equal(postReport(dg,{...dr,voteCodesSheet:bad}).error,'REP_VOTE_SHEET_INVALID');
+}
+dr.voteCodesSheet=[row];
+const saved=postReport(dg,dr);
+assert.equal(saved.ok,true,JSON.stringify(saved));
+assert.equal(postReport(dg,dr).duplicate,true);
+const finalReport=records['associatech_dz_field_reports/'+saved.reportId];
+const ticketRows=finalReport.voteCodesSheet;
+assert.equal(ticketRows.length,1);
+assert.equal(ticketRows[0].choices['A-1'],'التقرير المالي — نعم');
+assert.equal(ticketRows[0].choices['A-2'],'التقرير الأدبي — لا');
+assert.doesNotMatch(JSON.stringify(ticketRows),/memberId|@|recordedAt|Synthetic/);
+const annex=ctx.reportPdfHtml_(finalReport,{}).split('ملحق التحقق')[1];
+assert.ok(annex.includes(voteCode)&&annex.includes('التقرير الأدبي — لا'));
+assert.doesNotMatch(annex,/Synthetic|@|M-1/);
+assert.equal(mail.length,before+1);
+const electionRows=[
+ {voteCode,choices:{'A-1-R1':['AUD-1'],'A-2-R1':['P1'],'A-3-R1':['E1','E2'],'A-3-R2':['E2']}},
+ {voteCode:otherCode,choices:{'A-1-R1':['AUD-1'],'A-2-R1':['P1'],'A-3-R1':['E1','E3'],'A-3-R2':['E2']}}
+];
+const sheets=ctx.repVoteSheet_({...eReport,voteCodesSheet:electionRows},eg.bundle,electionStored.attendanceSheet,[],electionStored.electionResults);
+assert.equal(sheets.length,2);assert.ok(sheets.every(t=>Object.keys(t.choices).length===4));
+assert.ok(sheets.every(t=>t.choices['A-3-R2'].includes('Executive B')));
+console.log('PASS: one ticket per ballot, demo routing, eligibility, retry, anonymous annex, multiple items, elections and runoff');
+props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'registered',addresses:{}}));
+const real=setupTickets('E',roster);
+assert.equal(mobile(real.request).error,'REP_MAIL_FORBIDDEN');
+const portalAuth={role:'REP',username:'testrep',credential:'x'.repeat(43)};
+const grant={role:portalAuth.role,username:portalAuth.username,entityId:scope.repId,assocId:real.d.assocId,wilaya:'04',allow:['mail'],tokenHash:ctx.bridgeDigest_(portalAuth.credential)};
+props.set('PORTAL_STATIC_BRIDGE_GRANTS',JSON.stringify([grant]));
+assert.equal(mobile({...trial.request,portalAuth}).error,'REP_MAIL_FORBIDDEN');
+const rg=mobile({...real.request,portalAuth});
+assert.equal(rg.ok,true,JSON.stringify(rg));
+assert.equal(sendTicket(rg,{portalAuth}).mailSent,true);
+assert.equal(mail.at(-1)[0],roster[0].email);
+assert.equal(sendTicket(rg,{portalAuth}).duplicate,true);
+assert.equal(sendTicket(rg).error,'REP_MAIL_FORBIDDEN');
+assert.equal(mail.length,before+2);
+real.d.members[0].email='changed@example.org';
+assert.equal(sendTicket(rg,{portalAuth}).error,'REP_RECEIPT_SCOPE');
+real.d.members[0].email='';
+assert.equal(sendTicket(mobile({...real.request,portalAuth}),{portalAuth}).error,'REP_RECEIPT_ADDRESS');
+real.d.members[0].email=real.d.members[1].email;
+assert.equal(sendTicket(mobile({...real.request,portalAuth}),{portalAuth}).error,'REP_RECEIPT_SHARED_ADDRESS');
+assert.equal(mail.length,before+2);
+console.log('PASS: registered mail grant, real-address resolution with simulated transport, missing/shared/changed address rejected');
