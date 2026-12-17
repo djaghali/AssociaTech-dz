@@ -278,7 +278,7 @@ window.AT_PAGES = (() => {
         <td>${U.esc(U.wName(x.wilaya))}</td>
         <td>${x.documentKind === "NO_QUORUM" ? "محضر عدم اكتمال النصاب" : U.esc(U.gaType(x.type))}</td>
         <td class="ltr"><b>${U.esc(x.inspectionVisa)}</b></td>
-        <td>${U.esc(x.accreditedAt)}</td>
+        <td>${U.esc(x.accreditedAt || "دون تاريخ اعتماد")}</td>
         <td>${U.esc(x.presidentName || "—")}<div class="small muted ltr">${U.esc(U.maskNin(x.presidentNin))}</div></td>
         <td>${archiveActions(x)}</td>
       </tr>`);
@@ -407,7 +407,7 @@ window.AT_PAGES = (() => {
     overview() {
       const { useNational, A, D, C, Ap, results, Arc } = getOverviewDatasets();
       if (["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"].includes(window.App.role())) {
-        return wilayaOverview(A, D, C, Ap, results, Arc);
+        return wilayaOverview(A, D, C, Ap, results, Arc.filter(r => r.inspectionVisa && r.accreditedAt));
       }
       const pendPV = results.filter(r => !r.accredited).length;
       const conflicts = P.hasPerm("conflicts.view") ? S.detectNinConflicts() : [];
