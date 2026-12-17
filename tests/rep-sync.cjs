@@ -26,7 +26,7 @@ assert.equal(cap(roster,'AGO','اقتراح برنامج',policy),2);
 assert.equal(cap(roster,'AGEx','سحب الثقة',policy),1);
 console.log('PASS: executive ballot rule per type and title, deny wins, quorum unchanged');
 window.AT_UTILS.getDeviceId=()=> 'test-device';
-vm.runInContext(fs.readFileSync('js/firebase-sync.js','utf8').replace('    getLastSyncTime,','    mergeFieldReports, mergeClubSnapshot, getLastSyncTime,'),ctx);
+vm.runInContext(fs.readFileSync('js/firebase-sync.js','utf8').replace('    getLastSyncTime,','    mergeArchiveSnapshot, mergeFieldReports, mergeClubSnapshot, getLastSyncTime,'),ctx);
 const base={id:'DOS-1',assocId:'ASS-1',wilaya:'04',repId:'REP-1',status:'APPROVED',convocationRound:2,repSession:{codeHash:'a'.repeat(64)}};
 window.state={associations:[],dossiers:[base],results:[],fieldReports:[],archive:[],candidates:[],appeals:[]};
 const snap=(x)=>({exists:()=>true,key:x.id,val:()=>x});
@@ -42,3 +42,17 @@ merge(snap({...newReport,id:'FIRST',updatedAt:'2099-01-01T00:00:00Z'}));assert.e
 window.AT_SYNC.mergeClubSnapshot(snap({id:'ASS-1',clubId:'ASS-1',club:{id:'ASS-1'},dossiers:[base],updatedAt:'2099-01-01T00:00:00Z'}));
 assert.equal(window.state.dossiers[0].status,'HELD');assert.equal(window.state.results[0].id,'FIRST');
 console.log('PASS: quorum 2/3, second round minimum 1, zero eligible blocked, stale reports ignored, archive protected, report-before-club replay');
+
+// Corrections may arrive while an offline correction is awaiting upload.
+const archiveRow={id:"ARC-ORIG",wilaya:"04",updatedAt:"2026-12-17T10:00:00Z",presentCount:10,corrections:{"COR-A":{id:"COR-A"}}};
+window.state.archive=[archiveRow];
+window.AT_SYNC.mergeArchiveSnapshot(snap({...archiveRow,corrections:{"COR-B":{id:"COR-B"}}}));
+assert.deepEqual(Object.keys(window.state.archive[0].corrections).sort(),["COR-A","COR-B"]);
+assert.equal(window.state.archive[0].presentCount,10);
+assert.equal(window.state.archive.length,1);
+window.AT_STATE.markSessionDirty({correctionId:"COR-A",audit:true});
+const dirty=window.AT_STATE.normalizeDirty(JSON.parse(JSON.stringify(window.state.sessionDirty)));
+assert.equal(dirty.correctionIds[0],"COR-A");
+assert.equal(dirty.archive,false);
+assert.equal(dirty.governance,false);
+console.log("PASS: remote and offline corrections coexist without replacing the original");

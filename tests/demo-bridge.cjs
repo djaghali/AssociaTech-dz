@@ -57,10 +57,29 @@ const report={assocId:'club-test',wilaya:'04',assocName:'جمعية التجرب
 records['associatech_dz_archive/ARC-TEST']=report;
 const reportNotice={...notice,noticeType:'PV_ACCREDITED',demoRole:'INSPECTION',recipient:{kind:'association',id:'club-test',wilaya:'04'},reportId:'ARC-TEST',noticeId:'MAIL-NOTICE-PDF-1'};
 assert.equal(demo({...reportNotice,demoRole:'DJS-BUREAU'}).error,'BRIDGE_OPERATION_FORBIDDEN');
+report.voteCodesSheet=[{voteCode:'VT-1A2B-3C4D-5E6F-7890',choices:{'A-1':'PRIVATE-CHOICE'}}];
 assert.equal(demo(reportNotice).ok,true);
+assert.equal(mail.at(-1)[3].attachments.length,1);
+assert.doesNotMatch(pdfHtml,/VT-1A2B|PRIVATE-CHOICE|ملحق التحقق/);
 assert.equal(mail.at(-1)[0],'champdetirainmlila@gmail.com'); assert.equal(mail.at(-1)[3].attachments[0].name,'PV-ARC-TEST.pdf');
 assert.match(pdfHtml,/الجهة المصدرة: المفتشية الولائية لأم البواقي/); assert.match(pdfHtml,/INS-04-TEST/);
 assert.match(pdfHtml,/خلاصة تجريبية/);
+const correctedNotice={...reportNotice,correctionId:"COR-1",noticeId:"MAIL-NOTICE-PDF-C1"};
+assert.equal(demo(correctedNotice).error,"MAIL_REPORT_NOT_FOUND");
+report.corrections={"COR-1":{id:"COR-1",originalArchiveId:"ARC-TEST",wilaya:"04",assocId:"club-test",
+  place:"المكان المصحح",reason:"خطأ مادي",issuerRole:"المفتشية",visaDate:"2026-12-17",inspectionVisa:"VISA-C1",
+  voteItems:[],presentCount:999,electionResults:[{title:"tamper"}]}};
+assert.equal(demo(correctedNotice).ok,true);
+assert.match(pdfHtml,/محضر تصحيحي/);
+for (const term of ["المكان المصحح","INS-04-TEST","VISA-C1","خطأ مادي","5 نعم"]) assert.ok(pdfHtml.includes(term),term);
+assert.doesNotMatch(pdfHtml,/999|tamper|VT-1A2B|PRIVATE-CHOICE/);
+const nMail=mail.length;
+const store=demo({...upload,storageOnly:true,demoRole:"INSPECTION",meta:{...upload.meta,id:"F-ONLY"}});
+assert.ok(store.ok && store.id && !store.mailSent && !store.mailError);
+assert.equal(mail.length,nMail);
+records.associatech_dz_clubs={a:{club:{id:"a"},dossiers:[{id:"1"},{id:"1"}]},b:{club:{id:"b"},dossiers:{a:{id:"2"},b:{id:"3",deleted:true}}},c:{club:{id:"c"},deleted:true}};
+assert.deepEqual(send({action:"overviewTotals"}),{ok:true,associations:2,assemblies:2});
+console.log("PASS: only national counts, optional Drive-only attachments, approval PDF excludes codes, corrections retain outcomes");
 assert.equal(demo({...reportNotice,reportId:'ARC-OTHER'}).error,'MAIL_REPORT_NOT_FOUND');
 props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'registered',addresses:{}}));
 assert.equal(demo(upload).error,'MAIL_MODE_CHANGED');
@@ -210,9 +229,9 @@ assert.equal(ticketRows.length,1);
 assert.equal(ticketRows[0].choices['A-1'],'التقرير المالي — نعم');
 assert.equal(ticketRows[0].choices['A-2'],'التقرير الأدبي — لا');
 assert.doesNotMatch(JSON.stringify(ticketRows),/memberId|@|recordedAt|Synthetic/);
-const annex=ctx.reportPdfHtml_(finalReport,{}).split('ملحق التحقق')[1];
-assert.ok(annex.includes(voteCode)&&annex.includes('التقرير الأدبي — لا'));
-assert.doesNotMatch(annex,/Synthetic|@|M-1/);
+const mailed=ctx.reportPdfHtml_(finalReport,{});
+assert.doesNotMatch(mailed,/ملحق التحقق|VT-1A2B|التقرير الأدبي — لا/);
+assert.ok(mailed.includes('التقرير المالي'));
 assert.equal(mail.length,before+1);
 const electionRows=[
  {voteCode,choices:{'A-1-R1':['AUD-1'],'A-2-R1':['P1'],'A-3-R1':['E1','E2'],'A-3-R2':['E2']}},
