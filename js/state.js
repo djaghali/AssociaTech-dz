@@ -125,16 +125,15 @@ function memberAttendance(r) {
     (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
 }
 function quorumSentence(r) {
-  const opened=Number(r.openingPresentCount ?? r.presentCount) || 0;
+  const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
   const paid=Number(r.totalVotingCount ?? Object.values(r.attendanceSheet||{}).filter(m=>m.paid && m.category!=="NON_VOTING").length);
-  const ratio=paid || r.totalVotingCount===0 ? " ("+opened+" من أصل "+paid+" عضوًا مسددًا)" : "";
+  const ratio=paid || r.totalVotingCount===0 ? " ("+present+" من أصل "+paid+" عضوًا مسددًا)" : "";
   if(r.documentKind==="NO_QUORUM" || r.quorumMet===false)
     return "لم يكتمل النصاب"+ratio+(r.quorumRequired ? "، إذ يتطلب انعقاد الجلسة حضور "+r.quorumRequired+" أعضاء على الأقل." : ".");
   const by=String(r.openedBy||"").trim();
   const legacy=String(r.openingNote||"").trim();
   const phrase=by ? "افتُتحت الجلسة من طرف "+by+"." : (/^افت[ُ]?تحت/.test(legacy)?legacy:"افتُتحت الجلسة.");
-  const late=Math.max(0,Number(r.presentCount||0)-opened);
-  return "وعند اكتمال النصاب"+ratio+"، "+phrase+(late?" والتحق بعد ذلك "+late+" من الأعضاء المسددين.":"");
+  return "وعند اكتمال النصاب"+ratio+"، "+phrase;
 }
 function eligibleGuest(m,d) {
   if (m.category!=="NON_VOTING") return true;

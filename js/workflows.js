@@ -819,6 +819,7 @@ window.AT_FLOWS = (() => {
         ok:"احتساب النتيجة",fields:[{id:"cast",label:"عدد الأوراق المستلمة",type:"number",required:true},{id:"blank",label:"أوراق بيضاء / ملغاة",type:"number",value:"0",required:true},...pool.map((c,k)=>({id:"c"+k,label:c.name+" — عدد الأصوات",type:"number",value:"0",required:true}))]});
       if(!v)return null;
       const next={ballotsCast:Number(v.cast),blank:Number(v.blank),candidateVotes:pool.map((c,k)=>({candidateId:c.id,votes:Number(v["c"+k])}))};
+      if(next.ballotsCast!==cap){window.UI.toast("يجب تسجيل ورقة لكل حاضر مخوّل بالتصويت.","warn");continue;}
       let evaluated;
       try{evaluated=S.evaluateBallot(item,[...rounds,next],cap);}catch(e){window.UI.toast(ballotError(e),"err");continue;}
       rounds.push(next);
@@ -886,7 +887,7 @@ window.AT_FLOWS = (() => {
           ...window.AT_CONST.INSPECTION_ATTACHMENTS.map((label,i)=>({id:"carried_"+i,label:"استلم الممثل — "+label,type:"checkbox"})),
           {id:"carriedOther",label:"وثائق أخرى استلمها الممثل",type:"textarea"},
           ...voteFields,
-          { id: "summary", label: "خلاصة تقرير الممثل", type: "textarea" }
+          { id: "summary", label: "ملاحظات الممثل (اختيارية)", type: "textarea" }
         ]
       });
       if (!v) return;
@@ -964,8 +965,8 @@ window.AT_FLOWS = (() => {
           return window.UI.toast(`عدد الأصوات غير صالح للبند: ${vote.title}.`, "err");
         }
         const cast = vote.yes + vote.no;
-        if (cast < 1 || cast + vote.abstain > vote.eligibleVoterCount) {
-          return window.UI.toast(`أدخل نتائج صحيحة لبند «${vote.title}»: الأصوات لا تتجاوز المؤهلين لهذا البند (${vote.eligibleVoterCount}) ويجب تسجيل صوت واحد على الأقل. إذا لم يوجد مؤهلون، يحال البند إلى الجهة المختصة دون نتيجة مصطنعة.`, "err");
+        if (vote.eligibleVoterCount < 1 || cast + vote.abstain !== vote.eligibleVoterCount) {
+          return window.UI.toast(`أدخل نتائج صحيحة لبند «${vote.title}»: يجب أن يساوي مجموع الأصوات بما فيها الامتناع عدد المؤهلين لهذا البند (${vote.eligibleVoterCount}). إذا لم يوجد مؤهلون، يحال البند إلى الجهة المختصة دون نتيجة مصطنعة.`, "err");
         }
         if (vote.yes * 2 <= cast) rejectedItems.push(vote);
         if (vote.no > vote.yes) voteDefect = voteDefect || vote.title;

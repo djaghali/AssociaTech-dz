@@ -647,7 +647,7 @@ window.AT_PAGES = (() => {
           </td>
           <td>${r.documentKind === "NO_QUORUM" ? "محضر عدم اكتمال النصاب" : U.esc(U.gaType(r.type))}</td>
           <td>${U.esc(r.place || "—")}</td>
-          <td>${U.esc(r.openingPresentCount ?? r.presentCount ?? "—")} / ${U.esc(r.quorumRequired ?? "—")}</td>
+          <td>${U.esc(r.presentCount ?? r.openingPresentCount ?? "—")} / ${U.esc(r.quorumRequired ?? "—")}</td>
           <td>${ageLocked ? U.badge("طعن معلّق", "danger") : U.badge(r.documentKind === "NO_QUORUM" ? "محضر عدم نصاب" : "بانتظار التدقيق", "warn")}</td>
           <td><div class="row-actions">
             ${canAcc ? `<button type="button" class="btn btn-sm btn-primary" onclick="AT_FLOWS.openInspectionWorkbench('${U.esc(r.id)}')"><i class="fas fa-clipboard-check"></i> ${r.documentKind === "NO_QUORUM" ? "تدقيق محضر عدم النصاب" : "تدقيق واعتماد"}</button>` : U.badge("بانتظار المفتشية", "gray")}
