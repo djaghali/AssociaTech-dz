@@ -20,7 +20,7 @@ const u=window.AT_UTILS;
   assert.deepEqual(numbers,["0025/2026/04/INS","0026/2026/04/INS","0025/2026/04/INS","0001/2026/05/INS","0001/2027/04/INS"]);
   assert.equal(await u.reserveNumber("ag",{id:"X",wilaya:"04"},{accreditation:"04/0025"},"2026-01-01"),"AG/04/0025/2026/001");
   assert.equal(u.periodText({heldAt:"2026-03-30",fiscalYear:"2025",fiscalPeriod:"H2"}),"للسداسي الثاني لسنة 2025");
-  assert.match(u.quorumSentence({totalVotingCount:15,quorumRequired:10,openingPresentCount:10,presentCount:11}),/النصاب \(10 من أصل 15.*بعد ذلك 1 من/);
+  assert.match(u.quorumSentence({totalVotingCount:15,quorumRequired:10,openingPresentCount:10,presentCount:11}),/النصاب \(11 من أصل 15/);
   const v={title:"مبلغ الاشتراك السنوي",yes:3,no:3,proposedFee:"100",executiveAllowed:false};
   assert.match(u.voteSentence(v,{}),/100 دج.*لم تتحقق الأغلبية/);
   assert.match(u.sharedExclusion({execPresentCount:5,voteItems:[v,{title:"آخر",executiveAllowed:true}]}),/استُثني 5.*«مبلغ الاشتراك السنوي»/);

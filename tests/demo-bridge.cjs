@@ -201,6 +201,8 @@ const limitedReport={sessionId:sg.bundle.sessionId,rulesVersion:sg.bundle.rulesV
   voteItems:[{yes:0,no:1,abstain:0,proposedFee:"100"}]};
 for(const memberId of ["M-2","M-4"])assert.equal(submitLimited({...limitedReport,attendanceSheet:[...limitedReport.attendanceSheet,{memberId,signed:true}]}).error,"REP_ATTENDANCE_FORBIDDEN");
 assert.equal(submitLimited({...limitedReport,reportCode:"unknown"}).error,"REP_REPORT_INVALID");
+assert.equal(submitLimited({...limitedReport,sessionConfirmed:false}).error,"REP_REPORT_NOT_FINAL");
+assert.equal(submitLimited({...limitedReport,votingClosed:false}).error,"REP_REPORT_NOT_FINAL");
 const ack=submitLimited(limitedReport);
 assert.equal(ack.ok,true,JSON.stringify(ack));
 assert.equal(ack.reportCode,sg.bundle.reportCode);
@@ -217,6 +219,29 @@ assert.doesNotMatch(refusedHtml,/الجهة المصدرة|الاشتراك ال
 assert.equal(ctx.canAttend(guest,{attachments:[{id:"PROOF",category:"إثبات الصفة"}]},{}),true);
 assert.equal(ctx.canAttend(roster[1],{allowUnpaidAttendance:true},{allowUnpaidAttendance:false}),false);
 console.log("PASS: admission, report code, semester, rejected subscription, separate paper file and PDF");
+// 9 paid attendees + one late paid attendee meet the 10/15 threshold.
+const late=setupTickets("B",Array.from({length:19},(_,i)=>({name:"Test "+i,paid:i<15,category:i<5?"EXECUTIVE":"GENERAL"})),
+  {convocationRound:1,agenda:["تقرير تجريبي"]});
+late.d.repSession.round=1;
+const lg=mobile(late.request);
+assert.equal(lg.ok,true,JSON.stringify(lg));
+assert.equal(lg.bundle.sessionFlow.closeVoting,"LAST_ELIGIBLE_BALLOT");
+const lateReport={sessionId:lg.bundle.sessionId,rulesVersion:lg.bundle.rulesVersion,convocationRound:1,
+  documentKind:"PV",votingClosed:true,sessionConfirmed:true,votingClosedAt:"2026-12-18T12:30:00Z",
+  attendanceSheet:Array.from({length:10},(_,i)=>({memberId:"M-"+(i+1),signed:true,lateArrival:i===9,arrivedAt:i===9?"2026-12-18T12:20:00Z":"2026-12-18T11:00:00Z"})),
+  voteItems:[{yes:4,no:0,abstain:1}]};
+const finalSubmit=patch=>mobile({operation:"submitFieldReport",deviceId:scope.deviceId,grant:lg.grant,report:{...lateReport,...patch}});
+assert.equal(finalSubmit({voteItems:[{yes:4,no:0,abstain:0}]}).error,"REP_VOTES_INVALID");
+assert.equal(finalSubmit({votingClosedAt:"2026-12-18T12:19:59Z"}).error,"REP_ATTENDANCE_INVALID");
+assert.equal(finalSubmit({documentKind:"NO_QUORUM",reason:"test",voteItems:[]}).error,"REP_QUORUM_INVALID");
+const done=finalSubmit({});assert.equal(done.ok,true,JSON.stringify(done));
+const snapshot=records["associatech_dz_field_reports/"+done.reportId];
+assert.equal(snapshot.presentCount,10);assert.equal(snapshot.openingPresentCount,9);
+assert.equal(snapshot.quorumMet,true);assert.equal(snapshot.summary,"");assert.equal(snapshot.votingClosed,true);
+assert.match(ctx.reportPdfHtml_(snapshot,{}),/10 من أصل 15/);
+assert.equal(finalSubmit({}).duplicate,true);
+assert.equal(finalSubmit({voteItems:[{yes:5,no:0,abstain:0}]}).error,"REP_REPORT_CONFLICT");
+console.log("PASS: late 10th attendee, final quorum, incomplete ballots, optional notes, immutable final delivery");
 const trial=setupTickets('D',roster);
 const dg=mobile(trial.request);
 assert.equal(dg.receiptVersion,1);
