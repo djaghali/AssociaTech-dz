@@ -1,0 +1,35 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs"), vm = require("node:vm");
+const {webcrypto:crypto}=require("node:crypto");
+const data=new Map();
+const fb={ref:(_,path)=>path,runTransaction:async(path,fn)=>{
+  data.set(path,fn(data.get(path)));
+  return {committed:true,snapshot:{val:()=>data.get(path)}};
+}};
+const window={state:{archive:[],results:[],dossiers:[]},FB:fb};
+const ctx=vm.createContext({window,crypto,TextEncoder,console,Date,setTimeout,clearTimeout});
+const client=fs.readFileSync("js/state.js","utf8"), server=fs.readFileSync("apps-script/Code.gs","utf8");
+const shared=s=>s.split("// Minutes formatting shared")[1].split("// End shared minutes formatting.")[0];
+assert.equal(shared(client),shared(server));
+vm.runInContext(client,ctx);
+const u=window.AT_UTILS;
+(async()=>{
+  window.state={archive:[{inspectionVisa:"INS-04-2025-111"},{inspectionVisa:"0024/2026/04/INS"}]};
+  const issue=(id,w="04",year="2026")=>u.reserveNumber("pv",{id,wilaya:w},{},year+"-12-01");
+  const numbers=await Promise.all([issue("X"),issue("Y"),issue("X"),issue("Z","05"),issue("P","04","2027")]);
+  assert.deepEqual(numbers,["0025/2026/04/INS","0026/2026/04/INS","0025/2026/04/INS","0001/2026/05/INS","0001/2027/04/INS"]);
+  assert.equal(await u.reserveNumber("ag",{id:"X",wilaya:"04"},{accreditation:"04/0025"},"2026-01-01"),"AG/04/0025/2026/001");
+  assert.equal(u.periodText({heldAt:"2026-03-30",fiscalYear:"2025",fiscalPeriod:"H2"}),"للسداسي الثاني لسنة 2025");
+  assert.match(u.quorumSentence({totalVotingCount:15,quorumRequired:10,openingPresentCount:10,presentCount:11}),/النصاب \(11 من أصل 15/);
+  const v={title:"مبلغ الاشتراك السنوي",yes:3,no:3,proposedFee:"100",executiveAllowed:false};
+  assert.match(u.voteSentence(v,{}),/100 دج.*لم تتحقق الأغلبية/);
+  assert.match(u.sharedExclusion({execPresentCount:5,voteItems:[v,{title:"آخر",executiveAllowed:true}]}),/استُثني 5.*«مبلغ الاشتراك السنوي»/);
+  assert.equal(u.meetingDay("2026-03-30"),"الاثنين الموافق 30/03/2026");
+  assert.match(u.memberAttendance({totalMemberCount:19,totalVotingCount:15,presentCount:10,presentUnpaidCount:4,presentNonVotingCount:1}),/بحضور 14 من أصل 19.*منهم 4 غير مسددين/);
+  assert.doesNotMatch(u.quorumSentence({documentKind:"NO_QUORUM",openedBy:"X",presentCount:5,totalVotingCount:15}),/افتُتحت|X/);
+  assert.doesNotMatch(u.voteSentence({...v,no:0,eligibleVoterCount:5},{}),/بالإجماع/);
+  assert.match(u.voteSentence({...v,no:0,eligibleVoterCount:3},{}),/بالإجماع/);
+  fb.runTransaction=async()=>{throw Error("network")};
+  await assert.rejects(issue("N"),/network/);
+  console.log("PASS: annual wilaya sequences, retry, period, mixed voting policy, tie, partial turnout, shared renderer");
+})().catch(e=>{console.error(e);process.exitCode=1;});

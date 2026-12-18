@@ -129,5 +129,99 @@ with sync_playwright() as pw:
     assert all(x.get('storageOnly') and not x.get('routeKind') and not x.get('to') for x in requests if x.get('operation')=='upload')
     assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
     print('PASS: gateway, six roles, overview, appeal lock, no files, file categories, no-quorum, two corrections, approval/print/annex, mocked transport',len(requests))
+    # New request -> bureau -> representative -> inspector -> administrative archive
+    ev("""() => {
+      goAs('DJS-BUREAU');
+      const serials={};
+      FB.runTransaction=async (ref,apply)=>{const result=apply(serials[ref]);serials[ref]=result;return {committed:true,snapshot:{val:()=>result}}};
+      FB.ref=(db,path)=>path;
+      window.testClub=localRows('associations')[0];
+      testClub.name="النادي الرياضي الهاوي بسوق نعمان — نموذج تجريبي";
+      testClub.accreditation="04/0025";
+      window.roster=Array.from({length:19},(_,i)=>({name:i===0?'رئيس النادي التجريبي':'عضو '+i,nin:String(80000+i),category:i<5?'EXECUTIVE':'GENERAL',position:i===0?'رئيس الجمعية':'عضو',paid:i<15}));
+      state.dossiers.push({id:"OLDER",assocId:testClub.id,wilaya:'04',members:roster,status:'ARCHIVED'});
+      AT_FLOWS.requestGA()
+    }""")
+    submit='#modalBody form button[type=submit]'
+    page.select_option('#f_a',ev("testClub.id"))
+    page.fill('#f_year','2025')
+    page.select_option('#f_period','H2')
+    page.fill('#f_d','2026-03-30')
+    page.fill('#f_p','سوق نعمان')
+    page.set_input_files('#f_f',dummy)
+    page.fill('#f_ag','قبول عضو جديد')
+    page.click(submit)
+    page.wait_for_function('state.dossiers.at(-1).fiscalPeriod==="H2"')
+    ev("window.req=state.dossiers.at(-1);AT_FLOWS.viewDossier(req.id)")
+    page.get_by_text("إضافة حاضر وإثبات صفته",exact=True).click()
+    assert page.input_value('#f_cat')=="NON_VOTING"
+    page.fill('#f_n','الطبيب')
+    page.fill('#f_nin','888888')
+    page.select_option('#f_cat','NON_VOTING')
+    page.fill('#f_p','طبيب')
+    page.fill('#f_r','صفة رسمية')
+    page.click(submit)
+    assert page.is_visible('#f_proof') and ev("req.members.length===19")
+    page.set_input_files('#f_proof',dummy)
+    page.click(submit)
+    page.wait_for_function("req.members.length===20")
+    assert ev('req.members[19].proofFileId && req.agenda.length===5 && req.assemblyNumber.startsWith("AG/04/")')
+    ev('UI.closeModal();void AT_FLOWS.approveGA(req.id)')
+    assert page.is_checked('#f_allowUnpaid')
+    page.check('#f_review_0')
+    page.uncheck('#f_allowUnpaid')
+    page.click(submit)
+    page.wait_for_function("req.status==='APPROVED'")
+    ev('void AT_FLOWS.completeSession(req.id)')
+    assert page.is_disabled('#f_attendee_15') and not page.is_disabled('#f_attendee_19')
+    for i in [*range(10),19]:page.check(f'#f_attendee_{i}')
+    for i in range(5):page.fill(f'#f_vote_yes_{i}','5')
+    page.fill('#f_vote_yes_2','4')
+    page.fill('#f_vote_abstain_2','1')
+    page.fill('#f_fee_3','100')
+    page.fill('#f_openedBy','السيد أمين منصوري، الأمين العام')
+    page.fill('#f_endTime','12:00')
+    page.check('#f_carried_0')
+    page.fill('#f_summary','معلومة داخلية تخص الممثل')
+    page.click(submit)
+    page.wait_for_function("req.status==='HELD'")
+    ev("goAs('INSPECTION');window.newReport=state.results.at(-1);AT_FLOWS.openInspectionWorkbench(newReport.id)")
+    assert ev("newReport.totalVotingCount===15 && newReport.presentCount===10 && newReport.quorumRequired===10 && newReport.presentNonVotingCount===1 && newReport.voteItems[0].eligibleVoterCount===5")
+    page.check('.insp-reviewed >> nth=1')
+    page.fill('#inspOtherDocs','عقد رسمي')
+    page.click('#inspSubmitBtn')
+    page.wait_for_function("newReport.accredited && !document.querySelector('#modal.open')")
+    ev('window.newArc=state.archive.find(a=>a.pvId===newReport.id); AT_FLOWS.viewPV(newArc.id)')
+    assert ev(r'/^\d{4}\/\d{4}\/04\/INS$/.test(newArc.inspectionVisa) && newArc.qrPayload===AT_UTILS.buildPvQrText(newArc) && newArc.qrPayload.split("\n").length===8')
+    assert ev('newArc.checkedDocs.length===2 && newArc.carriedDocs.length===1 && newArc.requestAttachments.length===2 && newArc.bureauReviewedDocs.length===1')
+    assert page.locator('[data-pv-sec=doc] .pv-qr-box svg').count()==1
+    assert ev('newArc.qrImage.startsWith("data:image/gif;base64,")')
+    if os.getenv("QR_READER"):
+        page.add_script_tag(path=os.environ["QR_READER"])
+        assert ev("""async () => {
+          const img=new Image();img.src=newArc.qrImage;await img.decode();
+          const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+          const c=canvas.getContext('2d');c.drawImage(img,0,0);
+          return jsQR(c.getImageData(0,0,img.width,img.height).data,img.width,img.height)?.data===newArc.qrPayload
+        }""")
+        print('PASS: actual QR bitmap decoded, all UTF-8 lines agree')
+    page.emulate_media(media="print")
+    assert not page.is_visible("#toastContainer") and not page.is_visible("#modal .tabs")
+    if os.getenv("TEST_PDF"):
+        ev('AT_FLOWS.printPV("doc")')
+        page.pdf(path=os.environ['TEST_PDF'],format='A4')
+        ev('window.dispatchEvent(new Event("afterprint"))')
+    page.emulate_media(media="screen")
+    doc=page.inner_text('[data-pv-sec=doc]')
+    assert "حضر عند الافتتاح" not in doc and doc.index("ملاحظة:")>doc.index("تاريخ الاعتماد")
+    for t in ['الاثنين الموافق 30/03/2026','بحضور 10 من أصل 19','منهم 4 غير مسددين','(10 من أصل 15 عضوًا مسددًا)','من طرف السيد أمين منصوري','للسداسي الثاني لسنة 2025' ,'الجمهورية الجزائرية','100 دج','بالإجماع','بالأغلبية','من أصل 15','المخوّلين بالتصويت 5',ev("newArc.inspectionVisa")]:assert t in doc,(t,doc)
+    for t in ['الجهة المصدرة','الاشتراك السنوي المحدد','عقد رسمي','proof.txt','معلومة داخلية']:assert t not in doc
+    ev('UI.closeModal();AT_FLOWS.viewArchiveFiles(newArc.id)')
+    assert 'عقد رسمي' in page.inner_text('#modalBody') and 'معلومة داخلية' in page.inner_text('#modalBody')
+    ev("UI.closeModal();App.go('archive')")
+    page.fill('#arcq',ev('newArc.inspectionVisa'))
+    page.wait_for_function("document.querySelectorAll('#archiveTableRegion tbody tr').length===1")
+    assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
+    print('PASS: request, half-year, guest proof, bureau review, 19/15/10/5, fee, archive, QR text, visa search')
     assert not errors,errors
     browser.close()
