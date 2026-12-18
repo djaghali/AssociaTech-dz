@@ -111,6 +111,10 @@ window.UI = (() => {
   function closeModal() {
     const modal = U?.$("modal");
     if (!modal) return;
+    for(const field of formFields || []){
+      const input=field.privateInput && U.$("f_"+field.id);
+      if(input)input.value="";
+    }
     modal.classList.remove("open");
     modal.setAttribute("aria-hidden", "true");
     if (formResolve) {
@@ -139,8 +143,9 @@ window.UI = (() => {
         if (f.type === "checkbox") {
           return `<label class="doc-check-item"><input type="checkbox" ${f.disabled ? "disabled" : ""} id="f_${U.esc(f.id)}" ${f.value ? "checked" : ""}><span>${U.esc(f.checkLabel || f.label)}</span></label>`;
         }
+        const privacy=f.privateInput ? 'autocomplete="off"' : "";
         const fieldType = f.type || (/nin/i.test(f.id) ? "password" : "text");
-        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
+        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${privacy} ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
       };
 
       const bodyHtml = `

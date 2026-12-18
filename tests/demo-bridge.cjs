@@ -25,7 +25,7 @@ const ctx = vm.createContext({
     if(opt.method==='delete') delete records[path];
     return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(records[path]||null),getAllHeaders:()=>({ETag:'mock-etag'})};
   }},
-  Utilities:{newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
+  Utilities:{computeHmacSha256Signature:(s,key)=>Array.from(crypto.createHmac("sha256",key).update(s).digest()),newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
 });
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
 const send = (p) => ctx.doPost({postData:{contents:JSON.stringify(p)}});
@@ -64,6 +64,31 @@ assert.doesNotMatch(pdfHtml,/VT-1A2B|PRIVATE-CHOICE|ملحق التحقق/);
 assert.equal(mail.at(-1)[0],'champdetirainmlila@gmail.com'); assert.equal(mail.at(-1)[3].attachments[0].name,'PV-ARC-TEST.pdf');
 assert.doesNotMatch(pdfHtml,/الجهة المصدرة|الاشتراك السنوي المحدد/); assert.match(pdfHtml,/مديرية الشباب والرياضة/); assert.match(pdfHtml,/INS-04-TEST/);
 assert.match(pdfHtml,/خلاصة تجريبية/);
+const pdfClub=records['associatech_dz_clubs/club-test'];
+const repAddress={id:'R-04',wilaya:'04',status:'APPROVED',email:'rep@example.invalid'};
+const repPath='associatech_dz_governance/wilaya_04/representatives';
+records[repPath]=[repAddress,{...repAddress,id:"R-05"}];
+Object.assign(report,{repId:'R-04',dossierId:'D-04',documentKind:'PV'});
+pdfClub.dossiers=[{id:'D-04',repId:'R-04',wilaya:'04',assocId:'club-test',approvedArchiveId:'ARC-TEST'}];
+const rp={...reportNotice,noticeId:'MAIL-NOTICE-PDF-REP',recipient:{kind:'representative',id:'R-04',assocId:'club-test',wilaya:'04'}};
+const countPDF=mail.length;
+assert.equal(demo({...rp,demoRole:'DJS-BUREAU'}).ok,false);
+assert.equal(demo({...rp,recipient:{...rp.recipient,id:'R-05'}}).ok,false);
+pdfClub.dossiers[0].repId='R-05';assert.equal(demo(rp).ok,false);
+pdfClub.dossiers[0].repId='R-04';assert.equal(mail.length,countPDF);
+mailFailure=true;assert.equal(demo(rp).ok,false);mailFailure=false;
+assert.equal(demo(rp).ok,true);assert.equal(demo(rp).ok,true);assert.equal(mail.length,countPDF+1);
+assert.equal(mail.at(-1)[0],ctx.noticeRouting_().addresses.representative);
+assert.equal(mail.at(-1)[3].attachments.length,1);
+assert.doesNotMatch(pdfHtml,/VT-1A2B|PRIVATE-CHOICE|ملحق التحقق/);
+assert.match(pdfHtml,/ABC-04/);
+const oldRoutes=props.get('PORTAL_NOTICE_ROUTING');
+props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:"registered",addresses:{}}));
+assert.equal(ctx.sendRoutedNotice_({...rp,mode:"registered",noticeId:"MAIL-NOTICE-PDF-REG"},{role:"INSPECTION",wilaya:"04"}).ok,true);
+assert.equal(mail.at(-1)[0],repAddress.email);
+if(oldRoutes)props.set('PORTAL_NOTICE_ROUTING',oldRoutes);else props.delete('PORTAL_NOTICE_ROUTING');
+delete records[repPath];
+console.log('PASS: separate approved PDFs, assigned REP only, no annex, demo and registered mode, retry');
 const correctedNotice={...reportNotice,correctionId:"COR-1",noticeId:"MAIL-NOTICE-PDF-C1"};
 assert.equal(demo(correctedNotice).error,"MAIL_REPORT_NOT_FOUND");
 report.corrections={"COR-1":{id:"COR-1",originalArchiveId:"ARC-TEST",wilaya:"04",assocId:"club-test",
@@ -101,10 +126,50 @@ const scope={assocId:'club-rep',dossierId:'DOS-REP',repId:'REP-TEST',wilaya:'04'
 const assigned={id:scope.dossierId,assocId:scope.assocId,repId:scope.repId,wilaya:'04',status:'APPROVED',type:'AGO',convocationRound:2,submittedAt:'2026-12-16',time:'16:00',place:'test',assocName:'test',agenda:['agenda'],members:[{name:'Synthetic 1',paid:true,category:'GENERAL'},{name:'Synthetic 2',paid:false,category:'GENERAL'},{name:'Synthetic 3',paid:true,category:'EXECUTIVE'}],repSession:{codeHash:hash,round:2,repId:scope.repId,expiresAt:'2099-12-31T23:59:59Z'}};
 records['associatech_dz_clubs/club-rep']={wilaya:'04',dossiers:[assigned],candidates:[],appeals:[]};
 records['associatech_dz_governance/wilaya_04']={representatives:[{id:scope.repId,wilaya:'04',status:'APPROVED',accessCode:'REP-SYNTHETIC'}]};
+props.set("MEMBER_LABEL_ROOT_V2","synthetic-private-test-root");
+const labelAuth={action:"memberLabelKey",role:"CLUB",wilaya:"04",assocId:"club-test",code:"club-test-only"};
+pdfClub.club.accessCode=labelAuth.code;
+assert.equal(send({...labelAuth,code:"other"}).ok,false);
+assert.equal(send({...labelAuth,wilaya:"16"}).ok,false);
+assert.equal(send({...labelAuth,role:"REP"}).ok,false);
+assert.equal(send(labelAuth).ok,true);
+assert.equal(Buffer.from(send(labelAuth).key,"base64").length,32);
 const mobile=p=>send({action:'repMobile',demoKey:'ATDZ-PAGES-DEMO-V1',...p});
 const activate={operation:'activateSession',...scope,sessionCode:code,repCode:'REP-SYNTHETIC'};
 assert.equal(mobile({...activate,sessionCode:'B'.repeat(32)}).error,'REP_CODE_INVALID');
+// Independent mobile-equivalent derivation with synthetic inputs.
+assert.equal(ctx.doGet().identityMatchVersion,2);
+const fixture={"box":{"v":2,"mode":"FULL","salt":"AQEBAQEBAQEBAQEBAQEBAQ==","iv":"AgICAgICAgICAgIC","data":"c6gXCQ2NtutvlENEr6sAEzmiCiXHajmkr8na+njqyQjB+wGTNNGcHeDgsInGOJ9Uz0GFL5M7NKFn5qDzaRocx6kcWOaXPXyZxxM0SWELSRGrkcTm7oP/dcVU/ovX/DPPrg=="},"tag":"dac2e224cd804640d6c1a28f86c2f4cf91a6479331d0ccdd7a4346000027549d","ref":"88b7493c6bf934fd3955d07698e8224eccc43e24dbb855dd8ef5b8350a168004"};
+const card={nin:"000xxxxxxxx001",ninTag:fixture.tag,identityBox:fixture.box};
+const rowFor=m=>ctx.repIdentityRows_([m])[0];
+assert.equal(rowFor({...card,identityBox:null}),null);
+assert.equal(rowFor({...card,identityBox:{...fixture.box,iv:"short"}}),null);
+assert.equal(rowFor({...card,birthDate:"2000-02-29"}),null);
+assert.ok(ctx.repIdentityRows_([card,{nin:'000000000000000001'}]).every(x=>x===null));
+Object.assign(assigned.members[0],card,{photo:'not-for-mobile',faceTemplate:'not-for-mobile'});
+assigned.members[1].nin='000000000000000002';
 const granted=mobile(activate); assert.equal(granted.ok,true); assert.equal(granted.bundle.rules.secondRoundMinPaidPresent,1);
+const idRows=granted.bundle.members.map(m=>m.identityMatch);
+assert.equal(granted.bundle.identityMatchVersion,2);
+assert.deepEqual(idRows.map(m=>m.mode),['FULL','NIN','UNAVAILABLE']);
+const mobileRef=(mode,n)=>crypto.createHmac('sha256',granted.grant).update('ATDZ-MATCH2|'+granted.bundle.sessionId+'|'+mode+'|'+crypto.createHash('sha256').update('ATDZ-NIN2|'+n).digest('hex')).digest('hex');
+assert.equal(idRows[0].ref,mobileRef('FULL','000000000000000001'));
+assert.equal(idRows[1].ref,mobileRef('NIN',assigned.members[1].nin));
+const openBox=(n,c,b,box=idRows[0].box)=>{
+ const k=crypto.pbkdf2Sync('ATDZ-ID2|'+n+'|'+c+'|'+b,Buffer.from(box.salt,'base64'),210000,32,'sha256');
+ const dec=crypto.createDecipheriv('aes-256-gcm',k,Buffer.from(box.iv,'base64'));
+ const bytes=Buffer.from(box.data,'base64');
+ dec.setAAD(Buffer.from('ATDZ-BOX2|FULL|'+fixture.tag));dec.setAuthTag(bytes.subarray(-16));
+ return JSON.parse(Buffer.concat([dec.update(bytes.subarray(0,-16)),dec.final()]).toString());
+};
+const readings=['000000000000000001','AB001234','2000-02-29'];
+assert.deepEqual(openBox(...readings),[...readings,'2030-12-31','عضو اختبار']);
+for(let i=0;i<3;i++){ const bad=[...readings];bad[i]+='1';assert.throws(()=>openBox(...bad)); }
+assert.throws(()=>openBox(...readings,{...fixture.box,data:"a"+fixture.box.data.slice(1)}));
+assert.notEqual(ctx.repIdentityRef_(rowFor(card),'RS-OTHER',granted.grant).ref,idRows[0].ref);
+assert.notEqual(ctx.repIdentityRef_(rowFor(card),granted.bundle.sessionId,'b'.repeat(64)).ref,idRows[0].ref);
+assert.doesNotMatch(JSON.stringify(granted.bundle),/000000000000000001|not-for-mobile|identityDigest|faceTemplate|cardNumber|birthDate/);
+assert.equal(mobile(activate).bundle.members[0].identityMatch.ref,idRows[0].ref);
 assert.equal(mobile({...activate,deviceId:'DEVICE-2'}).error,'REP_DEVICE_BOUND');
 assert.equal(granted.bundle.agenda[0].executiveAllowed,false);
 for(const type of ['AGO','AGEx']) {
@@ -135,6 +200,12 @@ mobileReport.attendanceSheet.push({memberId:'M-1',signed:true});
 mobileReport.attendanceSheet.push({memberId:'M-3',signed:true});
 assert.equal(req('submitFieldReport',{report:{...mobileReport,voteItems:[{yes:2,no:0,abstain:0}]}}).error,'REP_VOTES_INVALID');
 mobileReport.attachmentRefs=[{fileId:up.fileId,driveId:up.driveId}];
+for(const key of ['photo','nin','faceTemplate','identityMatch','cardImage','birthDate'])
+  assert.equal(req('submitFieldReport',{report:{...mobileReport,[key]:'reject'}}).error,'REP_REPORT_INVALID');
+assigned.members[0].identityBox={...fixture.box,data:'a'+fixture.box.data.slice(1)};
+assert.equal(req('submitFieldReport',{report:mobileReport}).error,'REP_SESSION_CHANGED');
+assigned.members[0].identityBox=fixture.box;
+console.log('PASS: offline identity vectors, binding, partial/duplicate data, no biometrics or ID in report');
 const receipt=req('submitFieldReport',{report:mobileReport});assert.equal(receipt.ok,true);
 assert.equal(req('submitFieldReport',{report:mobileReport}).duplicate,true);
 assert.equal(req('submitFieldReport',{report:{...mobileReport,summary:'different'}}).error,'REP_REPORT_CONFLICT');

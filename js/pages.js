@@ -496,7 +496,7 @@ window.AT_PAGES = (() => {
         }
         return `<tr>
           <td><b>${U.esc(m.name)}</b></td>
-          <td class="ltr">${U.esc(U.maskNin(m.nin))}</td>
+          <td class="ltr">${U.esc(window.AT_FLOWS.maskMemberNin(m.nin))}</td>
           <td>${U.esc(m.position)} ${U.badge(catMeta.label.split("(")[0].trim(), catMeta.badgeClass)}</td>
           <td>${paidCell}</td>
           <td>${P.hasPerm("members.remove") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(d.id)}',${i})">شطب مسبب</button>` : ""}</td>
@@ -511,7 +511,7 @@ window.AT_PAGES = (() => {
             </div>
             <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>
           </div>`
-        + `<div class="panel">${window.UI.table(["الاسم", "رقم التعريف (NIN)", "الصفة والفئة", "الاشتراك والتصويت", "إجراء"], rows, "لا يوجد أعضاء مسجلون بعد.")}</div>`;
+        + `<div class="panel">${window.UI.table(["الاسم", "رقم التعريف الوطني", "الصفة والفئة", "الاشتراك والتصويت", "إجراء"], rows, "لا يوجد أعضاء مسجلون بعد.")}</div>`;
     },
 
     assemblies() {

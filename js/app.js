@@ -264,6 +264,7 @@ window.App = (() => {
     }
     window.AT_SYNC?.stopListeners?.();
     window.AT_MAIL?.disconnectBridge?.();
+    void window.AT_FLOWS?.restoreMemberNames?.(true);
     window.currentUser = null;
     sessionStorage.removeItem(window.AT_CONFIG.sessionKey);
     toggleSidebar(false);

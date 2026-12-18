@@ -25,7 +25,7 @@ window.AT_DRIVE_SYNC = (() => {
     if (!openOwnerConsole()) return;
     const settings = window.AT_PERMS.withoutBridgeSecrets(window.state.settings);
     const snapshot = { ...window.state, settings };
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(snapshot, function(k,v){return k==="name"&&this.labelBox?"عضو":v;}, 2)], { type: "application/json" });
     const link = document.createElement("a");
     const objectUrl = URL.createObjectURL(blob);
     link.href = objectUrl;
