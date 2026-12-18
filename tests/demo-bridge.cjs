@@ -25,7 +25,7 @@ const ctx = vm.createContext({
     if(opt.method==='delete') delete records[path];
     return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(records[path]||null),getAllHeaders:()=>({ETag:'mock-etag'})};
   }},
-  Utilities:{newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
+  Utilities:{computeHmacSha256Signature:(s,key)=>Array.from(crypto.createHmac("sha256",key).update(s).digest()),newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
 });
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
 const send = (p) => ctx.doPost({postData:{contents:JSON.stringify(p)}});
@@ -104,7 +104,33 @@ records['associatech_dz_governance/wilaya_04']={representatives:[{id:scope.repId
 const mobile=p=>send({action:'repMobile',demoKey:'ATDZ-PAGES-DEMO-V1',...p});
 const activate={operation:'activateSession',...scope,sessionCode:code,repCode:'REP-SYNTHETIC'};
 assert.equal(mobile({...activate,sessionCode:'B'.repeat(32)}).error,'REP_CODE_INVALID');
+// Independent mobile-equivalent derivation with synthetic inputs.
+assert.equal(ctx.doGet().identityMatchVersion,1);
+const card={nin:'000000000000000001',cardNumber:'ab-001234',birthDate:'29/02/2000'};
+const identityDigest=crypto.createHash('sha256').update('ATDZ-ID1|000000000000000001|AB001234|2000-02-29').digest('hex');
+const rowFor=m=>ctx.repIdentityRows_([m])[0];
+assert.equal(rowFor(card).digest,identityDigest);
+assert.equal(rowFor({...card,cardNumber:'AB٠٠١٢٣٤'}).digest,identityDigest);
+assert.equal(rowFor({...card,birthDate:'2001-02-29'}),null);
+assert.equal(rowFor({...card,cardNumber:''}),null);
+assert.equal(rowFor({...card,nin:1}),null);
+assert.equal(rowFor({...card,identityDigest:'0'.repeat(64)}),null);
+assert.ok(ctx.repIdentityRows_([card,card]).every(x=>x===null));
+Object.assign(assigned.members[0],{nin:card.nin,identityDigest,photo:'not-for-mobile',faceTemplate:'not-for-mobile'});
+assigned.members[1].nin='000000000000000002';
 const granted=mobile(activate); assert.equal(granted.ok,true); assert.equal(granted.bundle.rules.secondRoundMinPaidPresent,1);
+const idRows=granted.bundle.members.map(m=>m.identityMatch);
+assert.equal(granted.bundle.identityMatchVersion,1);
+assert.deepEqual(idRows.map(m=>m.mode),['FULL','NIN','UNAVAILABLE']);
+const mobileRef=(mode,digest,n=card.nin)=>crypto.createHmac('sha256',granted.grant).update('ATDZ-MATCH1|'+granted.bundle.sessionId+'|'+mode+'|'+n+'|'+digest).digest('hex');
+assert.equal(idRows[0].ref,mobileRef('FULL',identityDigest));
+assert.equal(idRows[1].ref,mobileRef('NIN',crypto.createHash('sha256').update('ATDZ-ID1|000000000000000002||').digest('hex'),assigned.members[1].nin));
+for(const delta of [{nin:assigned.members[1].nin},{cardNumber:'AB001235'},{birthDate:'2000-03-01'}])
+  assert.notEqual(mobileRef('FULL',rowFor({...card,...delta}).digest),idRows[0].ref);
+assert.notEqual(ctx.repIdentityRef_(rowFor(card),'RS-OTHER',granted.grant).ref,idRows[0].ref);
+assert.notEqual(ctx.repIdentityRef_(rowFor(card),granted.bundle.sessionId,'b'.repeat(64)).ref,idRows[0].ref);
+assert.doesNotMatch(JSON.stringify(granted.bundle),/000000000000000001|not-for-mobile|identityDigest|faceTemplate|cardNumber|birthDate/);
+assert.equal(mobile(activate).bundle.members[0].identityMatch.ref,idRows[0].ref);
 assert.equal(mobile({...activate,deviceId:'DEVICE-2'}).error,'REP_DEVICE_BOUND');
 assert.equal(granted.bundle.agenda[0].executiveAllowed,false);
 for(const type of ['AGO','AGEx']) {
@@ -135,6 +161,12 @@ mobileReport.attendanceSheet.push({memberId:'M-1',signed:true});
 mobileReport.attendanceSheet.push({memberId:'M-3',signed:true});
 assert.equal(req('submitFieldReport',{report:{...mobileReport,voteItems:[{yes:2,no:0,abstain:0}]}}).error,'REP_VOTES_INVALID');
 mobileReport.attachmentRefs=[{fileId:up.fileId,driveId:up.driveId}];
+for(const key of ['photo','nin','faceTemplate','identityMatch','cardImage','birthDate'])
+  assert.equal(req('submitFieldReport',{report:{...mobileReport,[key]:'reject'}}).error,'REP_REPORT_INVALID');
+assigned.members[0].identityDigest='1'.repeat(64);
+assert.equal(req('submitFieldReport',{report:mobileReport}).error,'REP_SESSION_CHANGED');
+assigned.members[0].identityDigest=identityDigest;
+console.log('PASS: offline identity vectors, binding, partial/duplicate data, no biometrics or ID in report');
 const receipt=req('submitFieldReport',{report:mobileReport});assert.equal(receipt.ok,true);
 assert.equal(req('submitFieldReport',{report:mobileReport}).duplicate,true);
 assert.equal(req('submitFieldReport',{report:{...mobileReport,summary:'different'}}).error,'REP_REPORT_CONFLICT');

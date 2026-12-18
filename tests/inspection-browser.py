@@ -156,7 +156,9 @@ with sync_playwright() as pw:
     page.get_by_text("إضافة حاضر وإثبات صفته",exact=True).click()
     assert page.input_value('#f_cat')=="NON_VOTING"
     page.fill('#f_n','الطبيب')
-    page.fill('#f_nin','888888')
+    page.fill('#f_nin','000000000000000001')
+    page.fill('#f_cardNumber','ab-001234')
+    page.fill('#f_birthDate','2000-02-29')
     page.select_option('#f_cat','NON_VOTING')
     page.fill('#f_p','طبيب')
     page.fill('#f_r','صفة رسمية')
@@ -166,6 +168,8 @@ with sync_playwright() as pw:
     page.click(submit)
     page.wait_for_function("req.members.length===20")
     assert ev('req.members[19].proofFileId && req.agenda.length===5 && req.assemblyNumber.startsWith("AG/04/")')
+    assert ev("req.members[19].identityDigest")== "96d15e3927cd8c55c036921bbf60c4d4d0ec30254c57eb398dee22d844886735"
+    assert ev("!('cardNumber' in req.members[19]) && !('birthDate' in req.members[19])")
     ev('UI.closeModal();void AT_FLOWS.approveGA(req.id)')
     assert page.is_checked('#f_allowUnpaid')
     page.check('#f_review_0')
@@ -227,5 +231,30 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelectorAll('#archiveTableRegion tbody tr').length===1")
     assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
     print('PASS: request, half-year, guest proof, bureau review, 19/15/10/5, fee, archive, QR text, visa search')
+    # Real form with mocked transport. Replace a legacy list, then edit email only.
+    ev("""() => {
+      goAs('DJS-BUREAU');
+      window.idD={id:"ID-T",assocId:testClub.id,assocName:"TEST",wilaya:"04",members:[],status:"PENDING"};
+      state.dossiers.push(idD);
+    }""")
+    digest="96d15e3927cd8c55c036921bbf60c4d4d0ec30254c57eb398dee22d844886735"
+    for text in ['Test,000000000000000001,GENERAL,member,1,,ab-001234,29/02/2000',
+                 'Test,000000000000000001,GENERAL,member,1',
+                 '[{"name":"Test","nin":"000000000000000001","cardNumber":"AB001234","birthDate":"2000-02-29","photo":"SKIP","faceTemplate":"SKIP"}]']:
+        ev("UI.closeModal();window.beforeList=idD.members;void AT_FLOWS.importMembers(testClub.id)")
+        page.fill('#f_text',text)
+        page.check('#f_replace')
+        page.fill('#f_r','synthetic')
+        page.click(submit)
+        page.wait_for_function("beforeList!==idD.members")
+        assert ev('idD.members[0].identityDigest')==digest
+        assert ev("!/(cardNumber|birthDate|faceTemplate|photo|SKIP)/.test(JSON.stringify(idD.members))")
+    ev("UI.closeModal();void AT_FLOWS.editMemberEmail(idD.id,0)")
+    page.fill('#f_email','synthetic@example.invalid')
+    page.click(submit)
+    page.wait_for_function("idD.members[0].email==='synthetic@example.invalid'")
+    assert ev('idD.members[0].identityDigest')==digest
+    assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
+    print('PASS: identity digest, import CSV/JSON, legacy replace, email edit, no photo, unchanged settings and permissions')
     assert not errors,errors
     browser.close()
