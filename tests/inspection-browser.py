@@ -20,6 +20,8 @@ with sync_playwright() as pw:
             if path.is_file():return route.fulfill(path=path)
         if route.request.method=="POST":
             data=route.request.post_data_json
+            if data.get('action')=='memberLabelKey':
+                return route.fulfill(json={"ok":True,"key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},headers={"access-control-allow-origin":"*"})
             requests.append(data)
             return route.fulfill(json={"ok":True,"mode":"demo","associations":225,"assemblies":215,"confirmed":True,"id":"DRIVE-TEST"},headers={"access-control-allow-origin":"*"})
         route.abort()
@@ -159,6 +161,7 @@ with sync_playwright() as pw:
     page.fill('#f_nin','000000000000000001')
     page.fill('#f_cardNumber','ab-001234')
     page.fill('#f_birthDate','2000-02-29')
+    page.fill('#f_expiryDate','2030-12-31')
     page.select_option('#f_cat','NON_VOTING')
     page.fill('#f_p','طبيب')
     page.fill('#f_r','صفة رسمية')
@@ -168,8 +171,16 @@ with sync_playwright() as pw:
     page.click(submit)
     page.wait_for_function("req.members.length===20")
     assert ev('req.members[19].proofFileId && req.agenda.length===5 && req.assemblyNumber.startsWith("AG/04/")')
-    assert ev("req.members[19].identityDigest")== "96d15e3927cd8c55c036921bbf60c4d4d0ec30254c57eb398dee22d844886735"
+    assert ev("req.members[19].nin")=="000xxxxxxxx001"
+    assert ev("req.members[19].identityBox.mode")=="FULL"
     assert ev("!('cardNumber' in req.members[19]) && !('birthDate' in req.members[19])")
+    assert ev("req.members[19].labelBox && !JSON.stringify(writes.at(-1)).includes('AB001234')")
+    import hashlib,base64,json
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    m=ev('req.members[19]');box=m['identityBox'];b64=base64.b64decode
+    key=hashlib.pbkdf2_hmac('sha256',b'ATDZ-ID2|000000000000000001|AB001234|2000-02-29',b64(box['salt']),210000,32)
+    payload=AESGCM(key).decrypt(b64(box['iv']),b64(box['data']),('ATDZ-BOX2|FULL|'+m['ninTag']).encode())
+    assert json.loads(payload)==['000000000000000001','AB001234','2000-02-29','2030-12-31','الطبيب']
     ev('UI.closeModal();void AT_FLOWS.approveGA(req.id)')
     assert page.is_checked('#f_allowUnpaid')
     page.check('#f_review_0')
@@ -237,7 +248,7 @@ with sync_playwright() as pw:
       window.idD={id:"ID-T",assocId:testClub.id,assocName:"TEST",wilaya:"04",members:[],status:"PENDING"};
       state.dossiers.push(idD);
     }""")
-    digest="96d15e3927cd8c55c036921bbf60c4d4d0ec30254c57eb398dee22d844886735"
+    tag="dac2e224cd804640d6c1a28f86c2f4cf91a6479331d0ccdd7a4346000027549d"
     for text in ['Test,000000000000000001,GENERAL,member,1,,ab-001234,29/02/2000',
                  'Test,000000000000000001,GENERAL,member,1',
                  '[{"name":"Test","nin":"000000000000000001","cardNumber":"AB001234","birthDate":"2000-02-29","photo":"SKIP","faceTemplate":"SKIP"}]']:
@@ -247,14 +258,26 @@ with sync_playwright() as pw:
         page.fill('#f_r','synthetic')
         page.click(submit)
         page.wait_for_function("beforeList!==idD.members")
-        assert ev('idD.members[0].identityDigest')==digest
+        assert ev('idD.members[0].ninTag')==tag
         assert ev("!/(cardNumber|birthDate|faceTemplate|photo|SKIP)/.test(JSON.stringify(idD.members))")
     ev("UI.closeModal();void AT_FLOWS.editMemberEmail(idD.id,0)")
     page.fill('#f_email','synthetic@example.invalid')
     page.click(submit)
     page.wait_for_function("idD.members[0].email==='synthetic@example.invalid'")
-    assert ev('idD.members[0].identityDigest')==digest
+    assert ev('idD.members[0].ninTag')==tag
     assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
-    print('PASS: identity digest, import CSV/JSON, legacy replace, email edit, no photo, unchanged settings and permissions')
+    ev('UI.closeModal();AT_FLOWS.viewAssoc(testClub.id)')
+    assert '000xxxxxxxx001' in page.inner_text('#modalBody')
+    assert '000000000000000001' not in page.inner_text('#modalBody')
+    ev("idD.members[0].name='عضو'")
+    ev("AT_FLOWS.restoreMemberNames()")
+    assert ev("idD.members[0].name")=='Test'
+    assert ev("!JSON.stringify(writes.at(-1)).includes('000000000000000001')")
+    assert any(v.get('recipient',{}).get('kind')=='representative' and v.get('reportId') for v in requests)
+    print('PASS: encrypted identities and scoped names, import CSV/JSON, legacy replace, email edit, no photo, unchanged settings and permissions')
+    ev("""async()=>{testClub.status="نشطة";idD.members[0].position="رئيس الجمعية";
+        state.archive.push({id:"TEST-MIX",assocId:"OTHER",presidentNin:"000000000000000001",presidentName:"synthetic"});
+        await AT_STATE.prepareLegacyTags()}""")
+    assert ev('AT_STATE.detectNinConflicts().some(c=>c.entries.some(e=>e.assocId==="OTHER"))')
     assert not errors,errors
     browser.close()
