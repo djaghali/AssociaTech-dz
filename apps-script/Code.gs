@@ -186,7 +186,7 @@ function isPublicDemoFile_(file) {
 }
 
 function doGet() {
-  return jsonOut_({ ok: false, error: "USE_GATEWAY", identityMatchVersion: repIdentityCheck_()?1:0 });
+  return jsonOut_({ ok: false, error: "USE_GATEWAY", identityMatchVersion: repIdentityCheck_()?2:0 });
 }
 
 function handleRead_(p) {
@@ -518,7 +518,7 @@ function sendNoticeMessage_(data, recipient, attachment) {
   }
   return withScriptLock_(function() {
     const cache = CacheService.getScriptCache();
-    const key = "test-notice:" + data.noticeId;
+    const key = "test-notice:" + data.noticeId + (data.reportId&&data.recipient?.kind==="representative"?":rep":"");
     if (cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
     try {
       if (attachment) MailApp.sendEmail(recipient, data.subject, data.body, { attachments: [attachment] });
@@ -690,14 +690,24 @@ function sendRoutedNotice_(data, grant, publicDemo) {
     }
     let attachment;
     if (data.reportId) {
-      if (!/^[A-Za-z0-9_-]{1,180}$/.test(data.reportId) || ref.kind !== "association") {
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(data.reportId) || !["association","representative"].includes(ref.kind)) {
         return jsonOut_({ ok: false, error: "BRIDGE_PAYLOAD_REJECTED" });
       }
       const report = firebaseMailRecord_("associatech_dz_archive/" + data.reportId);
-      if (!report || report.assocId !== ref.id || report.wilaya !== ref.wilaya) {
+      if (!report || report.assocId !== (ref.kind==="association"?ref.id:ref.assocId) || report.wilaya !== ref.wilaya) {
         return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_FOUND" });
       }
       if (!report.inspectionVisa || !report.accreditedAt) return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_ACCREDITED" });
+      if(ref.kind==="representative"){
+        if(grant.role!=="INSPECTION" || !report.repId || ref.id!==report.repId || report.documentKind==="NO_QUORUM" ||
+            registeredTarget.status!=="APPROVED" || !repIdOk_(report.dossierId))return jsonOut_({ok:false,error:"BRIDGE_OPERATION_FORBIDDEN"});
+        const doc=firebaseMailRecord_("associatech_dz_clubs/"+report.assocId);
+        const d=repList_(doc?.dossiers).find(x=>x.id===report.dossierId);
+        if(!doc?.club||doc.deleted||doc.wilaya!==report.wilaya||!d||d.repId!==ref.id||d.assocId!==report.assocId||
+           d.wilaya!==report.wilaya||(d.approvedArchiveId&&d.approvedArchiveId!==data.reportId))
+          return jsonOut_({ok:false,error:"MAIL_REPORT_NOT_FOUND"});
+        registeredTarget=doc.club;
+      }
       let printable = report;
       if (data.correctionId) {
         const cid = data.correctionId;
@@ -768,7 +778,7 @@ function publicDemoRequest_(request) {
     if (types.indexOf(request.noticeType) < 0 || !Object.prototype.hasOwnProperty.call(routing.addresses, key)) return { error: "BRIDGE_PAYLOAD_REJECTED" };
     if (request.reportId) {
       if (role !== "INSPECTION" || request.noticeType !== "PV_ACCREDITED" || !request.recipient ||
-          request.recipient.kind !== "association" || !id.test(request.reportId) ||
+          !["association","representative"].includes(request.recipient.kind) || !id.test(request.reportId) ||
           !id.test(request.recipient.id || "") || request.recipient.wilaya !== w) return { error: "BRIDGE_OPERATION_FORBIDDEN" };
     } else if (request.noticeType === "PV_ACCREDITED") return { error: "MAIL_REPORT_NOT_FOUND" };
     if (!consumeDemoBudget_(operation)) return { error: "DEMO_DAILY_LIMIT" };
@@ -815,6 +825,39 @@ function overviewTotals_() {
   return totals;
 }
 
+// Separate display-name key for one association. Never unlocks identityBox.
+// Keep the demo credentials and database rules separate from the private root.
+function memberLabelKey_(p){
+  const fail={ok:false,error:"MEMBER_SCOPE_DENIED"};
+  try{
+    if(!repIdOk_(p.assocId)||!/^\d{2}$/.test(p.wilaya||"")||typeof p.code!=="string"||!p.code||p.code.length>200)return fail;
+    const club=firebaseMailRecord_("associatech_dz_clubs/"+p.assocId);
+    if(!club||club.deleted||club.wilaya!==p.wilaya||club.club?.id!==p.assocId)return fail;
+    if(p.role==="CLUB"){
+      if(club.club.accessCode!==p.code)return fail;
+    }else{
+      const nat=["ADMIN-ALL","MJS-ADMIN","MJS-MINISTER"].includes(p.role);
+      if(!nat&&!["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].includes(p.role))return fail;
+      const gov=firebaseMailRecord_("associatech_dz_governance/national_summary");
+      const allowed=a=>a.username===p.username && a.role===p.role && a.code===p.code && (nat||a.wilaya===p.wilaya)&&a.active!==false;
+      const local=!nat&&firebaseMailRecord_("associatech_dz_governance/wilaya_"+p.wilaya);
+      const users=repList_(local?.accounts).filter(a=>a.username===p.username);
+      if(!(users.length?users:repList_(gov?.accounts)).some(allowed))return fail;
+    }
+    const prop=PropertiesService.getScriptProperties(),id="MEMBER_LABEL_ROOT_V2";
+    let root=prop.getProperty(id);
+    if(!root)root=withScriptLock_(function(){
+      const current=prop.getProperty(id);
+      if(current)return current;
+      const value=Utilities.getUuid()+Utilities.getUuid();
+      prop.setProperty(id,value);return value;
+    });
+    if(typeof root!=="string"||!root)return fail;
+    const key=Utilities.computeHmacSha256Signature("ATDZ-LABEL2|"+p.wilaya+"|"+p.assocId,root,Utilities.Charset.UTF_8);
+    return {ok:true,key:Utilities.base64Encode(key)};
+  }catch(e){return fail;}
+}
+
 function doPost(e) {
   let data;
   try {
@@ -823,6 +866,7 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if(data.action==="memberLabelKey")return jsonOut_(memberLabelKey_(data));
   if (data.action === "overviewTotals") {
     try { return jsonOut_(overviewTotals_()); }
     catch (error) { return jsonOut_({ok:false,error:"OVERVIEW_UNAVAILABLE"}); }
@@ -1052,55 +1096,45 @@ function idNin_(value) {
   const n=idText_(value).replace(/[\s-]/g,"");
   return /^\d{15,18}$/.test(n) ? n : "";
 }
-function idInput_(nin,cardNumber,birthDate) {
-  const n=idNin_(nin), c=idText_(cardNumber).replace(/[\s-]/g,"");
-  const b=idText_(birthDate).replace(/^(\d\d)[/. -](\d\d)[/. -](\d{4})$/,"$3-$2-$1");
-  if(!n || !/^[a-zA-Z0-9]{4,32}$/.test(c) || !/^(19|20)\d\d-\d\d-\d\d$/.test(b))return "";
-  const t=Date.parse(b+"T00:00:00Z");
-  if(!Number.isFinite(t)||t>Date.now()||new Date(t).toISOString().slice(0,10)!==b)return "";
-  return "ATDZ-ID1|"+n+"|"+c.toUpperCase()+"|"+b;
+// Only forward canonical encrypted fields. No decryption or image transfer on the bridge.
+function repBox_(box){
+  if(!box||box.v!==2||!["FULL","NIN"].includes(box.mode)||typeof box.salt!=="string"||typeof box.iv!=="string"||typeof box.data!=="string"||
+    !/^[a-zA-Z0-9+/]{22}==$/.test(box.salt)||!/^[a-zA-Z0-9+/]{16}$/.test(box.iv)||
+    !/^[a-zA-Z0-9+/]{44,2048}={0,2}$/.test(box.data)||box.data.length%4!==0)return null;
+  return {v:2,mode:box.mode,salt:box.salt,iv:box.iv,data:box.data};
 }
-// Session-scoped references. Only activation returns these values to the bound device.
 function repIdentityRows_(source) {
   const counts=new Map();
-  for(const m of source){
+  const keys=source.map(m=>{
     const n=idNin_(m.nin);
-    if(n)counts.set(n,(counts.get(n)||0)+1);
-  }
-  return source.map(m=>{
-    const n=idNin_(m.nin);
-    if(!n || counts.get(n)!==1)return null;
-    const card=m.cardNumber??m.documentNumber, dob=m.birthDate??m.dateOfBirth;
-    let digest=m.identityDigest;
-    if((card!=null && card!=="") || (dob!=null && dob!=="")){
-      const input=idInput_(n,card,dob);
-      if(!input)return null;
-      const expected=bridgeDigest_(input);
-      if(digest!=null && digest!==expected)return null;
-      digest=expected;
-    }
-    if(digest!=null){
-      if(typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))return null;
-      return {mode:"FULL",digest,n};
-    }
-    return {mode:"NIN",digest:bridgeDigest_("ATDZ-ID1|"+n+"||"),n};
+    const tag=n?bridgeDigest_("ATDZ-NIN2|"+n):m.ninTag;
+    if(typeof tag!=="string"||!/^[0-9a-f]{64}$/.test(tag))return "";
+    counts.set(tag,(counts.get(tag)||0)+1);
+    return tag;
+  });
+  return source.map((m,i)=>{
+    const tag=keys[i];
+    if(!tag||counts.get(tag)!==1||[m.cardNumber,m.documentNumber,m.birthDate,m.dateOfBirth,m.expiryDate,m.identityDigest].some(x=>x!=null&&x!==""))return null;
+    if(m.identityBox==null)return idNin_(m.nin)&&!m.ninTag?{mode:"NIN",tag}:null;
+    const box=repBox_(m.identityBox);
+    return box&&tag===m.ninTag?{mode:box.mode,tag,box}:null;
   });
 }
 function repIdentityRef_(row,sessionId,token) {
   if(!row)return {mode:"UNAVAILABLE"};
-  const msg="ATDZ-MATCH1|"+sessionId+"|"+row.mode+"|"+row.n+"|"+row.digest;
+  const msg="ATDZ-MATCH2|"+sessionId+"|"+row.mode+"|"+row.tag;
   const ref=Utilities.computeHmacSha256Signature(msg,token,Utilities.Charset.UTF_8)
     .map(x=>("0"+(x&255).toString(16)).slice(-2)).join("");
-  return {mode:row.mode,ref};
+  return row.box?{mode:row.mode,ref,box:row.box}:{mode:row.mode,ref};
 }
 function repIdentityCheck_(){
-  // Fixed, synthetic interoperability test. No inputs, grants, data reads or writes.
-  const row=repIdentityRows_([{nin:"000000000000000001",cardNumber:"ab-001234",birthDate:"29/02/2000"}])[0];
-  return repIdentityRef_(row,"RS-TEST","a".repeat(64)).ref==="07c4a49f604388afc70dcf36b5a214ca551d4dd45668332f32035b01cacaeab9";
+  const identityBox={"v": 2, "mode": "FULL", "salt": "AQEBAQEBAQEBAQEBAQEBAQ==", "iv": "AgICAgICAgICAgIC", "data": "c6gXCQ2NtutvlENEr6sAEzmiCiXHajmkr8na+njqyQjB+wGTNNGcHeDgsInGOJ9Uz0GFL5M7NKFn5qDzaRocx6kcWOaXPXyZxxM0SWELSRGrkcTm7oP/dcVU/ovX/DPPrg=="};
+  const row=repIdentityRows_([{ninTag:bridgeDigest_("ATDZ-NIN2|000000000000000001"),identityBox}])[0];
+  const m=repIdentityRef_(row,"RS-TEST","a".repeat(64));
+  return m.ref==="88b7493c6bf934fd3955d07698e8224eccc43e24dbb855dd8ef5b8350a168004"&&m.box.data===identityBox.data;
 }
-
 function repIdentitySnapshot_(d){
-  return bridgeDigest_(JSON.stringify(repList_(d.members).map(m=>[m.nin,m.identityDigest,m.cardNumber,m.documentNumber,m.birthDate,m.dateOfBirth])));
+  return bridgeDigest_(JSON.stringify(repList_(d.members).map(m=>[m.nin,m.ninTag,m.identityBox?.v,m.identityBox?.mode,m.identityBox?.salt,m.identityBox?.iv,m.identityBox?.data,m.identityBox!=null,m.identityDigest,m.cardNumber,m.documentNumber,m.birthDate,m.dateOfBirth,m.expiryDate])));
 }
 function repAssignment_(ref, allowClosed) {
   if (!repIdOk_(ref.assocId) || !repIdOk_(ref.dossierId) || !repIdOk_(ref.repId) || !/^[0-9]{2}$/.test(ref.wilaya || "")) repFail_("REP_BAD_SCOPE");
@@ -1118,7 +1152,7 @@ function repAssignment_(ref, allowClosed) {
   const settings = (nat && nat.settings) || {};
   const locked = d.type === "AGE" && settings.enforceAgeAppealLock !== false && repList_(doc.appeals).some(x => x.status === "PENDING" && (x.assocId === d.assocId || x.dossierId === d.id));
   if (locked && !allowClosed) repFail_("REP_APPEAL_LOCKED");
-  const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:String(m.name||""),position:String(m.position||""),category:m.category||"GENERAL",paid:m.paid===true}));
+  const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:m.identityBox?"عضو":String(m.name||""),position:String(m.position||""),category:m.category||"GENERAL",paid:m.paid===true}));
   const attendanceFlags=repList_(d.members).map(m=>canAttend(m,d,settings));
   const numerator = Math.max(1,Number(settings.quorumNumerator)||2), denominator = Math.max(1,Number(settings.quorumDenominator)||3);
   const round = Number(d.convocationRound || 1);
@@ -1287,12 +1321,17 @@ function repReport_(p,g,a) {
   if(r.rulesVersion!==REP_RULES_VERSION || r.sessionId!==g.sessionId || Number(r.convocationRound)!==b.convocationRound ||
       !["PV","NO_QUORUM"].includes(r.documentKind) || typeof (r.summary??"")!=="string" || (r.summary||"").length>12000) repFail_("REP_REPORT_INVALID");
   // Never store a biometric payload or an arbitrary attendance attachment in the report.
-  if(/"(?:identityMatch|identityDigest|nin|cardNumber|birthDate|dateOfBirth|documentNumber|photo|portrait|cardImage|faceImage|facePhoto|faceTemplate|faceEmbedding|biometrics?|dataBase64|imageBase64)"\s*:/i.test(JSON.stringify(r)))repFail_("REP_REPORT_INVALID");
+  if(/"(?:identityMatch|identityBox|identityDigest|expiryDate|ninTag|labelBox|nin|cardNumber|birthDate|dateOfBirth|documentNumber|photo|portrait|cardImage|faceImage|facePhoto|faceTemplate|faceEmbedding|biometrics?|dataBase64|imageBase64)"\s*:/i.test(JSON.stringify(r)))repFail_("REP_REPORT_INVALID");
   const submitted=repList_(r.attendanceSheet), wanted=new Set(submitted.filter(x=>x.signed===true).map(x=>x.memberId));
   if(submitted.some(x=>!b.members.some(m=>m.id===x.memberId)) || new Set(submitted.map(x=>x.memberId)).size!==submitted.length) repFail_("REP_ATTENDANCE_INVALID");
+  const memberSources=repList_(a.d.members);
   const attendance=b.members.map((m,i)=>{
     const row=submitted.find(x=>x.memberId===m.id)||{};
-    return {num:String(i+1),memberId:m.id,name:m.name,position:m.position,category:m.category,paid:m.paid,signed:wanted.has(m.id),
+    const source=memberSources[i];
+    const label=source?.labelBox;
+    const protectedName=label&&typeof label.iv==="string"&&typeof label.data==="string"&&label.data.length<=2048&&/^[a-f0-9]{64}$/.test(source.ninTag||"")?
+      {labelBox:{iv:label.iv,data:label.data},ninTag:source.ninTag}:{};
+    return {num:String(i+1),memberId:m.id,name:m.name,...protectedName,position:m.position,category:m.category,paid:m.paid,signed:wanted.has(m.id),
       arrivedAt:row.signed===true&&Number.isFinite(Date.parse(row.arrivedAt))?new Date(row.arrivedAt).toISOString():"",lateArrival:row.signed===true&&row.lateArrival===true};
   });
   if (attendance.some((row,i)=>row.signed && b.members[i].attendanceAllowed===false)) repFail_("REP_ATTENDANCE_FORBIDDEN");
@@ -1483,7 +1522,7 @@ function repMobile_(p) {
           if(props.getProperty(binding)&&JSON.parse(props.getProperty(binding)).deviceId!==p.deviceId)repFail_("REP_DEVICE_BOUND");
           const rows=repIdentityRows_(repList_(a.d.members));
           g.identitySnapshot=repIdentitySnapshot_(a.d);
-          a.bundle.identityMatchVersion=1;
+          a.bundle.identityMatchVersion=2;
           a.bundle.members.forEach((m,i)=>{ m.identityMatch=repIdentityRef_(rows[i],g.sessionId,token); });
           props.setProperty(binding,JSON.stringify({deviceId:p.deviceId,expiresAt:g.expiresAt}));props.setProperty("REP_GRANT_"+bridgeDigest_(token),JSON.stringify(g));
           return jsonOut_({ok:true,grant:token,expiresAt:g.expiresAt,bundle:a.bundle,receiptMode:routing.mode,receiptVersion:1});
