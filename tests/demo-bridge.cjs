@@ -73,6 +73,14 @@ assert.equal(demo(correctedNotice).ok,true);
 assert.match(pdfHtml,/محضر تصحيحي/);
 for (const term of ["المكان المصحح","INS-04-TEST","VISA-C1","خطأ مادي","5 نعم"]) assert.ok(pdfHtml.includes(term),term);
 assert.doesNotMatch(pdfHtml,/999|tamper|VT-1A2B|PRIVATE-CHOICE/);
+const newVisa="INS/04/2026/0003";
+const fresh=ctx.reportPdfHtml_({...report,inspectionVisa:newVisa,totalMemberCount:19,totalVotingCount:15,presentCount:10,
+  voteItems:[{title:"المصادقة على التقرير الأدبي",yes:5,no:0,abstain:0}]},{});
+assert.equal(fresh.split(newVisa).length-1,2);
+assert.match(fresh,/رقم التأشيرة<.th><td dir="ltr">INS/);
+assert.match(fresh,/منهم 4 غير مسددين[.]/);
+assert.match(fresh,/تمت المصادقة بالإجماع على «التقرير الأدبي»/);
+assert.doesNotMatch(fresh,/استُبعدوا|على بند /);
 const nMail=mail.length;
 const store=demo({...upload,storageOnly:true,demoRole:"INSPECTION",meta:{...upload.meta,id:"F-ONLY"}});
 assert.ok(store.ok && store.id && !store.mailSent && !store.mailError);

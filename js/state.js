@@ -104,8 +104,8 @@ function voteSentence(v,r) {
     : n>y ? "رُفض المقترح بالأغلبية" : "لم تتحقق الأغلبية المطلوبة";
   const amount=feeItem(v.title) && feeValue(v.proposedFee || r.subscriptionFee);
   const subject = "«" + String(v.title||"").replace(/^المصادقة على\s+/u,"") + "»" + (amount ? " بمبلغ مقترح قدره " + amount + " دج" : "");
-  if (unanimous) return "تمت المصادقة بالإجماع على بند " + subject + " (موافقون " + y + ").";
-  return "بعد مناقشة بند " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
+  if (unanimous) return "تمت المصادقة بالإجماع على " + subject + " (موافقون " + y + ").";
+  return "بعد مناقشة " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
 }
 function meetingDay(date) {
   const value=String(date||"").slice(0,10);
@@ -122,7 +122,7 @@ function memberAttendance(r) {
   const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
   if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
   return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
-    (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
+    (total>paid ? "، منهم " + (total-paid) + " غير مسددين." : "، جميعهم مسددون للاشتراك السنوي.");
 }
 function quorumSentence(r) {
   const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
@@ -158,7 +158,8 @@ function canAttend(m,d,settings) {
     for (const row of rows) {
       const parts = String(kind === "pv" ? row.inspectionVisa : row.assemblyNumber).split("/");
       const number = kind === "pv"
-        ? (parts.slice(1).join("/") === [year,w,"INS"].join("/") && parts[0])
+        ? (parts.length === 4 && parts[0] === "INS" && parts[1] === w && parts[2] === year
+          ? parts[3] : parts.slice(1).join("/") === [year,w,"INS"].join("/") && parts[0])
         : (parts[0] === "AG" && parts[1] === w && parts[3] === year && parts[4]);
       if (/^\d{1,9}$/.test(number)) max = Math.max(max, Number(number));
     }
@@ -166,7 +167,7 @@ function canAttend(m,d,settings) {
   }
   function generateAutoVisa(wilaya, accreditation, dateStr) {
     const w = String(wilaya || "00").padStart(2,"0"), year = (dateStr || algeriaDate()).slice(0,4);
-    return [String(nextSerial("pv",w,year)).padStart(4,"0"),year,w,"INS"].join("/");
+    return ["INS",w,year,String(nextSerial("pv",w,year)).padStart(4,"0")].join("/");
   }
 
   // Independent counters, outside the existing snapshots. One reservation per request/report.
@@ -196,7 +197,7 @@ function canAttend(m,d,settings) {
     }
     const n = String(serial).padStart(kind === "pv" ? 4 : 3,"0");
     const acc = String(club?.accreditation || "").match(/(\d+)\s*$/)?.[1] || row.assocId;
-    return kind === "pv" ? [n,year,w,"INS"].join("/") : ["AG",w,String(acc).padStart(4,"0"),year,n].join("/");
+    return kind === "pv" ? ["INS",w,year,n].join("/") : ["AG",w,String(acc).padStart(4,"0"),year,n].join("/");
   }
 
   function buildPvQrText(r) {
@@ -237,13 +238,13 @@ function canAttend(m,d,settings) {
         qr.addData(text, "Byte");
         qr.make();
         const svgTag = qr.createSvgTag({ cellSize: 3, margin: 12, scalable: true });
-        return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span>${esc(r.inspectionVisa)}</span></div>`;
+        return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span dir="ltr">${esc(r.inspectionVisa)}</span></div>`;
       }
     } catch (e) {
       console.warn("QR fallback:", e);
     }
     const archived = /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+=*$/.test(r.qrImage || "");
-    return `<div class="pv-qr-box" title="${esc(text)}">${archived ? `<img src="${r.qrImage}" alt="QR">`:"تعذر عرض الرمز"}<span>${esc(r.inspectionVisa)}</span></div>`;
+    return `<div class="pv-qr-box" title="${esc(text)}">${archived ? `<img src="${r.qrImage}" alt="QR">`:"تعذر عرض الرمز"}<span dir="ltr">${esc(r.inspectionVisa)}</span></div>`;
   }
 
   return {

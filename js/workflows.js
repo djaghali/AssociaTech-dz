@@ -1861,6 +1861,7 @@ window.AT_FLOWS = (() => {
               ${version ? `<dt>تأشيرة المحضر الأصلي</dt><dd dir="ltr">${U.esc(base.inspectionVisa)}</dd>
                 <dt>تعليل التصحيح</dt><dd>${U.esc(version.reason || "مستند مؤيد محفوظ لدى المفتشية")}</dd>` : ""}
               ${r.assemblyNumber ? `<dt>رقم الجمعية العامة</dt><dd dir="ltr">${U.esc(r.assemblyNumber)}</dd>`:""}
+              ${r.inspectionVisa ? `<dt>رقم التأشيرة</dt><dd dir="ltr">${U.esc(r.inspectionVisa)}</dd>`:""}
               <dt>تاريخ الاعتماد</dt><dd>${U.esc(r.visaDate || r.accreditedAt || "—")}</dd>
               ${r.presidentName ? `<dt>رئيس النادي</dt><dd>${U.esc(r.presidentName)}</dd>` : ""}
               ${r.inspectionNote ? `<dt>ملاحظات المفتشية</dt><dd>${U.esc(U.maskSensitiveText(r.inspectionNote))}</dd>` : ""}

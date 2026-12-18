@@ -568,8 +568,8 @@ function voteSentence(v,r) {
     : n>y ? "رُفض المقترح بالأغلبية" : "لم تتحقق الأغلبية المطلوبة";
   const amount=feeItem(v.title) && feeValue(v.proposedFee || r.subscriptionFee);
   const subject = "«" + String(v.title||"").replace(/^المصادقة على\s+/u,"") + "»" + (amount ? " بمبلغ مقترح قدره " + amount + " دج" : "");
-  if (unanimous) return "تمت المصادقة بالإجماع على بند " + subject + " (موافقون " + y + ").";
-  return "بعد مناقشة بند " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
+  if (unanimous) return "تمت المصادقة بالإجماع على " + subject + " (موافقون " + y + ").";
+  return "بعد مناقشة " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
 }
 function meetingDay(date) {
   const value=String(date||"").slice(0,10);
@@ -586,7 +586,7 @@ function memberAttendance(r) {
   const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
   if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
   return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
-    (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
+    (total>paid ? "، منهم " + (total-paid) + " غير مسددين." : "، جميعهم مسددون للاشتراك السنوي.");
 }
 function quorumSentence(r) {
   const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
@@ -631,11 +631,12 @@ function reportPdfHtml_(report, club) {
     ["المحضر الأصلي", report.originalVisa],
     ["تعليل التصحيح", report.correctionReason],
     ["رقم الجمعية العامة", report.assemblyNumber],
+    ["رقم التأشيرة", report.inspectionVisa, "ltr"],
     ["تاريخ الاعتماد", report.visaDate || report.accreditedAt],
     ["رئيس النادي", report.presidentName],
     ["ملاحظات المفتشية", report.inspectionNote]
   ].filter(function(item) { return item[1] != null && item[1] !== ""; })
-    .map(function(item) { return "<tr><th>" + e(item[0]) + "</th><td>" + e(item[1]) + "</td></tr>"; }).join("");
+    .map(function(item) { return "<tr><th>" + e(item[0]) + (item[2] === "ltr" ? '</th><td dir="ltr">' : "</th><td>") + e(item[1]) + "</td></tr>"; }).join("");
   const repName=String(report.repName||"").trim();
   const rep=repName && !/^ممثل (مديرية )?الشباب والرياضة$/.test(repName) ? "، السيد "+repName : "";
   const intro="<p>"+(noQuorum?"اجتمعت":"انعقدت")+" الجمعية العامة "+kind+" يوم <b>"+e(meetingDay(report.heldAt))+"</b>"+
@@ -652,7 +653,7 @@ function reportPdfHtml_(report, club) {
     text(report.wilayaName || report.wilaya) + '<br>مديرية الشباب والرياضة</div>' +
     '<table class="header"><tr><td style="text-align:center;vertical-align:middle"><h1>' + title + ' ' + e(periodText(report)) +
     '</h1><b>' + text(report.assocName) + '</b><div>رقم الاعتماد: ' + text(report.accreditation || (club && club.accreditation)) +
-    '</div></td><td style="width:138px;text-align:center">' + qr + '<div style="direction:ltr;font-size:12px">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
+    '</div></td><td style="width:138px;text-align:center">' + qr + '<div dir="ltr" style="direction:ltr;font-size:12px">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
     paragraphs + (report.summary && (noQuorum || !report.minutesVersion) ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
     '<table class="meta">' + meta + '</table>' +
     (exclusion ? '<p style="font-size:12px;line-height:1.5;color:#444">ملاحظة: '+e(exclusion)+'</p>' : '') + '</body></html>';
