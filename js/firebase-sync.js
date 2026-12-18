@@ -255,6 +255,8 @@ window.AT_SYNC = (() => {
             wilaya: d.wilaya,
             status: d.status,
             type: d.type,
+            assemblyNumber:d.assemblyNumber||"",fiscalYear:d.fiscalYear||"",fiscalPeriod:d.fiscalPeriod||"",
+            inspectionVisa:d.inspectionVisa||"",approvedReportId:d.approvedReportId||"",approvedArchiveId:d.approvedArchiveId||"",
             submittedAt: d.submittedAt,
             updatedAt: nowIso
           });

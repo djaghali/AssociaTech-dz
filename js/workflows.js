@@ -199,7 +199,7 @@ window.AT_FLOWS = (() => {
           ${P.hasPerm("assoc.create") ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('association','${U.esc(a.id)}')">تعديل البريد</button>` : ""}</dd>
       </dl>
       <div class="quorum-box" style="margin-top:12px">
-        <b>ملخص النصاب (${q.ratioLabel}):</b> مصوّتون مسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب المطلوب: <b>${q.quorumRequired}</b> (حاضرون دون تصويت مستثنون: ${q.nonVotingCount})
+        <b>ملخص النصاب (${q.ratioLabel}):</b> الأعضاء المسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب المطلوب: <b>${q.quorumRequired}</b> (حاضرون دون تصويت مستثنون: ${q.nonVotingCount})
         <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>
       </div>
       <div class="panel" style="margin-top:12px">
@@ -233,35 +233,56 @@ window.AT_FLOWS = (() => {
     return d;
   }
 
-  async function addMember(aid) {
+  async function addMember(aid, dossierId="") {
     return runGuarded(`addMember:${aid}`, async () => {
       if (!P.hasPerm("members.add")) return window.UI.toast("غير مخوّل لإضافة الأعضاء.", "err");
-      const d = ensureActiveDossier(aid);
+      const d = dossierId ? window.App.vis(window.state.dossiers).find(x=>x.id===dossierId && x.assocId===aid && x.status==="PENDING") : ensureActiveDossier(aid);
       if (!d) return;
       const enforce = getSettingsSafe().enforceReasonRequired !== false;
       const v = await window.UI.formModal({
         title: `إضافة عضو — ${d.assocName}`,
-        desc: "الحاضرون دون تصويت (مدرب، طبيب، ممثل الأنصار) يُستثنون تلقائياً من حساب النصاب القانوني.",
+        onOpen:form=>{
+          const cat=form.querySelector("#f_cat"), proof=form.querySelector("#f_proof"), paid=form.querySelector("#f_paid");
+          function refresh(){
+            const guest=cat.value==="NON_VOTING";
+            proof.closest(".form-group").hidden=!guest;proof.required=guest;
+            paid.disabled=guest;
+            if(guest && U.$("f_p").value==="عضو جمعية عامة") U.$("f_p").value="";
+          }
+          cat.onchange=refresh;refresh();
+        },
         fields: [
           { id: "n", label: "الاسم الكامل", required: true },
           { id: "nin", label: "رقم التعريف الوطني (NIN)", required: true },
           { id: "email", label: "البريد الإلكتروني للعضو", type: "email" },
-          { id: "cat", label: "الفئة", type: "select", options: [
+          { id: "cat", label: "الفئة", type: "select", value:dossierId?"NON_VOTING":"GENERAL", options: [
             ["GENERAL", "عضو جمعية عامة (مصوّت)"],
             ["EXECUTIVE", "عضو مكتب تنفيذي (مصوّت)"],
             ["NON_VOTING", "حاضر دون تصويت (مدرب / طبيب / ممثل الأنصار)"]
           ] },
           { id: "p", label: "الصفة / المنصب الدقيق", value: "عضو جمعية عامة", required: true },
+          {id:"proof", label:"وثيقة إثبات الصفة",type:"file"},
           { id: "paid", label: "الاشتراك", type: "checkbox", checkLabel: "مسدد للاشتراك السنوي", value: false },
           { id: "r", label: "التعليل الكتابي للإضافة (إجباري)", type: "textarea", required: enforce }
         ]
       });
       if (!v) return;
-      d.members.push({ mailId: U.uid("MEM"), name: v.n, nin: v.nin, email: (v.email || "").trim(), category: v.cat, position: v.p, paid: v.paid });
+      if (d.members.some(m=>m.nin===v.nin)) return window.UI.toast("الشخص مسجل في هذه الجمعية.","warn");
+      const guest=v.cat==="NON_VOTING";
+      const member={mailId:U.uid("MEM"), name:v.n,nin:v.nin,email:v.email,category:v.cat,position:v.p,paid:!guest && v.paid};
+      if(guest){
+        if(!v.proof?.size || ["عضو جمعية عامة","حاضر دون تصويت"].includes(v.p)) return window.UI.toast("حدّد الصفة وأرفق وثيقة إثباتها.","warn");
+        const file=await M.uploadCore(v.proof,{subject:"إثبات صفة الحضور",category:"إثبات الصفة",storageOnly:true,toKey:"central",assocId:aid,dossierId:d.id});
+        if(!file)return;
+        member.proofFileId=file.id;
+        d.attachments=Object.values(d.attachments||{});
+        d.attachments.push({id:file.id,name:file.name,size:file.size,category:file.category});
+      }
+      d.members.push(member);
       S.logAudit("إضافة عضو", `${v.n} (${v.cat}) — ${d.assocName}`, d.wilaya, v.r);
-      await S.saveState({ clubId: aid, dossierId: d.id, audit: true });
+      await S.saveState({ clubId: aid, dossierId: d.id, files:guest, audit: true });
       window.App.render();
-      viewAssoc(aid);
+      if(dossierId)viewDossier(dossierId);else viewAssoc(aid);
       window.UI.toast("تمت إضافة العضو وتحديث النصاب القانوني.", "ok");
     });
   }
@@ -391,6 +412,7 @@ window.AT_FLOWS = (() => {
       }
 
       parsed = parsed.filter(m => m.name);
+      if(parsed.some(m=>m.category==="NON_VOTING")) return window.UI.toast("أضف الحاضرين دون تصويت من خانة إضافة عضو مع إثبات الصفة.","warn");
       if (!parsed.length) return window.UI.toast("لم يتم العثور على أي عضو صالح للاستيراد.", "err");
 
       parsed.forEach(member => {
@@ -398,7 +420,7 @@ window.AT_FLOWS = (() => {
         member.mailId = previous?.mailId || U.uid("MEM");
         member.email ||= previous?.email || "";
       });
-      if (v.replace) d.members = parsed;
+      if (v.replace) d.members = [...parsed,...d.members.filter(m=>m.category==="NON_VOTING")];
       else d.members.push(...parsed);
 
       S.logAudit("استيراد قائمة أعضاء", `${d.assocName}: ${parsed.length} عضو`, d.wilaya, v.r);
@@ -413,13 +435,13 @@ window.AT_FLOWS = (() => {
   function renderDossierAttachmentsHtml(assocId, dossier) {
     const dAtts = Array.isArray(dossier?.attachments) ? dossier.attachments : [];
     const portalFiles = (window.state.files || []).filter(f =>
-      (dossier?.id && f.dossierId === dossier.id) || f.assocId === assocId
+      f.assocId === assocId && (!dossier?.id || f.dossierId === dossier.id)
     );
     if (!dAtts.length && !portalFiles.length) {
       return `<div class="small muted">لا توجد وثائق مرفقة بعد.</div>`;
     }
     const items = [
-      ...dAtts.map(att => `<li><b>${U.esc(U.maskSensitiveText(att.name))}</b> <span class="badge b-info">${U.esc(att.category || "مرفق التطبيق")}</span> <span class="small muted">(${U.fmtSize(att.size || 0)})</span></li>`),
+      ...dAtts.filter(att=>!portalFiles.some(f=>f.id===(att.id||att.fileId))).map(att => `<li><b>${U.esc(U.maskSensitiveText(att.name))}</b> <span class="badge b-info">${U.esc(att.category || "مرفق التطبيق")}</span> <span class="small muted">(${U.fmtSize(att.size || 0)})</span></li>`),
       ...portalFiles.map(f => `<li><b>${U.esc(U.maskSensitiveText(f.name))}</b> <span class="badge b-ok">${U.esc(f.category)}</span> <button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${f.id}')">معاينة</button></li>`)
     ];
     return `<ul style="padding-right:18px;margin:6px 0">${items.join("")}</ul>`;
@@ -444,6 +466,47 @@ window.AT_FLOWS = (() => {
     });
   }
 
+  async function ensureAssemblyNumber(d) {
+    if (d.assemblyNumber) return true;
+    try {
+      d.assemblyNumber = await U.reserveNumber("ag",d,findA(d.assocId));
+      return true;
+    } catch {
+      window.UI.toast("تعذر حجز رقم الجمعية العامة. أعد المحاولة عند الاتصال.","err");
+      return false;
+    }
+  }
+
+  const periodChoices = [["YEAR","السنة كاملة"],["H1","السداسي الأول"],["H2","السداسي الثاني"]];
+  const periodFields = (d={}) => [
+    {id:"year", label:"السنة المعنية", type:"number", required:true, value:String(d.fiscalYear || d.submittedAt?.slice(0,4) || "")},
+    {id:"period", label:"الفترة",type:"select",options:periodChoices,value:d.fiscalPeriod || "YEAR"}
+  ];
+  function agendaPicker(form) {
+    const type=form.querySelector("#f_t"), target=form.querySelector("#f_ag");
+    const box=document.createElement("fieldset");
+    box.className="agenda-options";
+    target.parentNode.before(box);
+    function render() {
+      const defaults=window.AT_CONST.MANDATORY_AGENDA_DEFAULTS[type.value] || [];
+      const other=["قبول الاستقالات","قبول انخراط أعضاء جدد","سحب الثقة من الرئيس","تعديل القانون الأساسي",
+        "تعديل النظام الداخلي","استحداث فرع رياضي","حذف فرع رياضي","انتخاب محافظ الحسابات","تحديد مبلغ الاشتراك السنوي"];
+      const selected=type.value==="AGEx" ? [] : defaults;
+      box.innerHTML="<legend>جدول الأعمال</legend>"+[...new Set([...selected,...other])].map(t=>
+        `<label class="doc-check-item"><input type="checkbox" name="agenda" value="${U.esc(t)}" ${selected.includes(t)?"checked":""}>${U.esc(t)}</label>`).join("");
+    }
+    type.addEventListener("change",render);
+    render();
+    form.addEventListener("submit",e=>{
+      const list=[...box.querySelectorAll(":checked")].map(el=>el.value);
+      if(!list.length && !target.value.trim() && type.value!=="AGE" && !U.$("f_auditors").value.trim()){
+        e.preventDefault();e.stopImmediatePropagation();window.UI.toast("اختر بندًا أو أدخل جدول الأعمال.","warn");return;
+      }
+      target.value=[...list,target.value].filter(Boolean).join("\n");
+    },true);
+    U.$("f_year").min="1000";U.$("f_year").max="9999";
+  }
+
   async function requestGA() {
     return runGuarded("requestGA", async () => {
       if (!P.hasPerm("ga.request")) return window.UI.toast("غير مخوّل لإيداع طلب جمعية عامة.", "err");
@@ -452,10 +515,11 @@ window.AT_FLOWS = (() => {
       const maxFileKB = getSettingsSafe().maxFileKB || DEFAULT_MAX_FILE_KB;
       const v = await window.UI.formModal({
         title: "إيداع طلب عقد جمعية عامة",
-        ok: "إيداع الطلب",
+        ok: "إيداع الطلب", onOpen:agendaPicker,
         fields: [
           { id: "a", label: "الجمعية", type: "select", options: opts, required: true },
           { id: "t", label: "النوع", type: "select", options: [["AGO", "عادية (AGO)"], ["AGEx", "استثنائية (AGEx)"], ["AGE", "انتخابية (AGE)"]] },
+          ...periodFields(),
           { id: "d", label: "التاريخ المقترح", type: "date", value: U.today(), required: true },
           { id: "tm", label: "الساعة", type: "time", value: "09:30", required: true },
           { id: "p", label: "المكان", required: true },
@@ -468,9 +532,8 @@ window.AT_FLOWS = (() => {
       if (!v) return;
       const a = findA(v.a);
       const last = window.state.dossiers.filter(x => x.assocId === a.id).slice(-1)[0];
-      const id = `DOS-${a.id}-${Date.now().toString(36)}`;
-      const agenda = [...(window.AT_CONST.MANDATORY_AGENDA_DEFAULTS[v.t] || [])];
-      if (v.ag) agenda.push(...v.ag.split("\n").map(x => x.trim()).filter(Boolean));
+      const id = `DOS-${a.id}-${U.uid("GA")}`;
+      const agenda = [...new Set(v.ag.split("\n").map(x=>x.trim()).filter(Boolean))];
       const executiveSeats=Number(v.seats);
       const auditorCandidates=S.auditorNames(v.auditors);
       if(v.t==="AGE"&&(!Number.isInteger(executiveSeats)||executiveSeats<1||executiveSeats>100))return window.UI.toast("حدد عدد مقاعد المكتب التنفيذي الذي قررته الجمعية.", "err");
@@ -478,6 +541,8 @@ window.AT_FLOWS = (() => {
       if(auditorCandidates.length&&!agenda.some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(x)))agenda.push("انتخاب محافظ الحسابات");
 
 
+      const request = {id,wilaya:a.wilaya,assocId:a.id};
+      if (!await ensureAssemblyNumber(request)) return;
       const up = await M.uploadCore(v.f, {
         subject: `طلب جمعية عامة (${U.gaType(v.t)}) — ${a.name}`,
         category: "طلب جمعية عامة",
@@ -489,16 +554,17 @@ window.AT_FLOWS = (() => {
 
       const attachments = up ? [{ id: up.id, name: up.name, source: "PORTAL", category: up.category, size: up.size, date: U.today() }] : [];
 
-      window.state.dossiers.push({
-        id, wilaya: a.wilaya, assocId: a.id, assocName: a.name,
+      Object.assign(request,{
+        assocName:a.name,
         type: v.t, status: "PENDING", initialInviteSent: false,
         submittedAt: v.d, time: v.tm, place: v.p, agenda,
         ...(v.t==="AGE"?{executiveSeats}:{}), auditorCandidates,
-        attachments, source: "PORTAL",
-        members: last ? JSON.parse(JSON.stringify(last.members)) : []
+        attachments, source: "PORTAL", fiscalYear:v.year, fiscalPeriod:v.period, guestProofRequired:true,
+        members: Object.values(last?.members || a.members || {}).filter(m=>m.category!=="NON_VOTING").map(m=>({...m}))
       });
+      window.state.dossiers.push(request);
 
-      const q = S.calculateQuorum(last?.members || []);
+      const q = S.calculateQuorum(request);
       S.notify("طلب جمعية عامة جديد", `${a.name} — ${U.gaType(v.t)} بتاريخ ${v.d} (النصاب المطلوب: ${q.quorumRequired})`, a.wilaya);
       S.logAudit("طلب جمعية عامة", `${a.name}: ${U.gaType(v.t)}`, a.wilaya);
       M.sendMail(`طلب جمعية عامة — ${a.name}`, `النوع: ${U.gaType(v.t)}\nالتاريخ: ${v.d} ${v.tm}\nالمكان: ${v.p}\nالنصاب المطلوب: ${q.quorumRequired}`, noticeTarget("association", a), "GA_REQUEST");
@@ -531,6 +597,7 @@ window.AT_FLOWS = (() => {
       const rep = window.state.representatives.find(r => r.id === d.repId && r.status === "APPROVED" && r.wilaya === d.wilaya);
       if (!rep) return window.UI.toast("عيّن ممثلاً معتمداً أولاً.", "warn");
       try { S.ballotPlan(d, window.state.candidates, S.executiveVoteAllowed); } catch(e) { return window.UI.toast("استكمل بيانات الاقتراع قبل إرسال رمز الممثل: "+e.message, "warn"); }
+      if (!await ensureAssemblyNumber(d)) return;
       const code = await prepareRepSession(d);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       const synced = await window.AT_SYNC?.flushSessionChanges(false);
@@ -552,12 +619,18 @@ window.AT_FLOWS = (() => {
       if(d.type==="AGE"&&(!Number.isInteger(Number(d.executiveSeats))||Number(d.executiveSeats)<1||Number(d.executiveSeats)>100))return window.UI.toast("أعد الطلب للجمعية لتحديد عدد مقاعد المكتب التنفيذي قبل الاعتماد.", "warn");
       if((d.auditorCandidates?.length||Object.values(d.agenda||{}).some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(String(x))))&&S.auditorNames(d.auditorCandidates).length<3)return window.UI.toast("يلزم استكمال أسماء محافظي الحسابات من الجمعية قبل الاعتماد.", "warn");
       const reps = window.state.representatives.filter(r => r.status === "APPROVED" && (window.App.isNat() || r.wilaya === d.wilaya));
-      const attsBox = `<div class="alert alert-info"><b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}</div>`;
+      const attsBox = `<div class="alert alert-info">${d.fiscalYear?U.esc(U.periodText(d))+"<br>":""}<b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}</div>`;
       const v = await window.UI.formModal({
         title: `اعتماد وقبول طلب الجمعية العامة — ${d.assocName}`,
         alertHtml: attsBox,
         ok: "اعتماد وتعيين الممثل",
         fields: [
+          ...(d.fiscalYear ? [] : periodFields(d)),
+          {id:"allowUnpaid",label:"حضور غير المسددين",type:"checkbox",
+            checkLabel:"السماح للأعضاء غير المسددين بحضور أشغال الجمعية العامة",
+            disabled:getSettingsSafe().allowUnpaidAttendance===false,
+            value:getSettingsSafe().allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false},
+          ...Object.values(d.attachments||{}).map((f,i)=>({id:"review_"+i,type:"checkbox",label:"تم الاطلاع على " + (f.name||f.category||"الوثيقة")})),
           { id: "d", label: d.type === "AGE" ? "تاريخ الجمعية الانتخابية" : "تاريخ الانعقاد", type: "date", value: d.submittedAt, required: true },
           { id: "tm", label: "الساعة", type: "time", value: d.time || "09:30", required: true },
           { id: "p", label: "المكان", value: d.place, required: true },
@@ -568,6 +641,12 @@ window.AT_FLOWS = (() => {
       if (!v) return;
       const rep = reps.find(r => r.id === v.rep);
       if (v.mandAg && /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(v.mandAg) && S.auditorNames(d.auditorCandidates).length<3) return window.UI.toast("أكمل أسماء محافظي الحسابات من طلب الجمعية أولاً.", "warn");
+      if (!d.fiscalYear && !/^\d{4}$/.test(v.year)) return window.UI.toast("تحقق من السنة المعنية.","warn");
+      if (!await ensureAssemblyNumber(d)) return;
+      if (!d.fiscalYear) Object.assign(d,{fiscalYear:v.year,fiscalPeriod:v.period});
+      d.allowUnpaidAttendance=getSettingsSafe().allowUnpaidAttendance!==false && v.allowUnpaid;
+      d.bureauReviewedDocs=Object.values(d.attachments||{}).filter((f,i)=>v["review_"+i]).map(f=>f.id||f.fileId||f.name);
+      d.bureauReviewDate=U.algeriaDate();
       if (v.mandAg && !d.agenda.includes(v.mandAg)) d.agenda.push(`[إلزامي] ${v.mandAg}`);
       Object.assign(d, { status: "APPROVED", submittedAt: v.d, time: v.tm, place: v.p, repId: rep?.id || "", repName: rep?.fullName || "" });
 
@@ -725,7 +804,7 @@ window.AT_FLOWS = (() => {
 
   function electionResultsHtml(r) {
     return Object.values(r.electionResults||{}).map(item=>`<section class="pv-doc-para"><h4>${U.esc(item.title)}</h4>
-      <p>المقاعد: ${U.esc(item.seats)} — المؤهلون: ${U.esc(item.eligibleVoterCount)} ${item.executiveAllowed?"":"— استثناء المكتب التنفيذي"}</p>
+      <p>المقاعد: ${U.esc(item.seats)} — المؤهلون: ${U.esc(item.eligibleVoterCount)}</p>
       ${Object.values(item.rounds||{}).map(round=>`<p>الاقتراع ${U.esc(round.round)}: ${U.esc(round.ballotsCast)} أوراق، منها ${U.esc(round.blank)} بيضاء / ملغاة</p><ul>${Object.values(round.candidateVotes||{}).map(c=>`<li>${U.esc(c.name)}: ${U.esc(c.votes)} صوت</li>`).join("")}</ul>`).join("")}
       <b>المنتخبون: ${Object.values(item.elected||{}).map(c=>U.esc(c.name)).join(" • ")}</b></section>`).join("");
   }
@@ -772,6 +851,7 @@ window.AT_FLOWS = (() => {
         const old = existingVotes[index] || {};
         const policyNote = agendaAllowsExecutive[index] ? "" : " (دون المكتب التنفيذي)";
         return [
+          ...(U.feeItem(title)?[{id:"fee_"+index,label:title+" — المبلغ المقترح بالدينار",type:"number", value:old.proposedFee||""}]:[]),
           { id: `vote_yes_${index}`, label: `${index + 1}. ${title}${policyNote} — نعم`, type: "number", value: String(old.yes ?? 0) },
           { id: `vote_no_${index}`, label: `${index + 1}. ${title}${policyNote} — لا`, type: "number", value: String(old.no ?? 0) },
           { id: `vote_abstain_${index}`, label: `${index + 1}. ${title}${policyNote} — ممتنعون`, type: "number", value: String(old.abstain ?? 0) }
@@ -782,28 +862,31 @@ window.AT_FLOWS = (() => {
         const category = window.AT_CONST.MEMBER_CATEGORIES[member.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
         const status = member.category === "NON_VOTING" ? "حاضر دون تصويت" : member.paid ? (member.category === "EXECUTIVE" && ["AGO","AGEx"].includes(d.type) ? "مسدد؛ أهلية التصويت حسب البند" : "مسدد وله حق التصويت") : "غير مسدد؛ حضور فقط";
         return {
+          disabled: !U.canAttend(member,d,policySettings),
           id: `attendee_${index}`,
           label: `حضور: ${member.name}`,
           type: "checkbox",
-          checkLabel: `${member.name} — ${member.position || category.label} (${status})`,
-          value: Boolean(priorAttendance[index]?.signed)
+          checkLabel: U.canAttend(member,d,policySettings) ? `${member.name} — ${member.position || category.label} (${status})` : member.name+" — غير مخوّل للحضور",
+          value: U.canAttend(member,d,policySettings) && Boolean(priorAttendance[index]?.signed)
         };
       });
       const v = await window.UI.formModal({
         title: `تجهيز المحضر وإكمال الجلسة — ${d.assocName}`,
-        desc: `النصاب المطلوب: ${q.quorumRequired} من المصوتين المسددين. غير المسددين يمكنهم الحضور لكن لا يدخلون في النصاب أو التصويت. يتم تطبيق قاعدة مشاركة المكتب التنفيذي على كل بند بشكل مستقل دون تغيير النصاب. في كل تصويت يجب أن تتجاوز أصوات «نعم» نصف الأصوات المعبر عنها (نعم + لا).`,
+        desc: `النصاب المطلوب ${q.quorumRequired} من أصل ${q.paidVotingCount} أعضاء مسددين.`,
+        onOpen:form=>form.querySelectorAll('[id^="f_fee_"]').forEach(el=>{el.min="0";el.step="0.01";}),
         ok: "إكمال وإرسال للمفتشية",
         fields: [
           ...attendanceFields,
+          { id: "openedBy", label: "اسم وصفة من افتتح الجلسة", value:d.openedBy||"", placeholder:"الاسم والصفة كما سجلهما الممثل" },
           { id: "startTime", label: "ساعة افتتاح الجلسة (من تطبيق الممثل)", type: "time", value: d.time || "16:00", required: true },
           { id: "endTime", label: "ساعة رفع الجلسة", type: "time", value: "19:00", required: true },
           { id: "votingMethod", label: "طريقة التصويت / الاقتراع", value: d.type === "AGE" ? "الاقتراع السري" : "التصويت بالرمز الإلكتروني" },
-          { id: "fee", label: "مبلغ الاشتراك السنوي المحدد (دج)", value: "1500", required: true },
           { id: "presName", label: "الرئيس المنتخب / الممارس", value: pres?.name || "", required: true },
           { id: "presNin", label: "رقم التعريف الوطني للرئيس (NIN)", value: pres?.nin || "", required: true },
-          { id: "paperOk", label: "تحقق المكتب", type: "checkbox", checkLabel: "أؤكد استلام الوثائق الورقية الأساسية من الجمعية", value: true },
+          ...window.AT_CONST.INSPECTION_ATTACHMENTS.map((label,i)=>({id:"carried_"+i,label:"استلم الممثل — "+label,type:"checkbox"})),
+          {id:"carriedOther",label:"وثائق أخرى استلمها الممثل",type:"textarea"},
           ...voteFields,
-          { id: "summary", label: "خلاصة المحضر ونتائج التصويت / الانتخاب", type: "textarea", value: `انعقدت الجمعية العامة ${U.gaType(d.type)} لـ ${d.assocName} بتاريخ ${d.submittedAt} بحضور النصاب القانوني وتمت المصادقة على جدول الأعمال.` }
+          { id: "summary", label: "خلاصة تقرير الممثل", type: "textarea" }
         ]
       });
       if (!v) return;
@@ -811,6 +894,12 @@ window.AT_FLOWS = (() => {
         return window.UI.toast("تغيرت أهلية تصويت أعضاء المكتب أثناء تجهيز المحضر. أعد فتح النموذج لتطبيق الإعدادات الحالية.", "warn");
       }
       const attendees = d.members.map((member, index) => ({ ...member, signed: Boolean(v[`attendee_${index}`]) }));
+      if (attendees.some(m=>m.signed&&!U.canAttend(m,d,getSettingsSafe()))) return window.UI.toast("راجع صلاحية الحضور وإثبات الصفة.","err");
+      if (!await ensureAssemblyNumber(d)) return;
+      const carriedDocs=window.AT_CONST.INSPECTION_ATTACHMENTS.filter((_,i)=>v["carried_"+i])
+        .concat((v.carriedOther||"").split("\n").map(x=>x.trim()).filter(Boolean));
+      const reportMeta={totalMemberCount:q.votingCount,assemblyNumber:d.assemblyNumber,reportCode:U.uid("REP"),carriedDocs,
+        fiscalYear:d.fiscalYear||String(d.submittedAt).slice(0,4),fiscalPeriod:d.fiscalPeriod||"YEAR"};
       const presentNum = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && m.paid).length;
       const presentUnpaid = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && !m.paid).length;
       const presentNonVoting = attendees.filter(m => m.signed && m.category === "NON_VOTING").length;
@@ -830,13 +919,13 @@ window.AT_FLOWS = (() => {
         const report = {
           id: `PV-NQ-${d.assocId}-${Date.now().toString(36)}`, dossierId: d.id, convocationRound: Number(d.convocationRound || 1), documentKind: "NO_QUORUM",
           source: d.source || "", wilaya: d.wilaya, repId: d.repId || "", assocId: d.assocId, assocName: d.assocName,
-          type: d.type, fiscalYear: String(d.submittedAt).slice(0, 4), accredited: false, heldAt: d.submittedAt,
+          type: d.type, ...reportMeta, accredited: false, heldAt: d.submittedAt,
           startTime: v.startTime || d.time || "09:30", endTime: v.endTime || "", repName: d.repName || "",
           place: d.place, presentCount: presentNum, presentUnpaidCount: presentUnpaid, presentNonVotingCount: presentNonVoting,
           totalVotingCount: q.paidVotingCount, quorumRequired: q.quorumRequired, quorumMet: false,
           attendanceSheet: attendees.map((m, idx) => ({ num: String(idx + 1).padStart(2, "0"), name: m.name, position: m.position, idNumber: m.nin, category: m.category, paid: Boolean(m.paid), signed: Boolean(m.signed) })),
           agenda: [], voteItems: [], checkedDocs: [], outcome: "NO_QUORUM",
-          summary: `محضر إثبات عدم اكتمال النصاب: حضر ${presentNum} من المصوتين المسددين، بينما النصاب المطلوب ${q.quorumRequired}. غير المسددين لا يُحتسبون في النصاب ولا يصوتون. سبب التعذر: ${reason}. ${secondDateText ? `حُددت الجلسة الثانية بتاريخ ${secondDateText}، وتتطلب حضور مصوّت مسدّد واحد على الأقل.` : "تُراجع الحالة لدى الجهة المخولة."}`
+          summary: `محضر إثبات عدم اكتمال النصاب: حضر ${presentNum} من الأعضاء المسددين، بينما النصاب المطلوب ${q.quorumRequired}. غير المسددين لا يُحتسبون في النصاب ولا يصوتون. سبب التعذر: ${reason}. ${secondDateText ? `حُددت الجلسة الثانية بتاريخ ${secondDateText}، وتتطلب حضور مصوّت مسدّد واحد على الأقل.` : "تُراجع الحالة لدى الجهة المخولة."}`
         };
         d.noQuorumReportId = report.id;
         window.state.results.push(report);
@@ -847,7 +936,7 @@ window.AT_FLOWS = (() => {
         window.App.render();
         return window.UI.toast(secondDateText ? `حُرر محضر عدم اكتمال النصاب وحدد موعد الجلسة الثانية في ${secondDateText}.` : "حُرر محضر عدم اكتمال النصاب للدعوة الثانية.", "warn");
       }
-      if (!v.paperOk) return window.UI.toast("يجب التحقق من استلام الوثائق الورقية أولاً.", "err");
+
 
       const voteItems = agendaList.map((title, index) => {
         const yes = Number(v[`vote_yes_${index}`] || 0);
@@ -855,9 +944,10 @@ window.AT_FLOWS = (() => {
         const abstain = Number(v[`vote_abstain_${index}`] || 0);
         const executiveAllowed = agendaAllowsExecutive[index];
         const eligibleVoterCount = S.eligibleAgendaVoters(attendees, d.type, title, policySettings);
-        return { title, yes, no, abstain, unanimous: yes > 0 && no === 0 && abstain === 0,
+        return { title, yes, no, abstain, ...(U.feeItem(title)?{proposedFee:U.feeValue(v["fee_"+index])}:{}), unanimous: yes > 0 && no === 0 && abstain === 0,
           executiveAllowed, eligibleVoterCount, excludeExecNote: executiveAllowed ? "" : "أعضاء المكتب التنفيذي مستثنون من التصويت وفق القاعدة المعتمدة لهذا البند." };
       });
+      if(voteItems.some(x=>U.feeItem(x.title)&&!x.proposedFee)) return window.UI.toast("أدخل المبلغ المقترح لبند الاشتراك.","warn");
       const electionResults=[];
       for(const item of plan.filter(x=>x.kind!=="YES_NO_ABSTAIN")){
         const result=await collectBallot(item,S.eligibleAgendaVoters(attendees,d.type,item.title,policySettings));
@@ -885,7 +975,7 @@ window.AT_FLOWS = (() => {
         id: U.uid(`DOS-AGE-${d.assocId}`), wilaya: d.wilaya, assocId: d.assocId, assocName: d.assocName,
         type: "AGE", status: "PENDING", initialInviteSent: false, submittedAt: "", time: "", place: d.place,
         agenda: [...(window.AT_CONST.MANDATORY_AGENDA_DEFAULTS.AGE || [])],
-        members: d.members.map(m => ({ ...m })), source: "SYSTEM",
+        members: d.members.filter(m=>m.category!=="NON_VOTING").map(m => ({ ...m })), source: "SYSTEM",
         triggeredByDossierId: d.id, decisionNote: `أُنشئت بعد رفض التصويت في «${voteDefect}» بالأغلبية.`
       } : null;
       if (forcedElection) {
@@ -923,15 +1013,15 @@ window.AT_FLOWS = (() => {
         assocId: d.assocId,
         assocName: d.assocName,
         type: d.type,
-        fiscalYear: String(d.submittedAt || U.today()).slice(0, 4),
+        ...reportMeta,
         accredited: false,
         heldAt: d.submittedAt,
         startTime: v.startTime || d.time || "16:00",
         endTime: v.endTime || "19:00",
         repName: d.repName || "ممثل مديرية الشباب والرياضة",
-        openingNote: d.openingNote || `افتتحت الجلسة من طرف رئيس النادي ${v.presName} مرحباً بالحضور ومذكراً بجدول الأعمال.`,
+        openedBy:v.openedBy||"", openingNote:d.openingNote||"",
         place: d.place,
-        subscriptionFee: v.fee,
+        subscriptionFee: voteItems.find(x=>x.proposedFee && x.yes>x.no)?.proposedFee || "",
         presidentName: electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||v.presName,
         presidentNin: electionResults.some(x=>x.kind==="PRESIDENT")?(window.state.candidates.find(c=>c.id===electionResults.find(x=>x.kind==="PRESIDENT").elected[0]?.id)?.nin||""):v.presNin,
         presentCount: presentNum,
@@ -975,6 +1065,7 @@ window.AT_FLOWS = (() => {
     const editable = !["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(d.status);
     const actions = `<section class="panel" style="margin-top:14px"><h3>إجراءات الطلب</h3>
       <div class="row-actions">
+      ${P.hasPerm("members.add") && d.status==="PENDING" ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.addMember('${U.esc(d.assocId)}','${U.esc(d.id)}')">إضافة حاضر وإثبات صفته</button>` : ""}
       ${P.hasPerm("ga.request") && editable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.addDossierFiles('${U.esc(d.id)}')">إضافة ملفات</button>` : ""}
       ${P.hasPerm("ga.agenda") && editable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.addAgenda('${U.esc(d.id)}')">إضافة نقطة لجدول الأعمال</button>` : ""}
       ${P.hasPerm("ga.approve") && d.status === "PENDING" ? `<button type="button" class="btn btn-sm btn-primary" ${ageLocked ? "disabled" : ""} onclick="AT_FLOWS.approveGA('${U.esc(d.id)}')">اعتماد الطلب وتعيين ممثل</button>` : ""}
@@ -988,10 +1079,11 @@ window.AT_FLOWS = (() => {
     window.UI.openModal(
       `${d.assocName} — ${U.gaType(d.type)}`,
       `<p>${U.badge(l, c)} ${ageLocked ? U.badge("مقفلة بسبب طعن معلق", "danger") : ""} &nbsp; ${U.esc(d.submittedAt)} ${U.esc(d.time || "")} — ${U.esc(d.place || "")}</p>
+       <p>رقم الجمعية العامة <bdi>${U.esc(d.assemblyNumber||"—")}</bdi> · ${U.esc(U.periodText(d))}</p>
        ${d.repName ? `<p class="small muted" style="margin-top:4px">ممثل المديرية المكلّف: <b>${U.esc(d.repName)}</b></p>` : ""}
        ${d.decisionNote ? `<div class="alert alert-warn" style="margin-top:8px">${U.esc(U.maskSensitiveText(d.decisionNote))}</div>` : ""}
        <div class="quorum-box" style="margin-top:10px">
-         <b>النصاب القانوني (${q.ratioLabel}):</b> مصوّتون مسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب: <b>${q.quorumRequired}</b> — مستثنون دون تصويت: ${q.nonVotingCount}
+         <b>النصاب القانوني (${q.ratioLabel}):</b> الأعضاء المسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب: <b>${q.quorumRequired}</b> — مستثنون دون تصويت: ${q.nonVotingCount}
        </div>
        <h3 style="margin:10px 0 4px">الوثائق المرفقة بالطلب (${d.source === "APP" ? "من تطبيق الجمعية" : "من البوابة"})</h3>
        ${renderDossierAttachmentsHtml(d.assocId, d)}
@@ -1220,6 +1312,34 @@ window.AT_FLOWS = (() => {
     label.querySelector("b").textContent = input.files.length ? "تغيير" : "إرفاق";
   }
 
+  function documentList(label, items) {
+    const list=Object.values(items||{}).filter(Boolean);
+    return list.length ? `<h4>${U.esc(label)}</h4><ul>${list.map(x=>`<li>${U.esc(x)}</li>`).join("")}</ul>` : "";
+  }
+
+  function viewArchiveFiles(id) {
+    if(!P.hasPerm("archive.view"))return;
+    const a=window.App.vis(window.state.archive||[]).find(x=>x.id===id);
+    if(!a)return;
+    const names=new Map();
+    for(const ref of [...Object.values(a.requestAttachments||{}),...Object.values(a.attachmentRefs||{}),...Object.values(a.extraFiles||{})]){
+      names.set(ref.fileId||ref.id||ref.name,ref.name||ref.fileName||ref.category||ref.fileId);
+    }
+    const files=M.visibleFiles().filter(f=>f.assocId===a.assocId && f.wilaya===a.wilaya &&
+      (names.has(f.id) || (a.dossierId && f.dossierId===a.dossierId)));
+    for(const f of files)names.set(f.id,f.name);
+    const docs=[...names].map(([id,name])=>`<li>${U.esc(name)} ${files.some(f=>f.id===id) && /^[A-Za-z0-9_-]+$/.test(id) ?
+      `<button class="btn btn-sm" onclick="AT_MAIL.openFile('${id}')">معاينة</button>` : ""}</li>`).join("");
+    window.UI.openModal("ملف الجمعية العامة — "+a.assocName,`
+      <p>رقم الجمعية العامة <bdi>${U.esc(a.assemblyNumber||"—")}</bdi></p>
+      <p>مرجع تقرير الممثل <bdi>${U.esc(a.reportCode||a.pvId)}</bdi></p>
+      <p>${U.esc(a.reportSummary||a.summary||"")}</p>
+      ${documentList("وثائق استلمها الممثل",a.carriedDocs)}
+      ${documentList("اطّلع عليها مكتب الجمعيات",Object.values(a.bureauReviewedDocs||{}).map(id=>names.get(id)||id))}
+      ${documentList("وثائق ورقية استلمتها المفتشية وتحققت منها",a.checkedDocs)}
+      <h4>الوثائق الرقمية</h4><ul>${docs||"—"}</ul>`);
+  }
+
   function openInspectionWorkbench(pvId) {
     if (!P.hasPerm("pv.accredit")) return window.UI.toast(`الاعتماد النهائي للمحضر من صلاحية ${U.roleLabel("INSPECTION", window.currentUser?.wilaya)}.`, "err");
     const r = window.state.results.find(x => x.id === pvId);
@@ -1233,11 +1353,12 @@ window.AT_FLOWS = (() => {
     const ageLocked = r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId);
     const settings = getSettingsSafe();
     const minLen = Number(settings.minVisaLength || DEFAULT_MIN_VISA_LEN);
-    const defaultDate = U.today();
-    const autoVisa = r.inspectionVisa || U.generateAutoVisa(r.wilaya, assoc?.accreditation, defaultDate);
+    const defaultDate = U.algeriaDate();
+    const autoVisa = U.generateAutoVisa(r.wilaya, assoc?.accreditation, defaultDate);
 
     const docsHtml = window.AT_CONST.INSPECTION_ATTACHMENTS.map((label, index) =>
-      attachmentPicker(label, `class="insp-file" data-slot="${index}"`)).join("");
+      `<div><label class="doc-check-item"><input type="checkbox" class="insp-reviewed" value="${U.esc(label)}">${U.esc(label)}</label>
+        ${attachmentPicker("نسخة رقمية", `class="insp-file" data-slot="${index}"`)}</div>`).join("");
     const refs = Object.values(r.attachmentRefs || {});
     const portalFiles = (window.state.files || []).filter(f =>
       f.wilaya === r.wilaya && f.assocId === r.assocId &&
@@ -1262,8 +1383,13 @@ window.AT_FLOWS = (() => {
         <div class="alert alert-info" style="flex:1;margin:0">
           <b>الجمعية:</b> ${U.esc(r.assocName)} (${U.esc(U.wName(r.wilaya))}) — ${U.gaType(r.type)}<br>
           <b>رقم الاعتماد:</b> <span class="ltr">${U.esc(r.accreditation || assoc?.accreditation || "—")}</span> • <b>تاريخ ومكان الانعقاد:</b> ${U.esc(r.heldAt || dossier?.submittedAt || "—")} — ${U.esc(r.place || "—")}<br>
-          <b>الحضور المسجّل:</b> ${r.presentCount || "—"} (النصاب: ${r.quorumRequired || "—"}) • <b>الاشتراك:</b> ${U.esc(r.subscriptionFee || "—")} دج<br>
-          <b>المحضر الوارد من التطبيق:</b> ${U.esc(r.appReport || r.summary)}
+          <b>${U.esc(U.periodText(r.fiscalYear?r:dossier||r))}</b> · <bdi>${U.esc(r.assemblyNumber||dossier?.assemblyNumber||"—")}</bdi><br>
+          ${U.esc(U.memberAttendance(r))} ${U.esc(U.quorumSentence(r))}<br>
+          <b>تقرير الممثل</b> <bdi>${U.esc(r.reportCode||r.id)}</bdi><br>${U.esc(r.appReport || r.summary)}
+          ${U.esc(U.sharedExclusion(r))}
+          ${Object.values(r.voteItems||{}).map(v=>`<p>${U.esc(U.voteSentence(v,r))}</p>`).join("")}
+          ${documentList("استلمها الممثل",r.carriedDocs)}
+          ${documentList("اطّلع عليها مكتب الجمعيات",Object.values(dossier?.bureauReviewedDocs||{}).map(id=>portalFiles.find(f=>f.id===id)?.name||uniqueAtts.find(f=>f.id===id)?.name||id))}
         </div>
         ${electionResultsHtml(r)}
         <div id="inspQrPreview">${U.renderQrHtml({ ...r, inspectionVisa: autoVisa, visaDate: defaultDate, heldAt: r.heldAt || dossier?.submittedAt })}</div>
@@ -1272,7 +1398,9 @@ window.AT_FLOWS = (() => {
       <div class="panel" style="margin-bottom:12px;padding:12px">
         <h3 style="margin-bottom:4px"><i class="fas fa-paperclip"></i> المرفقات</h3>
         ${attachedListHtml}
+        <h4>الوثائق الورقية المستلمة والمتحقّق منها</h4>
         <div class="grid2 inspection-files">${docsHtml}
+          <label class="form-label">وثائق ورقية أخرى تم التحقق منها<textarea class="form-input" id="inspOtherDocs" placeholder="وثيقة في كل سطر"></textarea></label>
           ${attachmentPicker("ملفات أخرى", 'class="insp-file" id="inspExtraFile"')}
         </div>
       </div>
@@ -1336,22 +1464,29 @@ window.AT_FLOWS = (() => {
         return window.UI.toast("المحضر لا يطابق الدورة النشطة؛ يحتاج مراجعة.", "err");
       }
       const assoc = findA(r.assocId);
-      const visaDate = U.today();
-      const visa = (U.$("inspVisa")?.value || "").trim() || U.generateAutoVisa(r.wilaya, assoc?.accreditation, visaDate);
+      const checkedDocs=[...new Set([...Array.from(document.querySelectorAll(".insp-reviewed:checked"),x=>x.value),
+        ...(U.$("inspOtherDocs")?.value||"").split("\n").map(x=>x.trim()).filter(Boolean)])];
       const note = (U.$("inspNote")?.value || "").trim();
       const settings = getSettingsSafe();
       const minLen = Number(settings.minVisaLength || DEFAULT_MIN_VISA_LEN);
 
-      if (visa.length < minLen || !visaDate) {
-        return window.UI.toast("تعذر توليد التأشيرة أو التاريخ.", "err");
-      }
       if (r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId)) {
         return window.UI.toast("لا يمكن الاعتماد لوجود طعن معلق في الجمعية الانتخابية.", "err");
       }
 
-      const added = await inspectionFiles(r, `مرفق تدقيق — ${r.assocName} (${visa})`, document.querySelectorAll(".insp-file"));
+      if(activeDossier && !await ensureAssemblyNumber(activeDossier))return;
+      const added = await inspectionFiles(r, `مرفق تدقيق — ${r.assocName} (${r.reportCode||r.id})`, document.querySelectorAll(".insp-file"));
       if (!added || !P.hasPerm("pv.accredit") || r.accredited || (!window.App.isNat() && r.wilaya !== window.currentUser?.wilaya)) return;
       if (r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId)) return window.UI.toast("يوجد طعن معلّق.", "err");
+      const visaDate=U.algeriaDate();
+      let visa;
+      try { visa=await U.reserveNumber("pv",r,assoc,visaDate); }
+      catch { return window.UI.toast("تعذر حجز رقم المحضر. أعد المحاولة عند الاتصال.","err"); }
+      if (visa.length < minLen || window.state.results.find(x=>x.id===pvId)!==r || r.accredited ||
+        window.state.archive.some(x=>x.pvId===r.id||x.inspectionVisa===visa) || !P.hasPerm("pv.accredit") ||
+        (!window.App.isNat() && r.wilaya!==window.currentUser?.wilaya) ||
+        (r.documentKind!=="NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId,r.dossierId)))
+        return window.UI.toast("تغيّر الملف، أعد فتح المحضر.","warn");
       const extraFiles = [...Object.values(r.extraFiles || {}), ...added];
       const dossier = activeDossier;
       const heldAt = r.heldAt || dossier?.submittedAt || U.today();
@@ -1365,9 +1500,14 @@ window.AT_FLOWS = (() => {
         repId: dossier?.repId || r.repId || ""
       });
 
+      const archiveVotes=Object.values(r.voteItems||dossier?.voteItems||{}).map(v=>U.feeItem(v.title)?
+        {...v,proposedFee:v.proposedFee||U.feeValue(r.subscriptionFee)}:v);
       Object.assign(r, {
         accredited: true,
-        accreditedAt: U.today(),
+        accreditedAt: visaDate,
+        assemblyNumber: dossier?.assemblyNumber || r.assemblyNumber || "",
+        fiscalPeriod:r.fiscalPeriod || dossier?.fiscalPeriod || "YEAR",
+        reportCode:r.reportCode || r.id, checkedDocs,
         heldAt,
         inspectionVisa: visa,
         visaDate,
@@ -1380,7 +1520,8 @@ window.AT_FLOWS = (() => {
 
       if (dossier && r.documentKind !== "NO_QUORUM") {
         dossier.status = "ARCHIVED";
-        dossier.inspectionAccreditedAt = U.today();
+        dossier.inspectionAccreditedAt = visaDate;
+        dossier.approvedReportId = r.id;
         dossier.inspectionVisa = visa;
         if (dossier.type === "AGE" && dossier.triggeredByDossierId && r.outcome === "APPROVED_BY_MAJORITY" && assoc) {
           assoc.executiveBoardStatus = "RENEWED";
@@ -1402,13 +1543,21 @@ window.AT_FLOWS = (() => {
           outcome: r.outcome || "",
           boardResignationRequired: Boolean(r.boardResignationRequired),
           type: r.type,
-          fiscalYear: r.fiscalYear || String(heldAt || U.today()).slice(0, 4),
+          fiscalYear: dossier?.fiscalYear || r.fiscalYear || String(heldAt || U.today()).slice(0, 4),
           heldAt,
           startTime: r.startTime || dossier?.time || "16:00",
           endTime: r.endTime || "19:00",
           repName: r.repName || dossier?.repName || "ممثل مديرية الشباب والرياضة",
+          openedBy:r.openedBy || dossier?.openedBy || "",
+          totalMemberCount:r.totalMemberCount ?? (Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING").length || null),
           openingNote: r.openingNote || dossier?.openingNote || "",
-          accreditedAt: U.today(),
+          accreditedAt: visaDate,
+          minutesVersion:2, assemblyNumber:r.assemblyNumber, reportCode:r.reportCode,
+          fiscalPeriod:r.fiscalPeriod, wilayaName:U.wName(r.wilaya).replace(/^\d+\s*/,""),
+          convocationRound:r.convocationRound||1,openingPresentCount:r.openingPresentCount??r.presentCount??0,
+          carriedDocs:Object.values(r.carriedDocs||{}),checkedDocs,
+          requestAttachments:Object.values(dossier?.attachments||{}).map(f=>({id:f.id||f.fileId||"",name:f.name||"",category:f.category||""})),
+          bureauReviewedDocs:Object.values(dossier?.bureauReviewedDocs||{}),
           inspectionVisa: visa,
           visaDate,
           inspectionNote: note,
@@ -1418,7 +1567,7 @@ window.AT_FLOWS = (() => {
           qrImage: U.pvQrDataUrl(r),
           presidentName: r.presidentName || "",
           presidentNin: r.presidentNin || "",
-          subscriptionFee: r.subscriptionFee || "",
+          subscriptionFee: archiveVotes.find(v=>v.proposedFee && Number(v.yes)>Number(v.no))?.proposedFee || "",
           place: r.place || "",
           presentCount: r.presentCount || 0,
           presentUnpaidCount: r.presentUnpaidCount || 0,
@@ -1429,7 +1578,7 @@ window.AT_FLOWS = (() => {
           quorumRequired: r.quorumRequired || 0,
           votingMethod: r.votingMethod || "الاقتراع السري",
           agenda: r.agenda || dossier?.agenda || [],
-          voteItems: r.voteItems || dossier?.voteItems || [],
+          voteItems: archiveVotes,
           electionResults: r.electionResults || [],
           attendanceSheet: r.attendanceSheet || dossier?.attendanceSheet || [],
           voteCodesSheet: codeSheet(r,dossier),
@@ -1456,10 +1605,11 @@ window.AT_FLOWS = (() => {
       S.notify("اعتماد وأرشفة محضر رسمي", `${r.assocName} — تأشيرة ${visa}.`, r.assocId);
       S.logAudit("اعتماد المفتشية وأرشفة المحضر", `${r.assocName} — تأشيرة ${visa}`, r.wilaya);
       const archivedReport = window.state.archive.find(item => item.pvId === r.id);
+      if(dossier && r.documentKind!=="NO_QUORUM") dossier.approvedArchiveId=archivedReport.id;
       await S.saveState({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archiveId: archivedReport.id, files: true, audit: true });
       const delivery = archivedReport && await M.sendMail(
         `اعتماد رسمي لمحضر الجمعية العامة — ${r.assocName} (${visa})`,
-        `تأشيرة المفتشية: ${visa} بتاريخ ${visaDate}\nالخلاصة: ${r.summary}`,
+        `رقم المحضر: ${visa}\nتاريخ الاعتماد: ${visaDate}`,
         noticeTarget("association", assoc),
         "PV_ACCREDITED",
         { reportId: archivedReport.id }
@@ -1484,8 +1634,6 @@ window.AT_FLOWS = (() => {
   }
 
   function printPV(mode) {
-    const stamp = U.$("pvPrintAttribution");
-    if (stamp) stamp.textContent = stamp.dataset.printLabel;
     const clearPrintMode = () => document.body.classList.remove("pv-print-doc", "pv-print-codes", "pv-print-all");
     clearPrintMode();
     document.body.classList.add(mode === "all" ? "pv-print-all" : mode === "codes" ? "pv-print-codes" : "pv-print-doc");
@@ -1587,7 +1735,7 @@ window.AT_FLOWS = (() => {
         }
         if (!unchanged()) return window.UI.toast("أعد فتح آخر نسخة من المحضر.", "warn");
         const c = { id: correctionId, originalArchiveId: id, previousId: current.id,
-          assocId: arc.assocId, wilaya: arc.wilaya, inspectionVisa: visa, visaDate: U.today(),
+          assocId: arc.assocId, wilaya: arc.wilaya, inspectionVisa: visa, visaDate: U.algeriaDate(),
           issuerRole: U.roleLabel("INSPECTION", arc.wilaya), createdAt: new Date().toISOString(),
           place, inspectionNote: note, reason, evidence };
         const revised = correctedView(arc, c);
@@ -1618,23 +1766,14 @@ window.AT_FLOWS = (() => {
     const assoc = findA(r.assocId);
     const noQuorumReport = r.documentKind === "NO_QUORUM";
     const qrHtml = U.renderQrHtml(r);
-    const isEmailSource = r.source === "EMAIL" || dossier?.source === "EMAIL";
-    const printAttribution = isEmailSource
-      ? "مرسلة من طرف المفتشية الولائية"
-      : `جهة الطباعة: ${U.roleLabel(window.currentUser?.role, window.currentUser?.wilaya) || "مستخدم المنصة"}`;
-
     const gaTitleWord = r.type === "AGE" ? "الانتخابية" : r.type === "AGEx" ? "الاستثنائية" : "العادية";
-    const fiscalYear = r.fiscalYear || String(r.heldAt || dossier?.submittedAt || U.today()).slice(0, 4);
     const heldAt = r.heldAt || dossier?.submittedAt || "—";
     const startTime = r.startTime || dossier?.time || "16:00";
     const endTime = r.endTime || "19:00";
     const repName = r.repName || dossier?.repName || "ممثل مديرية الشباب والرياضة";
-    const presentCount = r.presentCount || 0;
     const membersList = dossier?.members || [];
-    const totalVotingCount = r.totalVotingCount || membersList.filter(m => m.category !== "NON_VOTING").length || presentCount;
-    const execCount = r.execPresentCount ?? membersList.filter(m => m.category === "EXECUTIVE").length;
-    const genCount = r.generalPresentCount ?? Math.max(0, presentCount - execCount);
-    const openingNote = U.maskSensitiveText(r.openingNote || (noQuorumReport ? "تعذر افتتاح المداولات لعدم اكتمال النصاب القانوني." : `افتتحت الجلسة من طرف رئيس النادي ${r.presidentName || ""} مرحباً بالحضور ومذكراً بجدول الأعمال المتمثل في:`));
+    const exclusion=U.sharedExclusion(r);
+    const repLabel=/^ممثل (مديرية )?الشباب والرياضة$/.test(repName) ? "" : "، السيد "+repName;
     const agendaList = (r.agenda && r.agenda.length) ? r.agenda : (dossier?.agenda || []);
     const voteItems = (r.voteItems && r.voteItems.length) ? r.voteItems : (dossier?.voteItems || []);
     const votingMethod = r.votingMethod || (r.type === "AGE" ? "الاقتراع السري" : "التصويت بالرمز الإلكتروني");
@@ -1654,32 +1793,19 @@ window.AT_FLOWS = (() => {
 
     const voteCodes = codeSheet(r,dossier);
 
-    const extraHtml = Array.isArray(r.extraFiles) && r.extraFiles.length
-      ? `<div style="margin-top:10px" class="no-print"><b>المرفقات</b> ${r.extraFiles.map(ef => `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(ef.id)}')">${U.esc([ef.category, ef.name].filter(Boolean).join(" — "))}</button>`).join(" ")}</div>`
-      : "";
-
     const agendaHtml = noQuorumReport ? "" : agendaList.length
       ? `<ul class="pv-doc-list">${agendaList.map(item => `<li>- ${U.esc(U.maskSensitiveText(item))}.</li>`).join("")}</ul>`
       : `<p class="small muted">لم تُدرج نقاط جدول أعمال.</p>`;
 
-    const votesTextHtml = noQuorumReport ? "" : voteItems.length
-      ? voteItems.map(v => {
-          const absTxt = Number(v.abstain || 0) > 0 ? ` و${Number(v.abstain)} ممتنع` : "";
-          const outcomeText = Number(v.yes || 0) > Number(v.no || 0)
-            ? "تمت المصادقة عليه بالأغلبية"
-            : Number(v.no || 0) > Number(v.yes || 0)
-              ? "رُفض بأغلبية أصوات لا وتترتب عليه الإجراءات المسجلة في الخلاصة"
-              : "لم تتحقق أغلبية تتجاوز 50٪ ولم تتم المصادقة";
-          return `<p class="pv-doc-para">تم عرض ومناقشة <b>${U.esc(U.maskSensitiveText(v.title))}</b> على الحضور، ${outcomeText} (${Number(v.yes || 0)} نعم، ${Number(v.no || 0)} لا${absTxt}). ${U.esc(U.maskSensitiveText(v.excludeExecNote || ""))}</p>`;
-        }).join("")
-      : `<p class="pv-doc-para">${U.esc(U.maskSensitiveText(r.summary || ""))}</p>`;
+    const votesTextHtml = noQuorumReport ? "" : Object.values(voteItems).map(v =>
+      `<p class="pv-doc-para">${U.esc(U.voteSentence(v,r))}</p>`).join("");
 
     const attTableRows = attendanceRows.map(row => `
       <tr>
         <td class="pv-att-num">${U.esc(row.num || "")}</td>
         <td>${U.esc(row.name || "")}</td>
         <td>${U.esc(row.position || "")}</td>
-        <td>${row.category === "NON_VOTING" ? "حضور دون تصويت" : row.paid ? "مسدد — يحق له التصويت" : "غير مسدد — حضور فقط"}</td>
+        <td>${row.category === "NON_VOTING" ? "حضور دون تصويت" : !row.paid ? "غير مسدد" : row.category==="EXECUTIVE" ? "مسدد — حسب البند" : "مسدد"}</td>
         <td class="ltr">${U.esc(U.maskNin(row.idNumber))}</td>
         <td class="pv-att-sign">${row.signed ? '<span class="small muted">حاضر / موقّع</span>' : ""}</td>
       </tr>
@@ -1707,30 +1833,19 @@ window.AT_FLOWS = (() => {
 
       <div id="pv">
         <section class="pv-section pv-doc-paper" data-pv-sec="doc">
+          <div class="pv-national">الجمهورية الجزائرية الديمقراطية الشعبية<br>وزارة الشباب والرياضة<br>ولاية ${U.esc(r.wilayaName || U.wName(r.wilaya).replace(/^\d+\s*/,""))}<br>مديرية الشباب والرياضة</div>
           <div class="pv-header-grid">
-            <div style="flex:1">
-              <div class="small muted">${U.esc(U.wName(r.wilaya))} • اعتماد رقم: <span class="ltr">${U.esc(r.accreditation || assoc?.accreditation || "—")}</span></div>
-              <h2 class="pv-doc-title">${version ? "محضر تصحيحي — " : ""}${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : `محضر الجمعية العامة ${gaTitleWord}`} لسنة ${U.esc(fiscalYear)}</h2>
+            <div style="flex:1;text-align:center;align-self:center">
+              <h2 class="pv-doc-title">${version ? "محضر تصحيحي — " : ""}${noQuorumReport ? "محضر إثبات عدم اكتمال النصاب" : `محضر الجمعية العامة ${gaTitleWord}`} ${U.esc(U.periodText(r))}</h2>
               <div class="pv-doc-club">${U.esc(r.assocName)}</div>
+              <div>رقم الاعتماد: <bdi>${U.esc(r.accreditation||assoc?.accreditation||"—")}</bdi></div>
             </div>
-            <div class="pv-qr-stack">
-              ${qrHtml}
-              ${r.inspectionVisa ? `<div class="pv-print-attribution">الجهة المصدرة: ${U.esc(r.issuerRole || U.roleLabel("INSPECTION", r.wilaya))}</div>` : ""}
-              <div id="pvPrintAttribution" class="pv-print-attribution" data-print-label="${U.esc(U.maskSensitiveText(printAttribution))}">${U.esc(U.maskSensitiveText(printAttribution))}</div>
-            </div>
+            <div class="pv-qr-stack">${qrHtml}</div>
           </div>
-
-          ${noQuorumReport ? `<p class="pv-doc-para">اجتمعت الجمعية العامة ${gaTitleWord} بتاريخ <b class="ltr">${U.esc(heldAt)}</b> في <b>${U.esc(r.place || "مقر النادي")}</b>. حضر ${presentCount} من المصوتين المسددين، والنصاب المطلوب ${r.quorumRequired}. غير المسددين يسمح لهم بالحضور دون احتسابهم أو منحهم حق التصويت.</p><p class="pv-doc-para">${U.esc(U.maskSensitiveText(r.summary || openingNote))}</p>` : `<p class="pv-doc-para">
-            انعقدت الجمعية العامة ${gaTitleWord} للنادي المذكور أعلاه يوم: <b class="ltr">${U.esc(heldAt)}</b> على الساعة: <b class="ltr">${U.esc(startTime)}</b>
-            بــ : <b>${U.esc(r.place || "مقر النادي")}</b> بحضور ممثل الشباب والرياضة السيد: <b>${U.esc(repName)}</b>.
-          </p>
-
-          <p class="pv-doc-para">
-            وبعد اكتمال النصاب القانوني بحضور <b>${presentCount}</b> عضو من أصل <b>${totalVotingCount}</b> من الجمعية العامة
-            (<b>${execCount}</b> أعضاء مكتب و<b>${genCount}</b> أعضاء من الجمعية العامة).
-            ${U.esc(openingNote)}
-          </p>`}
-
+          <p class="pv-doc-para">${noQuorumReport?"اجتمعت":"انعقدت"} الجمعية العامة ${gaTitleWord} يوم ${U.esc(U.meetingDay(heldAt))} على الساعة <bdi>${U.esc(startTime)}</bdi>
+            في ${U.esc(r.place||"مقر النادي")} بحضور ممثل مديرية الشباب والرياضة${U.esc(repLabel)}، ${U.esc(U.memberAttendance(r))}</p>
+          <p class="pv-doc-para">${U.esc(U.maskSensitiveText(U.quorumSentence(r)))}</p>
+          ${noQuorumReport?`<p>${U.esc(U.maskSensitiveText(r.summary||r.reason||""))}</p>`:""}
           ${agendaHtml}
 
           <div class="pv-doc-votes-block">
@@ -1738,20 +1853,19 @@ window.AT_FLOWS = (() => {
           ${noQuorumReport?"":electionResultsHtml(r)}
           </div>
 
-          ${noQuorumReport ? "" : `<p class="pv-doc-para">وقد تمت العملية الانتخابية / التصويتية عن طريق <b>${U.esc(votingMethod)}</b>.</p><p class="pv-doc-close">رفعت الجلسة في تمام الساعة <b class="ltr">${U.esc(endTime)}</b>.</p>`}
+          ${noQuorumReport ? "" : `<p class="pv-doc-para">جرى التصويت عن طريق <b>${U.esc(votingMethod)}</b>.</p><p class="pv-doc-close">رفعت الجلسة في تمام الساعة <b class="ltr">${U.esc(endTime)}</b>.</p>`}
 
           <div class="pv-doc-meta-box">
             <dl class="kv">
               ${version ? `<dt>تأشيرة المحضر الأصلي</dt><dd dir="ltr">${U.esc(base.inspectionVisa)}</dd>
                 <dt>تعليل التصحيح</dt><dd>${U.esc(version.reason || "مستند مؤيد محفوظ لدى المفتشية")}</dd>` : ""}
-              <dt>تأشيرة المفتشية</dt><dd class="ltr"><b>${U.esc(r.inspectionVisa || "قيد التدقيق")}</b></dd>
-              <dt>تاريخ التأشير والاعتماد</dt><dd>${U.esc(r.visaDate || r.accreditedAt || "—")}</dd>
-              <dt>الاشتراك السنوي المحدد</dt><dd>${U.esc(r.subscriptionFee || "—")} دج</dd>
-              ${r.presidentName ? `<dt>رئيس النادي</dt><dd>${U.esc(r.presidentName)} (<span class="ltr">${U.esc(U.maskNin(r.presidentNin))}</span>)</dd>` : ""}
+              ${r.assemblyNumber ? `<dt>رقم الجمعية العامة</dt><dd dir="ltr">${U.esc(r.assemblyNumber)}</dd>`:""}
+              <dt>تاريخ الاعتماد</dt><dd>${U.esc(r.visaDate || r.accreditedAt || "—")}</dd>
+              ${r.presidentName ? `<dt>رئيس النادي</dt><dd>${U.esc(r.presidentName)}</dd>` : ""}
               ${r.inspectionNote ? `<dt>ملاحظات المفتشية</dt><dd>${U.esc(U.maskSensitiveText(r.inspectionNote))}</dd>` : ""}
             </dl>
+            ${exclusion?`<p class="pv-exclusion-note">ملاحظة: ${U.esc(exclusion)}</p>`:""}
           </div>
-          ${extraHtml}
         </section>
 
         <section class="pv-section pv-doc-paper pv-page-break hidden" data-pv-sec="attendance">
@@ -2168,7 +2282,7 @@ window.AT_FLOWS = (() => {
     createAssoc, setAssocStatus, regenCode, deleteAssoc, viewAssoc,
     editRegisteredEmail,
     addMember, editMemberEmail, removeMember, togglePaid, importMembers,
-    requestGA, approveGA, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
+    viewArchiveFiles, requestGA, approveGA, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
     showAttachmentNames, openInspectionWorkbench, confirmAccreditation, canCorrect, versions, openCorrection, viewPV, switchPvSection, printPV, verifyVoteCode,
     registerRepresentative, approveRepresentativeRequest, rejectRepresentativeRequest,

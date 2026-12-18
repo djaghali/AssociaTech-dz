@@ -137,7 +137,7 @@ window.UI = (() => {
           return `<select class="form-input" id="f_${U.esc(f.id)}" ${f.required ? "required" : ""}>${(f.options || []).map(([v, l]) => `<option value="${U.esc(v)}" ${f.value === v ? "selected" : ""}>${U.esc(l)}</option>`).join("")}</select>`;
         }
         if (f.type === "checkbox") {
-          return `<label class="doc-check-item"><input type="checkbox" id="f_${U.esc(f.id)}" ${f.value ? "checked" : ""}><span>${U.esc(f.checkLabel || f.label)}</span></label>`;
+          return `<label class="doc-check-item"><input type="checkbox" ${f.disabled ? "disabled" : ""} id="f_${U.esc(f.id)}" ${f.value ? "checked" : ""}><span>${U.esc(f.checkLabel || f.label)}</span></label>`;
         }
         const fieldType = f.type || (/nin/i.test(f.id) ? "password" : "text");
         return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
@@ -160,6 +160,7 @@ window.UI = (() => {
         </form>
       `;
       openModal(o.title, bodyHtml, Boolean(o.wide));
+      o.onOpen?.(U.$("modalBody").querySelector("form"));
     });
   }
 

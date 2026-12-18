@@ -137,7 +137,7 @@ window.AT_PAGES = (() => {
       const list = sortByW(D.filter(d => S.calculateQuorum(d).quorumRequired > 0));
       title = `الملفات ذات النصاب القانوني المحسوب (${list.length})`;
       tableHtml = window.UI.table(
-        ["الولاية", "الجمعية", "النوع", "المصوتون المسددون", "حاضرون دون تصويت", "النصاب المطلوب"],
+        ["الولاية", "الجمعية", "النوع", "الأعضاء المسددون", "حاضرون دون تصويت", "النصاب المطلوب"],
         list.map(d => {
           const q = S.calculateQuorum(d);
           return `<tr><td>${U.esc(U.wName(d.wilaya))}</td><td><b>${U.esc(d.assocName)}</b></td><td>${U.esc(U.gaType(d.type))}</td><td>${q.paidVotingCount} / ${q.votingCount}</td><td>${q.nonVotingCount}</td><td><b>${q.quorumRequired}</b></td></tr>`;
@@ -264,6 +264,7 @@ window.AT_PAGES = (() => {
     const id = U.esc(arc.id);
     return `<div class="row-actions">
       <button class="btn btn-sm" onclick="AT_FLOWS.viewPV('${id}')">${versions.length ? "المحضر الأصلي" : "عرض المحضر"}</button>
+      <button class="btn btn-sm" onclick="AT_FLOWS.viewArchiveFiles('${id}')">الملف الإداري</button>
       ${versions.map(c => `<button class="btn btn-sm" onclick="AT_FLOWS.viewPV('${id}','${U.esc(c.id)}')">تصحيح <bdi>${U.esc(c.inspectionVisa)}</bdi></button>`).join("")}
       ${flows.canCorrect(arc) ? `<button class="btn btn-sm btn-primary no-print" onclick="AT_FLOWS.openCorrection('${id}')">محضر تصحيحي</button>` : ""}
     </div>`;
@@ -272,7 +273,7 @@ window.AT_PAGES = (() => {
   function buildArchiveRows(queryText) {
     const q = String(queryText || "").trim().toLowerCase();
     return window.App.vis(window.state.archive || [])
-      .filter(x => !q || `${x.assocName} ${x.inspectionVisa} ${x.presidentName} ${x.presidentNin} ${window.AT_FLOWS.versions(x).map(c => c.inspectionVisa).join(" ")}`.toLowerCase().includes(q))
+      .filter(x => !q || `${x.assocName} ${x.inspectionVisa} ${x.assemblyNumber||""} ${x.reportCode||""} ${x.presidentName} ${x.presidentNin} ${window.AT_FLOWS.versions(x).map(c => c.inspectionVisa).join(" ")}`.toLowerCase().includes(q))
       .map(x => `<tr>
         <td><b>${U.esc(x.assocName)}</b></td>
         <td>${U.esc(U.wName(x.wilaya))}</td>
@@ -505,7 +506,7 @@ window.AT_PAGES = (() => {
       return window.UI.head("الأعضاء وحساب النصاب القانوني", `${a.name}`, actions)
         + `<div class="quorum-box">
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
-              <span><b>إجمالي المسجلين:</b> ${q.total} • <b>المصوتون:</b> ${q.votingCount} • <b>المسددون:</b> ${q.paidVotingCount} (${paidPct}%) • <b>حاضرون دون تصويت (مستثنون):</b> ${q.nonVotingCount}</span>
+              <span><b>إجمالي المسجلين:</b> ${q.total} • <b>أعضاء الجمعية:</b> ${q.votingCount} • <b>المسددون:</b> ${q.paidVotingCount} (${paidPct}%) • <b>حاضرون دون تصويت (مستثنون):</b> ${q.nonVotingCount}</span>
               <span><b>النصاب القانوني المطلوب (${U.esc(q.ratioLabel)}):</b> <b style="color:var(--primary);font-size:15px">${q.quorumRequired} عضو</b></span>
             </div>
             <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>
@@ -646,7 +647,7 @@ window.AT_PAGES = (() => {
           </td>
           <td>${r.documentKind === "NO_QUORUM" ? "محضر عدم اكتمال النصاب" : U.esc(U.gaType(r.type))}</td>
           <td>${U.esc(r.place || "—")}</td>
-          <td>${U.esc(r.presentCount ?? "—")} / ${U.esc(r.quorumRequired ?? "—")}</td>
+          <td>${U.esc(r.openingPresentCount ?? r.presentCount ?? "—")} / ${U.esc(r.quorumRequired ?? "—")}</td>
           <td>${ageLocked ? U.badge("طعن معلّق", "danger") : U.badge(r.documentKind === "NO_QUORUM" ? "محضر عدم نصاب" : "بانتظار التدقيق", "warn")}</td>
           <td><div class="row-actions">
             ${canAcc ? `<button type="button" class="btn btn-sm btn-primary" onclick="AT_FLOWS.openInspectionWorkbench('${U.esc(r.id)}')"><i class="fas fa-clipboard-check"></i> ${r.documentKind === "NO_QUORUM" ? "تدقيق محضر عدم النصاب" : "تدقيق واعتماد"}</button>` : U.badge("بانتظار المفتشية", "gray")}

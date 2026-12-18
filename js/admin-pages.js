@@ -79,6 +79,7 @@ window.AT_ADMIN_PAGES = (() => {
               <label class="form-label" for="set_qDen">مقام النصاب القانوني (الافتراضي 2/3)</label>
               <input class="form-input" type="number" min="1" id="set_qDen" value="${U.esc(s.quorumDenominator)}">
             </div>
+            <label class="doc-check-item"><input id="set_unpaidAttendance" type="checkbox" ${s.allowUnpaidAttendance !== false ? "checked" : ""}>السماح للأعضاء غير المسددين بحضور أشغال الجمعية العامة</label>
             <div class="form-group">
               <label class="form-label" for="set_minVisa">الحد الأدنى لطول مرجع تأشيرة المفتشية</label>
               <input class="form-input" type="number" min="1" max="20" id="set_minVisa" value="${U.esc(s.minVisaLength)}">
@@ -376,6 +377,7 @@ window.AT_ADMIN_PAGES = (() => {
     try { executiveVotePolicy = readExecutiveVotePolicy(); }
     catch (error) { return window.UI.toast(error.message, "err"); }
     const s = window.state.settings;
+    s.allowUnpaidAttendance = U.$("set_unpaidAttendance").checked;
     s.executiveVotePolicy = executiveVotePolicy;
     s.quorumNumerator = Math.max(1, Number(U.$("set_qNum").value || 2));
     s.quorumDenominator = Math.max(1, Number(U.$("set_qDen").value || 3));

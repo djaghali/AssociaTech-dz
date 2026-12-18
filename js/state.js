@@ -74,24 +74,130 @@ window.AT_UTILS = (() => {
     return id;
   }
 
-  function generateAutoVisa(wilaya, accreditation, dateStr) {
-    const w = String(wilaya || "00").padStart(2, "0");
-    const year = String(dateStr || today()).slice(0, 4) || new Date().getFullYear();
-    const accMatch = String(accreditation || "").match(/(\d+)\s*$/);
-    const accNum = accMatch ? Number(accMatch[1]) : 0;
-    const baseNum = accNum > 0
-      ? accNum
-      : ((window.state?.archive || []).filter(a => a.wilaya === w).length + (window.state?.results || []).filter(r => r.wilaya === w && r.accredited).length + 1);
-    let candidate = `INS-${w}-${year}-${baseNum}`;
-    const used = new Set([
-      ...(window.state?.results || []).map(r => r.inspectionVisa),
-      ...(window.state?.archive || []).map(a => a.inspectionVisa)
-    ].filter(Boolean));
-    let suffix = 2;
-    while (used.has(candidate)) {
-      candidate = `INS-${w}-${year}-${baseNum}-${suffix++}`;
+// Minutes formatting shared with the PDF renderer. Only the public report fields are used.
+function periodText(r) {
+  const year = String(r.fiscalYear || String(r.heldAt || r.submittedAt || "").slice(0,4));
+  const label = r.fiscalPeriod==="H1" ? "للسداسي الأول" : r.fiscalPeriod==="H2" ? "للسداسي الثاني" : "";
+  return (label ? label + " " : "") + "لسنة " + year;
+}
+function feeItem(title) {
+  return /(?:مبلغ|قيمة|تحديد|تعديل|تثبيت|رفع|تخفيض|تسعيرة).{0,25}الاشتراك|^الاشتراك السنوي/u.test(String(title||""));
+}
+function feeValue(value) {
+  const amount = String(value ?? "").trim().replace(",",".");
+  return /^\d{1,9}(?:\.\d{1,2})?$/.test(amount) ? amount : "";
+}
+function sharedExclusion(r) {
+  const votes=Object.values(r.voteItems||{}).concat(Object.values(r.electionResults||{}));
+  const excluded=votes.filter(v=>v.executiveAllowed===false);
+  if(r.documentKind==="NO_QUORUM" || !Number(r.execPresentCount) || !excluded.length)return "";
+  const scope=excluded.length===votes.length ? "جميع البنود" : excluded.map(v=>"«"+v.title+"»").join("، ");
+  const cap=excluded[0].eligibleVoterCount;
+  return "استُثني " + r.execPresentCount + " من أعضاء المكتب التنفيذي الحاضرين المسددين من التصويت على " + scope +
+    (Number.isInteger(cap)&&excluded.every(v=>v.eligibleVoterCount===cap) ? "، وبلغ عدد المخوّلين بالتصويت " + cap : "") + ".";
+}
+function voteSentence(v,r) {
+  const y=Number(v.yes||0), n=Number(v.no||0), a=Number(v.abstain||0);
+  const cap=Number(v.eligibleVoterCount ?? y+n+a);
+  const unanimous=y>0 && n===0 && !a && y===cap;
+  const outcome=unanimous ? "تمت المصادقة بالإجماع" : y>n ? "تمت المصادقة بالأغلبية"
+    : n>y ? "رُفض المقترح بالأغلبية" : "لم تتحقق الأغلبية المطلوبة";
+  const amount=feeItem(v.title) && feeValue(v.proposedFee || r.subscriptionFee);
+  const subject = "«" + String(v.title||"").replace(/^المصادقة على\s+/u,"") + "»" + (amount ? " بمبلغ مقترح قدره " + amount + " دج" : "");
+  if (unanimous) return "تمت المصادقة بالإجماع على بند " + subject + " (موافقون " + y + ").";
+  return "بعد مناقشة بند " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
+}
+function meetingDay(date) {
+  const value=String(date||"").slice(0,10);
+  const day=new Date(value+"T00:00:00Z");
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10)!==value) return String(date||"—");
+  const weekday=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][day.getUTCDay()];
+  return weekday+" الموافق "+value.split("-").reverse().join("/");
+}
+function memberAttendance(r) {
+  const members=Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING");
+  const paid=Number(r.totalVotingCount ?? members.filter(m=>m.paid===true).length);
+  const unpaid=members.filter(m=>m.paid===false).length;
+  const total=Number(r.totalMemberCount ?? (members.length && members.length===paid+unpaid ? members.length : 0));
+  const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
+  if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
+  return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
+    (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
+}
+function quorumSentence(r) {
+  const opened=Number(r.openingPresentCount ?? r.presentCount) || 0;
+  const paid=Number(r.totalVotingCount ?? Object.values(r.attendanceSheet||{}).filter(m=>m.paid && m.category!=="NON_VOTING").length);
+  const ratio=paid || r.totalVotingCount===0 ? " ("+opened+" من أصل "+paid+" عضوًا مسددًا)" : "";
+  if(r.documentKind==="NO_QUORUM" || r.quorumMet===false)
+    return "لم يكتمل النصاب"+ratio+(r.quorumRequired ? "، إذ يتطلب انعقاد الجلسة حضور "+r.quorumRequired+" أعضاء على الأقل." : ".");
+  const by=String(r.openedBy||"").trim();
+  const legacy=String(r.openingNote||"").trim();
+  const phrase=by ? "افتُتحت الجلسة من طرف "+by+"." : (/^افت[ُ]?تحت/.test(legacy)?legacy:"افتُتحت الجلسة.");
+  const late=Math.max(0,Number(r.presentCount||0)-opened);
+  return "وعند اكتمال النصاب"+ratio+"، "+phrase+(late?" والتحق بعد ذلك "+late+" من الأعضاء المسددين.":"");
+}
+function eligibleGuest(m,d) {
+  if (m.category!=="NON_VOTING") return true;
+  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^عضو\//.test(m.name)) return true;
+  return !!(m.name && m.nin && m.nin!=="—" && m.position && m.position!=="عضو جمعية عامة" &&
+    m.position!=="حاضر دون تصويت" && m.proofFileId &&
+    Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
+}
+function canAttend(m,d,settings) {
+  if (m.category==="NON_VOTING") return eligibleGuest(m,d);
+  return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
+}
+// End shared minutes formatting.
+
+  const algeriaDate = () => new Intl.DateTimeFormat("sv-SE", {
+    year:"numeric", month:"2-digit", day:"2-digit", timeZone:"Africa/Algiers"
+  }).format(new Date());
+
+  function nextSerial(kind, w, year) {
+    const rows = kind === "pv" ? [...(window.state?.results || []), ...(window.state?.archive || [])] : window.state?.dossiers || [];
+    let max = 0;
+    for (const row of rows) {
+      const parts = String(kind === "pv" ? row.inspectionVisa : row.assemblyNumber).split("/");
+      const number = kind === "pv"
+        ? (parts.slice(1).join("/") === [year,w,"INS"].join("/") && parts[0])
+        : (parts[0] === "AG" && parts[1] === w && parts[3] === year && parts[4]);
+      if (/^\d{1,9}$/.test(number)) max = Math.max(max, Number(number));
     }
-    return candidate;
+    return max + 1;
+  }
+  function generateAutoVisa(wilaya, accreditation, dateStr) {
+    const w = String(wilaya || "00").padStart(2,"0"), year = (dateStr || algeriaDate()).slice(0,4);
+    return [String(nextSerial("pv",w,year)).padStart(4,"0"),year,w,"INS"].join("/");
+  }
+
+  // Independent counters, outside the existing snapshots. One reservation per request/report.
+  async function reserveNumber(kind, row, club, date = algeriaDate()) {
+    const w = String(row.wilaya).padStart(2,"0"), year = date.slice(0,4);
+    const min = nextSerial(kind,w,year);
+    const fb = window.FB;
+    let serial = min;
+    if (fb?.runTransaction) {
+      const key = "R_" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(row.id))),
+        b=>b.toString(16).padStart(2,"0")).join("");
+      const ref = fb.ref(fb.db, ["associatech_dz/serials",kind,w,year].join("/"));
+      const reservation = fb.runTransaction(ref, data => {
+        const counter = data || {};
+        if (counter[key]) return counter;
+        const next = Math.max(Number(counter.last || 0)+1,min);
+        return {...counter,last:next,[key]:next};
+      }, {applyLocally:false});
+      let timer;
+      try {
+        const result = await Promise.race([reservation, new Promise((_,reject)=>{
+          timer=setTimeout(()=>reject(Error("SERIAL_TIMEOUT")),12000);
+        })]);
+        serial = result.snapshot.val()?.[key];
+        if (!result.committed || !Number.isSafeInteger(serial) || serial < 1) throw Error("SERIAL_UNAVAILABLE");
+      } finally { clearTimeout(timer); }
+    }
+    const n = String(serial).padStart(kind === "pv" ? 4 : 3,"0");
+    const acc = String(club?.accreditation || "").match(/(\d+)\s*$/)?.[1] || row.assocId;
+    return kind === "pv" ? [n,year,w,"INS"].join("/") : ["AG",w,String(acc).padStart(4,"0"),year,n].join("/");
   }
 
   function buildPvQrText(r) {
@@ -118,7 +224,7 @@ window.AT_UTILS = (() => {
       const qr = window.qrcode(0, "M");
       qr.addData(buildPvQrText(r), "Byte");
       qr.make();
-      return qr.createDataURL(4, 8);
+      return qr.createDataURL(4, 16);
     } catch (error) { return ""; }
   }
 
@@ -131,19 +237,21 @@ window.AT_UTILS = (() => {
         const qr = window.qrcode(0, "M");
         qr.addData(text, "Byte");
         qr.make();
-        const svgTag = qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
+        const svgTag = qr.createSvgTag({ cellSize: 3, margin: 12, scalable: true });
         return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span>${esc(r.inspectionVisa)}</span></div>`;
       }
     } catch (e) {
       console.warn("QR fallback:", e);
     }
-    return `<div class="pv-qr-box" title="${esc(text)}"><div style="padding:18px 8px;border:2px dashed var(--primary);font-size:11px;font-weight:700">QR<br>${esc(r.inspectionVisa)}</div><span>${esc(r.inspectionVisa)}</span></div>`;
+    const archived = /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+=*$/.test(r.qrImage || "");
+    return `<div class="pv-qr-box" title="${esc(text)}">${archived ? `<img src="${r.qrImage}" alt="QR">`:"تعذر عرض الرمز"}<span>${esc(r.inspectionVisa)}</span></div>`;
   }
 
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
+    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, memberAttendance, quorumSentence, eligibleGuest, canAttend,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
-    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml, pvQrDataUrl,
+    getDeviceId, generateAutoVisa, reserveNumber, algeriaDate, buildPvQrText, renderQrHtml, pvQrDataUrl,
     DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
   };
 })();
