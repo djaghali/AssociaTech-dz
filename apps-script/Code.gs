@@ -186,7 +186,7 @@ function isPublicDemoFile_(file) {
 }
 
 function doGet() {
-  return jsonOut_({ ok: false, error: "USE_GATEWAY" });
+  return jsonOut_({ ok: false, error: "USE_GATEWAY", identityMatchVersion: repIdentityCheck_()?1:0 });
 }
 
 function handleRead_(p) {
@@ -1044,6 +1044,64 @@ function repAgendaEligible_(attendance, item) {
     return {ballotId:item.id,title:item.title,kind:item.kind,seats:item.seats,executiveAllowed:item.executiveAllowed,eligibleVoterCount:cap,rounds:history,elected,remainingSeats:remaining,nextCandidates:pool.map(({id,name})=>({id,name})),resolved:remaining===0};
   }
 
+// Identity v1. Preserve leading zeroes. Never infer a numeric ID or a century.
+function idText_(value) {
+  return typeof value==="string" ? value.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)) : "";
+}
+function idNin_(value) {
+  const n=idText_(value).replace(/[\s-]/g,"");
+  return /^\d{15,18}$/.test(n) ? n : "";
+}
+function idInput_(nin,cardNumber,birthDate) {
+  const n=idNin_(nin), c=idText_(cardNumber).replace(/[\s-]/g,"");
+  const b=idText_(birthDate).replace(/^(\d\d)[/. -](\d\d)[/. -](\d{4})$/,"$3-$2-$1");
+  if(!n || !/^[a-zA-Z0-9]{4,32}$/.test(c) || !/^(19|20)\d\d-\d\d-\d\d$/.test(b))return "";
+  const t=Date.parse(b+"T00:00:00Z");
+  if(!Number.isFinite(t)||t>Date.now()||new Date(t).toISOString().slice(0,10)!==b)return "";
+  return "ATDZ-ID1|"+n+"|"+c.toUpperCase()+"|"+b;
+}
+// Session-scoped references. Only activation returns these values to the bound device.
+function repIdentityRows_(source) {
+  const counts=new Map();
+  for(const m of source){
+    const n=idNin_(m.nin);
+    if(n)counts.set(n,(counts.get(n)||0)+1);
+  }
+  return source.map(m=>{
+    const n=idNin_(m.nin);
+    if(!n || counts.get(n)!==1)return null;
+    const card=m.cardNumber??m.documentNumber, dob=m.birthDate??m.dateOfBirth;
+    let digest=m.identityDigest;
+    if((card!=null && card!=="") || (dob!=null && dob!=="")){
+      const input=idInput_(n,card,dob);
+      if(!input)return null;
+      const expected=bridgeDigest_(input);
+      if(digest!=null && digest!==expected)return null;
+      digest=expected;
+    }
+    if(digest!=null){
+      if(typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))return null;
+      return {mode:"FULL",digest,n};
+    }
+    return {mode:"NIN",digest:bridgeDigest_("ATDZ-ID1|"+n+"||"),n};
+  });
+}
+function repIdentityRef_(row,sessionId,token) {
+  if(!row)return {mode:"UNAVAILABLE"};
+  const msg="ATDZ-MATCH1|"+sessionId+"|"+row.mode+"|"+row.n+"|"+row.digest;
+  const ref=Utilities.computeHmacSha256Signature(msg,token,Utilities.Charset.UTF_8)
+    .map(x=>("0"+(x&255).toString(16)).slice(-2)).join("");
+  return {mode:row.mode,ref};
+}
+function repIdentityCheck_(){
+  // Fixed, synthetic interoperability test. No inputs, grants, data reads or writes.
+  const row=repIdentityRows_([{nin:"000000000000000001",cardNumber:"ab-001234",birthDate:"29/02/2000"}])[0];
+  return repIdentityRef_(row,"RS-TEST","a".repeat(64)).ref==="07c4a49f604388afc70dcf36b5a214ca551d4dd45668332f32035b01cacaeab9";
+}
+
+function repIdentitySnapshot_(d){
+  return bridgeDigest_(JSON.stringify(repList_(d.members).map(m=>[m.nin,m.identityDigest,m.cardNumber,m.documentNumber,m.birthDate,m.dateOfBirth])));
+}
 function repAssignment_(ref, allowClosed) {
   if (!repIdOk_(ref.assocId) || !repIdOk_(ref.dossierId) || !repIdOk_(ref.repId) || !/^[0-9]{2}$/.test(ref.wilaya || "")) repFail_("REP_BAD_SCOPE");
   const doc = firebaseMailRecord_("associatech_dz_clubs/" + ref.assocId);
@@ -1089,7 +1147,7 @@ function repGrant_(p, allowClosed) {
   const g = JSON.parse(raw);
   if (g.deviceId !== p.deviceId || !(Date.parse(g.expiresAt) > Date.now())) repFail_("REP_GRANT_EXPIRED");
   const a = repAssignment_(g,allowClosed);
-  if (a.bundle.sessionId !== g.sessionId || a.fingerprint !== g.fingerprint || a.bundle.ageAppealLocked) repFail_("REP_SESSION_CHANGED");
+  if (a.bundle.sessionId !== g.sessionId || a.fingerprint !== g.fingerprint || (g.identitySnapshot && g.identitySnapshot!==repIdentitySnapshot_(a.d)) || a.bundle.ageAppealLocked) repFail_("REP_SESSION_CHANGED");
   return {g,a};
 }
 function repBytes_(p) {
@@ -1228,6 +1286,8 @@ function repReport_(p,g,a) {
   const b=a.bundle,r=p.report||{}, reportId="PV-"+g.sessionId;
   if(r.rulesVersion!==REP_RULES_VERSION || r.sessionId!==g.sessionId || Number(r.convocationRound)!==b.convocationRound ||
       !["PV","NO_QUORUM"].includes(r.documentKind) || typeof (r.summary??"")!=="string" || (r.summary||"").length>12000) repFail_("REP_REPORT_INVALID");
+  // Never store a biometric payload or an arbitrary attendance attachment in the report.
+  if(/"(?:identityMatch|identityDigest|nin|cardNumber|birthDate|dateOfBirth|documentNumber|photo|portrait|cardImage|faceImage|facePhoto|faceTemplate|faceEmbedding|biometrics?|dataBase64|imageBase64)"\s*:/i.test(JSON.stringify(r)))repFail_("REP_REPORT_INVALID");
   const submitted=repList_(r.attendanceSheet), wanted=new Set(submitted.filter(x=>x.signed===true).map(x=>x.memberId));
   if(submitted.some(x=>!b.members.some(m=>m.id===x.memberId)) || new Set(submitted.map(x=>x.memberId)).size!==submitted.length) repFail_("REP_ATTENDANCE_INVALID");
   const attendance=b.members.map((m,i)=>{
@@ -1421,6 +1481,10 @@ function repMobile_(p) {
           const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
           const props=PropertiesService.getScriptProperties(), binding="REP_DEVICE_"+g.sessionId;
           if(props.getProperty(binding)&&JSON.parse(props.getProperty(binding)).deviceId!==p.deviceId)repFail_("REP_DEVICE_BOUND");
+          const rows=repIdentityRows_(repList_(a.d.members));
+          g.identitySnapshot=repIdentitySnapshot_(a.d);
+          a.bundle.identityMatchVersion=1;
+          a.bundle.members.forEach((m,i)=>{ m.identityMatch=repIdentityRef_(rows[i],g.sessionId,token); });
           props.setProperty(binding,JSON.stringify({deviceId:p.deviceId,expiresAt:g.expiresAt}));props.setProperty("REP_GRANT_"+bridgeDigest_(token),JSON.stringify(g));
           return jsonOut_({ok:true,grant:token,expiresAt:g.expiresAt,bundle:a.bundle,receiptMode:routing.mode,receiptVersion:1});
         }
