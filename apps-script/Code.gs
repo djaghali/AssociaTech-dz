@@ -589,16 +589,15 @@ function memberAttendance(r) {
     (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
 }
 function quorumSentence(r) {
-  const opened=Number(r.openingPresentCount ?? r.presentCount) || 0;
+  const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
   const paid=Number(r.totalVotingCount ?? Object.values(r.attendanceSheet||{}).filter(m=>m.paid && m.category!=="NON_VOTING").length);
-  const ratio=paid || r.totalVotingCount===0 ? " ("+opened+" من أصل "+paid+" عضوًا مسددًا)" : "";
+  const ratio=paid || r.totalVotingCount===0 ? " ("+present+" من أصل "+paid+" عضوًا مسددًا)" : "";
   if(r.documentKind==="NO_QUORUM" || r.quorumMet===false)
     return "لم يكتمل النصاب"+ratio+(r.quorumRequired ? "، إذ يتطلب انعقاد الجلسة حضور "+r.quorumRequired+" أعضاء على الأقل." : ".");
   const by=String(r.openedBy||"").trim();
   const legacy=String(r.openingNote||"").trim();
   const phrase=by ? "افتُتحت الجلسة من طرف "+by+"." : (/^افت[ُ]?تحت/.test(legacy)?legacy:"افتُتحت الجلسة.");
-  const late=Math.max(0,Number(r.presentCount||0)-opened);
-  return "وعند اكتمال النصاب"+ratio+"، "+phrase+(late?" والتحق بعد ذلك "+late+" من الأعضاء المسددين.":"");
+  return "وعند اكتمال النصاب"+ratio+"، "+phrase;
 }
 function eligibleGuest(m,d) {
   if (m.category!=="NON_VOTING") return true;
@@ -1077,6 +1076,8 @@ function repAssignment_(ref, allowClosed) {
   bundle.allowUnpaidAttendance=settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false;
   bundle.members.forEach((m,i)=>{ if(!attendanceFlags[i]) m.attendanceAllowed=false; });
   const fingerprint = bridgeDigest_(JSON.stringify({members:bundle.members,agenda:bundle.agenda,candidates:bundle.approvedCandidates,rules:bundle.rules,fiscalYear:d.fiscalYear,fiscalPeriod:d.fiscalPeriod,heldAt:bundle.heldAt,time:bundle.time,place:bundle.place}));
+  // Additive contract metadata, outside the assignment fingerprint for existing grants.
+  bundle.sessionFlow={quorum:"FINAL_PAID_PRESENT",closeVoting:"LAST_ELIGIBLE_BALLOT",confirmEnd:"REPRESENTATIVE",notesRequired:false};
   return {d,rep,bundle,fingerprint,settings};
 }
 function repGrant_(p, allowClosed) {
@@ -1169,7 +1170,7 @@ function repVoteSheet_(r,b,attendance,votes,elections) {
   if (r.voteCodesSheet===undefined) return undefined; // legacy client
   const sheet=r.voteCodesSheet, invalid=()=>repFail_("REP_VOTE_SHEET_INVALID");
   const eligible=attendance.filter(x=>x.signed&&x.paid&&x.category!=="NON_VOTING"&&b.agenda.some(i=>i.executiveAllowed||x.category!=="EXECUTIVE"));
-  if (!Array.isArray(sheet) || sheet.length>eligible.length || r.documentKind!=="PV") invalid();
+  if (!Array.isArray(sheet) || sheet.length!==eligible.length || r.documentKind!=="PV") invalid();
   const codeSet=new Set(), plan=[], labels={yes:"نعم",no:"لا",abstain:"امتناع"};
   let n=0;
   for(const item of b.agenda){
@@ -1225,7 +1226,7 @@ function repVoteSheet_(r,b,attendance,votes,elections) {
 function repReport_(p,g,a) {
   const b=a.bundle,r=p.report||{}, reportId="PV-"+g.sessionId;
   if(r.rulesVersion!==REP_RULES_VERSION || r.sessionId!==g.sessionId || Number(r.convocationRound)!==b.convocationRound ||
-      !["PV","NO_QUORUM"].includes(r.documentKind) || typeof r.summary!=="string" || !r.summary.trim() || r.summary.length>12000) repFail_("REP_REPORT_INVALID");
+      !["PV","NO_QUORUM"].includes(r.documentKind) || typeof (r.summary??"")!=="string" || (r.summary||"").length>12000) repFail_("REP_REPORT_INVALID");
   const submitted=repList_(r.attendanceSheet), wanted=new Set(submitted.filter(x=>x.signed===true).map(x=>x.memberId));
   if(submitted.some(x=>!b.members.some(m=>m.id===x.memberId)) || new Set(submitted.map(x=>x.memberId)).size!==submitted.length) repFail_("REP_ATTENDANCE_INVALID");
   const attendance=b.members.map((m,i)=>{
@@ -1239,19 +1240,25 @@ function repReport_(p,g,a) {
   const eligible=b.members.filter(m=>m.paid&&m.category!=="NON_VOTING").length;
   const q=b.convocationRound>=2?1:Math.max(1,Math.ceil(eligible*b.rules.quorumNumerator/b.rules.quorumDenominator));
   const openingPresent=attendance.filter(m=>m.signed&&m.paid&&m.category!=="NON_VOTING"&&!m.lateArrival).length;
-  const met=openingPresent>=q;
+  const met=present>=q;
   if((r.documentKind==="PV")!==met || (!met && !String(r.reason||"").trim())) repFail_("REP_QUORUM_INVALID");
+  // submitFieldReport is the final confirmation, never a live progress update.
+  if (r.sessionConfirmed===false || (met && r.votingClosed===false)) repFail_("REP_REPORT_NOT_FINAL");
+  if (r.votingClosedAt!=null && (!met || typeof r.votingClosedAt!=="string" || !Number.isFinite(Date.parse(r.votingClosedAt)) ||
+      attendance.some(m=>m.signed && m.arrivedAt && Date.parse(m.arrivedAt)>Date.parse(r.votingClosedAt)))) repFail_("REP_ATTENDANCE_INVALID");
   const normal=b.agenda.filter(x=>x.kind==="YES_NO_ABSTAIN");
   const ballots=b.agenda.filter(x=>x.kind!=="YES_NO_ABSTAIN");
   const votes=repList_(r.voteItems), elections=repList_(r.electionResults);
   if((!met&&(votes.length||elections.length)) || (met&&(votes.length!==normal.length||elections.length!==ballots.length)) ||
-      votes.some((v,i)=>![v.yes,v.no,v.abstain].every(x=>Number.isInteger(x)&&x>=0)||v.yes+v.no<1||v.yes+v.no+v.abstain>repAgendaEligible_(attendance,normal[i]))) repFail_("REP_VOTES_INVALID");
+      votes.some((v,i)=>![v.yes,v.no,v.abstain].every(x=>Number.isInteger(x)&&x>=0)||v.yes+v.no+v.abstain<1||v.yes+v.no+v.abstain!==repAgendaEligible_(attendance,normal[i]))) repFail_("REP_VOTES_INVALID");
   const fees=votes.map((v,i)=>feeItem(normal[i].title)?feeValue(v.proposedFee ?? r.subscriptionFee):"");
   if (votes.some((v,i)=>feeItem(normal[i].title) && !fees[i] && (v.proposedFee!=null || r.reportCode))) repFail_("REP_FEE_INVALID");
   const electionResults=met?ballots.map(item=>{
     const matching=elections.filter(x=>x.ballotId===item.id);
     if(matching.length!==1)repFail_("REP_BALLOT_INVALID");
-    const result=evaluateBallot(item,matching[0].rounds,repAgendaEligible_(attendance,item));
+    const cap=repAgendaEligible_(attendance,item);
+    const result=evaluateBallot(item,matching[0].rounds,cap);
+    if(!cap || result.rounds.some(round=>round.ballotsCast!==cap))repFail_("REP_BALLOT_INVALID");
     if(!result.resolved)repFail_("REP_BALLOT_RUNOFF_REQUIRED");
     return result;
   }):[];
@@ -1287,7 +1294,10 @@ function repReport_(p,g,a) {
     generalPresentCount:attendance.filter(m=>m.signed&&m.paid&&m.category==="GENERAL").length,
     totalMemberCount:b.members.filter(m=>m.category!=="NON_VOTING").length,
     openedBy:met?String(r.openedBy||"").trim().slice(0,180):"",
-    outcome,summary:r.summary,openingNote:String(r.openingNote||"").slice(0,2000),votingMethod:String(r.votingMethod||"").slice(0,100),subscriptionFee:fees.find((amount,i)=>amount&&votes[i].yes>votes[i].no)||"",presidentName:electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||String(r.presidentName||"").slice(0,200),reason:String(r.reason||"").slice(0,2000),attachmentRefs:refs,checkedDocs:[],updatedAt:now,submittedAt:now,rev:1,originDevice:g.deviceId,opId:reportId,contentDigest:digest};
+    outcome,summary:(r.summary||"").trim(),openingNote:String(r.openingNote||"").slice(0,2000),votingMethod:String(r.votingMethod||"").slice(0,100),subscriptionFee:fees.find((amount,i)=>amount&&votes[i].yes>votes[i].no)||"",presidentName:electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||String(r.presidentName||"").slice(0,200),reason:String(r.reason||"").slice(0,2000),attachmentRefs:refs,checkedDocs:[],updatedAt:now,submittedAt:now,rev:1,originDevice:g.deviceId,opId:reportId,contentDigest:digest};
+  report.sessionConfirmed=true;
+  if(met)report.votingClosed=true;
+  if(r.votingClosedAt)report.votingClosedAt=new Date(r.votingClosedAt).toISOString();
   if(voteCodesSheet!==undefined)report.voteCodesSheet=voteCodesSheet;
   if(!met&&b.convocationRound===1) report.secondConvocationDate=secondDate.toISOString().slice(0,10);
   if(!repCreate_(path,report))repFail_("REP_REPORT_CONFLICT");
@@ -1308,7 +1318,7 @@ function repScenarios_() {
     ["AGO",1,false,"انتخاب محافظ الحسابات","AUDITOR","اختر واحداً من أربعة أسماء واختبر التعادل"],
     ["AGO",1,false,"انعدام الأعضاء المسددين","ZERO","يُمنع افتتاح التصويت"],
     ["AGO",1,false,"استثناء أعضاء المكتب","ELIGIBLE","تحقق من الأهلية حسب البند دون تغيير النصاب"],
-    ["AGEx",1,false,"حضور متأخر أثناء التصويت","LATE","سجّل التأخر بعد إغلاق بند دون إعادة فتحه"],
+    ["AGEx",1,false,"حضور متأخر أثناء التصويت","LATE","سجّل المتأخر قبل آخر صوت، ثم تحقق من الإغلاق التلقائي ومنع التصويت بعده"],
     ["AGO",1,false,"محضر ميداني وتمرير للمفتشية","REVIEW","راجع المحضر والمرفق؛ اختبار دائم منفصل"],
     ["AGO",1,false,"انقطاع الشبكة وإعادة المحاولة","OFFLINE","افصل الشبكة ثم اختبر الطابور والاسترجاع"],
     ["AGE",1,false,"تقييد الجهاز والهوية","DEVICE","تحقق فعلياً من البطاقة والوجه ورفض جهاز آخر"],
@@ -1326,7 +1336,7 @@ function repDemoBundle_(p,g,a) {
   const d={id:"TEST-"+sc.scenarioId,type:sc.type,agenda,executiveSeats:seats,auditorCandidates:["AGO","AUDITOR"].includes(caseId)?Array.from({length:4},(_,i)=>"محافظ افتراضي "+(i+1)):[]};
   const members=Array.from({length:10},(_,i)=>({id:"M-"+(i+1),name:"عضو افتراضي "+(i+1),category:i===9?"NON_VOTING":i<2?"EXECUTIVE":"GENERAL",paid:caseId==="ZERO"?false:caseId==="SECOND"?i===2:i<8}));
   return Object.assign({},sc,{contractVersion:2,rulesVersion:REP_RULES_VERSION,sessionId:"TEST-"+g.sessionId+"-"+sc.scenarioId,assocId:"TEST-ASSOC",dossierId:d.id,wilaya:g.wilaya,repId:g.repId,
-    assocName:"جمعية اصطناعية",heldAt:a.bundle.heldAt,place:"قاعة اختبار",status:"APPROVED",isDemo:true,rules:a.bundle.rules,members,
+    assocName:"جمعية اصطناعية",heldAt:a.bundle.heldAt,place:"قاعة اختبار",status:"APPROVED",isDemo:true,rules:a.bundle.rules,sessionFlow:a.bundle.sessionFlow,members,
     agenda:ballotPlan(d,candidates,(type,title)=>repExecutiveVoteAllowed_(type,title,a.settings)),approvedCandidates:candidates.map(c=>({id:c.id,name:c.name,candidateGroup:c.candidateGroup}))});
 }
 // One bounded round-trip: temporary node and separate Drive folder, always cleanup in finally.
