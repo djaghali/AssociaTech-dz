@@ -396,7 +396,7 @@ window.AT_STATE = (() => {
   function persistLocal() {
     try {
       const settings = window.AT_PERMS.withoutBridgeSecrets(window.state.settings);
-      localStorage.setItem(LOCAL_KEY, JSON.stringify({ ...window.state, settings }));
+      localStorage.setItem(LOCAL_KEY, JSON.stringify({ ...window.state, settings },function(k,v){return k==="name"&&this.labelBox?"عضو":v;}));
     } catch {}
   }
 
@@ -627,35 +627,53 @@ window.AT_STATE = (() => {
   }
 
   /* كشف تعدد العهدات عبر رقم التعريف الوطني (NIN) */
+  // Match legacy presidents against protected records without merging identical masks.
+  const legacyTags=new Map();
+  async function prepareLegacyTags(){
+    const state=window.state;
+    if(!state||!window.crypto?.subtle)return;
+    const presidents=(state.dossiers||[]).map(d=>Object.values(d.members||{}).find(m=>m.position==="رئيس الجمعية"));
+    const historical=[...(state.archive||[]),...(state.results||[])];
+    if(!presidents.some(p=>p?.ninTag)&&!historical.some(a=>a.presidentTag))return;
+    const pending=new Set([...presidents.map(p=>p?.nin),...historical.map(a=>a.presidentNin)]
+      .filter(n=>/^[0-9]{15,18}$/.test(n)&&!legacyTags.has(n)));
+    await Promise.all([...pending].map(async n=>{
+      const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("ATDZ-NIN2|"+n));
+      legacyTags.set(n,Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join(""));
+    }));
+    if(pending.size&&window.state===state)emit("state:changed",{source:"remote"});
+  }
   function detectNinConflicts() {
     const byNin = new Map();
-    const addEntry = (nin, assocId, assocName, wilaya, source, name) => {
+    const addEntry = (nin, assocId, assocName, wilaya, source, name,tag) => {
       const cleanNin = String(nin || "").trim();
       if (!cleanNin || cleanNin.length < 5) return;
-      if (!byNin.has(cleanNin)) byNin.set(cleanNin, []);
-      const list = byNin.get(cleanNin);
+      if(!tag && /x/.test(cleanNin))return;
+      const group=tag||legacyTags.get(cleanNin)||cleanNin;
+      if (!byNin.has(group)) byNin.set(group, []);
+      const list = byNin.get(group);
       if (!list.some(x => x.assocId === assocId)) {
         list.push({ nin: cleanNin, assocId, assocName, wilaya, source, name });
       }
     };
 
     (window.state.archive || []).forEach(arc => {
-      if (arc.presidentNin) addEntry(arc.presidentNin, arc.assocId, arc.assocName, arc.wilaya, "أرشيف معتمد", arc.presidentName);
+      if (arc.presidentNin) addEntry(arc.presidentNin, arc.assocId, arc.assocName, arc.wilaya, "أرشيف معتمد", arc.presidentName,arc.presidentTag);
     });
     (window.state.results || []).filter(r => r.accredited && r.presidentNin).forEach(r => {
-      addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName);
+      addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName,r.presidentTag);
     });
     (window.state.associations || []).filter(a => a.status === "نشطة").forEach(a => {
       const lastDossier = window.state.dossiers.filter(d => d.assocId === a.id).slice(-1)[0];
       const pres = lastDossier?.members?.find(m => m.position === "رئيس الجمعية");
-      if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name);
+      if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name,pres.ninTag);
     });
 
     const conflicts = [];
     byNin.forEach((entries, nin) => {
       if (entries.length > 1) {
         conflicts.push({
-          nin,
+          nin:entries[0].nin,
           personName: entries[0].name || "غير محدد",
           count: entries.length,
           entries
@@ -715,7 +733,7 @@ window.AT_STATE = (() => {
     calculateQuorum,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     hasPendingAgeAppeal,
-    detectNinConflicts,
+    prepareLegacyTags,detectNinConflicts,
     logAudit,
     notify
   };

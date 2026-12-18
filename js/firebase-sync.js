@@ -46,7 +46,7 @@ window.AT_SYNC = (() => {
     const out = {};
     Object.keys(val).forEach((k, idx) => {
       const safeKey = sanitizeKey(k, `key_${idx}`);
-      const nextVal = sanitizePayloadForRtdb(val[k], depth + 1);
+      const nextVal = k==="name" && val.labelBox ? "عضو" : sanitizePayloadForRtdb(val[k], depth + 1);
       if (nextVal !== undefined) {
         out[safeKey] = nextVal;
       }
@@ -655,6 +655,7 @@ window.AT_SYNC = (() => {
       setCloud(true);
       window.AT_STATE.emit("sync:loading", false);
       window.AT_STATE.emit("state:changed", { source: "remote" });
+      void window.AT_FLOWS?.restoreMemberNames?.();
       return true;
     } catch (e) {
       lastSyncError = e?.message || "فشلت المزامنة الأولية";
@@ -695,6 +696,7 @@ window.AT_SYNC = (() => {
       window.AT_STATE.persistLocal();
       setCloud(true);
       window.AT_STATE.emit("state:changed", { source: "remote" });
+      void window.AT_FLOWS?.restoreMemberNames?.();
     };
 
     try {
