@@ -62,7 +62,7 @@ assert.equal(demo(reportNotice).ok,true);
 assert.equal(mail.at(-1)[3].attachments.length,1);
 assert.doesNotMatch(pdfHtml,/VT-1A2B|PRIVATE-CHOICE|ملحق التحقق/);
 assert.equal(mail.at(-1)[0],'champdetirainmlila@gmail.com'); assert.equal(mail.at(-1)[3].attachments[0].name,'PV-ARC-TEST.pdf');
-assert.match(pdfHtml,/الجهة المصدرة: المفتشية الولائية لأم البواقي/); assert.match(pdfHtml,/INS-04-TEST/);
+assert.doesNotMatch(pdfHtml,/الجهة المصدرة|الاشتراك السنوي المحدد/); assert.match(pdfHtml,/مديرية الشباب والرياضة/); assert.match(pdfHtml,/INS-04-TEST/);
 assert.match(pdfHtml,/خلاصة تجريبية/);
 const correctedNotice={...reportNotice,correctionId:"COR-1",noticeId:"MAIL-NOTICE-PDF-C1"};
 assert.equal(demo(correctedNotice).error,"MAIL_REPORT_NOT_FOUND");
@@ -83,7 +83,7 @@ console.log("PASS: only national counts, optional Drive-only attachments, approv
 assert.equal(demo({...reportNotice,reportId:'ARC-OTHER'}).error,'MAIL_REPORT_NOT_FOUND');
 props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'registered',addresses:{}}));
 assert.equal(demo(upload).error,'MAIL_MODE_CHANGED');
-console.log('PASS: demo scope, private files denied, Drive ID persists across retry, admin mail disabled, appeal routing, PDF attachment and issuer, registered mode isolated');
+console.log('PASS: demo scope, private files denied, Drive ID persists across retry, admin mail disabled, appeal routing, PDF attachment and header, registered mode isolated');
 fs.writeFileSync('/tmp/associatech-synthetic-report.html',pdfHtml);
 
 // Directorate tests. All records/Drive/mail are mocked; no live data is touched.
@@ -161,8 +161,8 @@ const electionStored=records['associatech_dz_field_reports/'+er.reportId];
 assert.equal(electionStored.electionResults[2].elected.map(x=>x.id).join(','),'E1,E2');
 assert.equal(electionStored.presidentName,'President A');
 const eh=ctx.reportPdfHtml_({...electionStored,issuerRole:'المفتشية'}, {accreditation:'TEST'});
-assert.match(eh,/Executive B/); assert.match(eh,/Auditor A/); assert.match(eh,/المفتشية/);
-console.log('PASS: full election report rejects unresolved runoff and preserves results and issuer in PDF');
+assert.match(eh,/Executive B/); assert.match(eh,/Auditor A/); assert.match(eh,/وزارة الشباب والرياضة/);
+console.log('PASS: full election report rejects unresolved runoff and preserves results and header in PDF');
 
 for (let i=1;i<=18;i++) {
  // Original grant was deliberately invalidated later in this test; use current synthetic election grant.
@@ -187,6 +187,36 @@ const setupTickets=(letter,members,extra={})=>{
   return {d,request};
 };
 const roster=assigned.members.map((m,i)=>({...m,email:'receiver'+i+'@example.org'}));
+// A bureau restriction applies to attendance alone. Invalid proof cannot be signed.
+const guest={category:"NON_VOTING",name:"طبيب تجريبي",position:"طبيب",nin:"TEST",proofFileId:"PROOF"};
+const limited=setupTickets("F",[...roster,guest],{allowUnpaidAttendance:false,fiscalYear:"2025",
+  fiscalPeriod:"H1",assemblyNumber:"AG/04/0025/2026/001",agenda:["تحديد مبلغ الاشتراك السنوي"]});
+const sg=mobile(limited.request);
+assert.equal(sg.ok,true);
+assert.equal(sg.bundle.members[1].attendanceAllowed,false);
+assert.equal(sg.bundle.members[3].attendanceAllowed,false);
+const submitLimited=report=>mobile({operation:"submitFieldReport",deviceId:scope.deviceId,grant:sg.grant,report});
+const limitedReport={sessionId:sg.bundle.sessionId,rulesVersion:sg.bundle.rulesVersion,reportCode:sg.bundle.reportCode,
+  convocationRound:2,documentKind:"PV",summary:"internal-only",carriedDocs:["ورقة خاصة"],attendanceSheet:[{memberId:"M-1",signed:true}],
+  voteItems:[{yes:0,no:1,abstain:0,proposedFee:"100"}]};
+for(const memberId of ["M-2","M-4"])assert.equal(submitLimited({...limitedReport,attendanceSheet:[...limitedReport.attendanceSheet,{memberId,signed:true}]}).error,"REP_ATTENDANCE_FORBIDDEN");
+assert.equal(submitLimited({...limitedReport,reportCode:"unknown"}).error,"REP_REPORT_INVALID");
+const ack=submitLimited(limitedReport);
+assert.equal(ack.ok,true,JSON.stringify(ack));
+assert.equal(ack.reportCode,sg.bundle.reportCode);
+const denied=records["associatech_dz_field_reports/"+ack.reportId];
+assert.equal(denied.subscriptionFee,"");
+assert.equal(denied.voteItems[0].proposedFee,"100");
+assert.equal(denied.assemblyNumber,limited.d.assemblyNumber);
+assert.equal(denied.carriedDocs[0],"ورقة خاصة");
+const refusedHtml=ctx.reportPdfHtml_({...denied,minutesVersion:2,inspectionVisa:"0001/2026/04/INS"},{});
+assert.match(refusedHtml,/للسداسي الأول لسنة 2025/);
+assert.match(refusedHtml,/رُفض المقترح/);
+assert.match(refusedHtml,/100 دج/);
+assert.doesNotMatch(refusedHtml,/الجهة المصدرة|الاشتراك السنوي المحدد|ورقة خاصة|internal-only/);
+assert.equal(ctx.canAttend(guest,{attachments:[{id:"PROOF",category:"إثبات الصفة"}]},{}),true);
+assert.equal(ctx.canAttend(roster[1],{allowUnpaidAttendance:true},{allowUnpaidAttendance:false}),false);
+console.log("PASS: admission, report code, semester, rejected subscription, separate paper file and PDF");
 const trial=setupTickets('D',roster);
 const dg=mobile(trial.request);
 assert.equal(dg.receiptVersion,1);
