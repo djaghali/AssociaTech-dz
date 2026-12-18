@@ -192,7 +192,7 @@ with sync_playwright() as pw:
     page.click('#inspSubmitBtn')
     page.wait_for_function("newReport.accredited && !document.querySelector('#modal.open')")
     ev('window.newArc=state.archive.find(a=>a.pvId===newReport.id); AT_FLOWS.viewPV(newArc.id)')
-    assert ev(r'/^\d{4}\/\d{4}\/04\/INS$/.test(newArc.inspectionVisa) && newArc.qrPayload===AT_UTILS.buildPvQrText(newArc) && newArc.qrPayload.split("\n").length===8')
+    assert ev(r'/^INS\/04\/\d{4}\/\d{4}$/.test(newArc.inspectionVisa) && newArc.qrPayload===AT_UTILS.buildPvQrText(newArc) && newArc.qrPayload.split("\n").length===8')
     assert ev('newArc.checkedDocs.length===2 && newArc.carriedDocs.length===1 && newArc.requestAttachments.length===2 && newArc.bureauReviewedDocs.length===1')
     assert page.locator('[data-pv-sec=doc] .pv-qr-box svg').count()==1
     assert ev('newArc.qrImage.startsWith("data:image/gif;base64,")')
@@ -213,6 +213,10 @@ with sync_playwright() as pw:
         ev('window.dispatchEvent(new Event("afterprint"))')
     page.emulate_media(media="screen")
     doc=page.inner_text('[data-pv-sec=doc]')
+    assert doc.count(ev("newArc.inspectionVisa"))==2 and 'رقم التأشيرة' in doc
+    assert 'منهم 4 غير مسددين.' in doc and 'استُبعدوا' not in doc and ' بند ' not in doc
+    assert 'بالإجماع على «التقرير الأدبي»' in doc
+    assert ev('Array.from(document.querySelectorAll("[data-pv-sec=doc] [dir=ltr]")).filter(n=>n.textContent===newArc.inspectionVisa && getComputedStyle(n).direction==="ltr").length===2')
     assert "حضر عند الافتتاح" not in doc and doc.index("ملاحظة:")>doc.index("تاريخ الاعتماد")
     for t in ['الاثنين الموافق 30/03/2026','بحضور 10 من أصل 19','منهم 4 غير مسددين','(10 من أصل 15 عضوًا مسددًا)','من طرف السيد أمين منصوري','للسداسي الثاني لسنة 2025' ,'الجمهورية الجزائرية','100 دج','بالإجماع','بالأغلبية','من أصل 15','المخوّلين بالتصويت 5',ev("newArc.inspectionVisa")]:assert t in doc,(t,doc)
     for t in ['الجهة المصدرة','الاشتراك السنوي المحدد','عقد رسمي','proof.txt','معلومة داخلية']:assert t not in doc
