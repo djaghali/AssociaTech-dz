@@ -178,7 +178,7 @@ window.AT_FLOWS = (() => {
       return `<tr>
         <td>${P.hasPerm("members.remove") && membersEditable ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(lastD.id)}',${index})">شطب مسبب</button>` : "—"}</td>
         <td><b>${U.esc(m.name)}</b>${m.email ? `<div class="small ltr">${U.esc(m.email)}</div>` : ""}
-          ${P.hasPerm("members.add") && membersEditable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(lastD.id)}',${index})">تعديل البريد</button>` : ""}</td>
+          ${P.hasPerm("members.add") && membersEditable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(lastD.id)}',${index})">تعديل بيانات العضو</button>` : ""}</td>
         <td class="ltr">${U.esc(U.maskNin(m.nin))}</td>
         <td>${U.esc(m.position)} ${U.badge(category.label.split("(")[0].trim(), category.badgeClass)}</td>
         <td>${paid}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
@@ -233,6 +233,39 @@ window.AT_FLOWS = (() => {
     return d;
   }
 
+  // Identity v1. Preserve leading zeroes. Never infer a numeric ID or a century.
+  function idText_(value) {
+    return typeof value==="string" ? value.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)) : "";
+  }
+  function idNin_(value) {
+    const n=idText_(value).replace(/[\s-]/g,"");
+    return /^\d{15,18}$/.test(n) ? n : "";
+  }
+  function idInput_(nin,cardNumber,birthDate) {
+    const n=idNin_(nin), c=idText_(cardNumber).replace(/[\s-]/g,"");
+    const b=idText_(birthDate).replace(/^(\d\d)[/. -](\d\d)[/. -](\d{4})$/,"$3-$2-$1");
+    if(!n || !/^[a-zA-Z0-9]{4,32}$/.test(c) || !/^(19|20)\d\d-\d\d-\d\d$/.test(b))return "";
+    const t=Date.parse(b+"T00:00:00Z");
+    if(!Number.isFinite(t)||t>Date.now()||new Date(t).toISOString().slice(0,10)!==b)return "";
+    return "ATDZ-ID1|"+n+"|"+c.toUpperCase()+"|"+b;
+  }
+  const memberIdentityFields=[
+    {id:"cardNumber",label:"رقم بطاقة التعريف"},
+    {id:"birthDate",label:"تاريخ الميلاد",type:"date"}
+  ];
+  // Never persist the two extra source fields, an image or any face data.
+  async function memberIdentity_(nin,values) {
+    const card=values.cardNumber, birth=values.birthDate;
+    if([card,birth].every(x=>x==null||x===""))return {};
+    const input=idInput_(nin,card,birth);
+    if(!input || !window.crypto?.subtle)return null;
+    const hash=await window.crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
+    return {identityDigest:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("")};
+  }
+  function identityWarning_(){
+    return window.UI.toast("تحقّق من رقم التعريف ورقم البطاقة وتاريخ الميلاد.","warn");
+  }
+
   async function addMember(aid, dossierId="") {
     return runGuarded(`addMember:${aid}`, async () => {
       if (!P.hasPerm("members.add")) return window.UI.toast("غير مخوّل لإضافة الأعضاء.", "err");
@@ -254,6 +287,7 @@ window.AT_FLOWS = (() => {
         fields: [
           { id: "n", label: "الاسم الكامل", required: true },
           { id: "nin", label: "رقم التعريف الوطني (NIN)", required: true },
+          ...memberIdentityFields,
           { id: "email", label: "البريد الإلكتروني للعضو", type: "email" },
           { id: "cat", label: "الفئة", type: "select", value:dossierId?"NON_VOTING":"GENERAL", options: [
             ["GENERAL", "عضو جمعية عامة (مصوّت)"],
@@ -269,7 +303,9 @@ window.AT_FLOWS = (() => {
       if (!v) return;
       if (d.members.some(m=>m.nin===v.nin)) return window.UI.toast("الشخص مسجل في هذه الجمعية.","warn");
       const guest=v.cat==="NON_VOTING";
-      const member={mailId:U.uid("MEM"), name:v.n,nin:v.nin,email:v.email,category:v.cat,position:v.p,paid:!guest && v.paid};
+      const proof=await memberIdentity_(v.nin,v);
+      if(!proof)return identityWarning_();
+      const member={...proof,mailId:U.uid("MEM"), name:v.n,nin:v.nin,email:v.email,category:v.cat,position:v.p,paid:!guest && v.paid};
       if(guest){
         if(!v.proof?.size || ["عضو جمعية عامة","حاضر دون تصويت"].includes(v.p)) return window.UI.toast("حدّد الصفة وأرفق وثيقة إثباتها.","warn");
         const file=await M.uploadCore(v.proof,{subject:"إثبات صفة الحضور",category:"إثبات الصفة",storageOnly:true,toKey:"central",assocId:aid,dossierId:d.id});
@@ -293,13 +329,21 @@ window.AT_FLOWS = (() => {
     const member = dossier?.members?.[index];
     if (!member || ["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(dossier.status)) return;
     const values = await window.UI.formModal({
-      title: `بريد العضو — ${member.name}`,
-      fields: [{ id: "email", label: "البريد الإلكتروني", type: "email", value: member.email || "" }]
+      title: `بيانات العضو — ${member.name}`,
+      fields: [{ id: "email", label: "البريد الإلكتروني", type: "email", value: member.email || "" }, ...memberIdentityFields]
     });
     if (!values || dossier.members[index] !== member) return;
+    const proof=await memberIdentity_(member.nin,values);
+    if(!proof)return identityWarning_();
+    if(dossier.members[index]!==member || !P.hasPerm("members.add") || ["HELD","ARCHIVED","ACCREDITED","CANCELED"].includes(dossier.status))return;
+    if(proof.identityDigest){
+      delete member.cardNumber;delete member.documentNumber;delete member.birthDate;delete member.dateOfBirth;
+      member.identityDigest=proof.identityDigest;
+      S.logAudit("تحديث مرجع مطابقة العضو",dossier.assocName,dossier.wilaya);
+    }
     member.mailId ||= U.uid("MEM");
     member.email = (values.email || "").trim();
-    await S.saveState({ clubId: dossier.assocId, dossierId: dossier.id });
+    await S.saveState({ clubId: dossier.assocId, dossierId: dossier.id, audit:!!proof.identityDigest });
     viewAssoc(dossier.assocId);
   }
 
@@ -360,7 +404,7 @@ window.AT_FLOWS = (() => {
       if (!d) return;
       const v = await window.UI.formModal({
         title: `استيراد قائمة أعضاء — ${d.assocName}`,
-        desc: "الحقول بالترتيب: الاسم، NIN، الفئة، الصفة، حالة التسديد، البريد الإلكتروني (اختياري). يدعم JSON حقل email.",
+        desc: "الحقول بالترتيب: الاسم، NIN، الفئة، الصفة، حالة التسديد، البريد الإلكتروني، رقم البطاقة وتاريخ الميلاد (اختياريان معًا).",
         ok: "استيراد وتحديث النصاب",
         fields: [
           { id: "file", label: "ملف CSV أو JSON (اختياري)", type: "file", accept: ".csv,.txt,.json" },
@@ -381,9 +425,11 @@ window.AT_FLOWS = (() => {
       try {
         if (rawText.trim().startsWith("[")) {
           const arr = JSON.parse(rawText);
+          if(arr.some(x=>typeof x.nin==="number" && !Number.isSafeInteger(x.nin)))return identityWarning_();
           parsed = arr.map(x => ({
             name: String(x.name || "").trim(),
             nin: String(x.nin || "").trim(),
+            cardNumber:x.cardNumber??x.documentNumber,birthDate:x.birthDate??x.dateOfBirth,
             category: ["EXECUTIVE", "GENERAL", "NON_VOTING"].includes(x.category) ? x.category : "GENERAL",
             position: String(x.position || "عضو جمعية عامة").trim(),
             paid: Boolean(x.paid),
@@ -403,7 +449,7 @@ window.AT_FLOWS = (() => {
               category,
               position: cols[3] || (category === "NON_VOTING" ? "حاضر دون تصويت" : "عضو جمعية عامة"),
               paid: ["1", "true", "yes", "نعم", "مسدد"].includes(paidRaw),
-              email: cols[5] || ""
+              email: cols[5] || "",cardNumber:cols[6],birthDate:cols[7]
             });
           });
         }
@@ -415,11 +461,21 @@ window.AT_FLOWS = (() => {
       if(parsed.some(m=>m.category==="NON_VOTING")) return window.UI.toast("أضف الحاضرين دون تصويت من خانة إضافة عضو مع إثبات الصفة.","warn");
       if (!parsed.length) return window.UI.toast("لم يتم العثور على أي عضو صالح للاستيراد.", "err");
 
-      parsed.forEach(member => {
+      for(const member of parsed){
         const previous = v.replace && member.nin !== "—" && d.members.find(item => item.nin === member.nin);
+        const proof=await memberIdentity_(member.nin,member);
+        if(!proof)return identityWarning_();
+        delete member.cardNumber;delete member.birthDate;
+        const digest=proof.identityDigest || previous?.identityDigest;
+        if(digest)member.identityDigest=digest;
+        else if(previous){
+          const old=await memberIdentity_(member.nin,{cardNumber:previous.cardNumber??previous.documentNumber,birthDate:previous.birthDate??previous.dateOfBirth});
+          if(!old)return identityWarning_();
+          Object.assign(member,old);
+        }
         member.mailId = previous?.mailId || U.uid("MEM");
         member.email ||= previous?.email || "";
-      });
+      }
       if (v.replace) d.members = [...parsed,...d.members.filter(m=>m.category==="NON_VOTING")];
       else d.members.push(...parsed);
 
