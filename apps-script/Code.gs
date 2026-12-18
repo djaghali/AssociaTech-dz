@@ -538,59 +538,125 @@ function pdfEscape_(value) {
   });
 }
 
+// Minutes formatting shared with the PDF renderer. Only the public report fields are used.
+function periodText(r) {
+  const year = String(r.fiscalYear || String(r.heldAt || r.submittedAt || "").slice(0,4));
+  const label = r.fiscalPeriod==="H1" ? "للسداسي الأول" : r.fiscalPeriod==="H2" ? "للسداسي الثاني" : "";
+  return (label ? label + " " : "") + "لسنة " + year;
+}
+function feeItem(title) {
+  return /(?:مبلغ|قيمة|تحديد|تعديل|تثبيت|رفع|تخفيض|تسعيرة).{0,25}الاشتراك|^الاشتراك السنوي/u.test(String(title||""));
+}
+function feeValue(value) {
+  const amount = String(value ?? "").trim().replace(",",".");
+  return /^\d{1,9}(?:\.\d{1,2})?$/.test(amount) ? amount : "";
+}
+function sharedExclusion(r) {
+  const votes=Object.values(r.voteItems||{}).concat(Object.values(r.electionResults||{}));
+  const excluded=votes.filter(v=>v.executiveAllowed===false);
+  if(r.documentKind==="NO_QUORUM" || !Number(r.execPresentCount) || !excluded.length)return "";
+  const scope=excluded.length===votes.length ? "جميع البنود" : excluded.map(v=>"«"+v.title+"»").join("، ");
+  const cap=excluded[0].eligibleVoterCount;
+  return "استُثني " + r.execPresentCount + " من أعضاء المكتب التنفيذي الحاضرين المسددين من التصويت على " + scope +
+    (Number.isInteger(cap)&&excluded.every(v=>v.eligibleVoterCount===cap) ? "، وبلغ عدد المخوّلين بالتصويت " + cap : "") + ".";
+}
+function voteSentence(v,r) {
+  const y=Number(v.yes||0), n=Number(v.no||0), a=Number(v.abstain||0);
+  const cap=Number(v.eligibleVoterCount ?? y+n+a);
+  const unanimous=y>0 && n===0 && !a && y===cap;
+  const outcome=unanimous ? "تمت المصادقة بالإجماع" : y>n ? "تمت المصادقة بالأغلبية"
+    : n>y ? "رُفض المقترح بالأغلبية" : "لم تتحقق الأغلبية المطلوبة";
+  const amount=feeItem(v.title) && feeValue(v.proposedFee || r.subscriptionFee);
+  const subject = "«" + String(v.title||"").replace(/^المصادقة على\s+/u,"") + "»" + (amount ? " بمبلغ مقترح قدره " + amount + " دج" : "");
+  if (unanimous) return "تمت المصادقة بالإجماع على بند " + subject + " (موافقون " + y + ").";
+  return "بعد مناقشة بند " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
+}
+function meetingDay(date) {
+  const value=String(date||"").slice(0,10);
+  const day=new Date(value+"T00:00:00Z");
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10)!==value) return String(date||"—");
+  const weekday=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][day.getUTCDay()];
+  return weekday+" الموافق "+value.split("-").reverse().join("/");
+}
+function memberAttendance(r) {
+  const members=Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING");
+  const paid=Number(r.totalVotingCount ?? members.filter(m=>m.paid===true).length);
+  const unpaid=members.filter(m=>m.paid===false).length;
+  const total=Number(r.totalMemberCount ?? (members.length && members.length===paid+unpaid ? members.length : 0));
+  const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
+  if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
+  return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
+    (total>paid ? "، منهم " + (total-paid) + " غير مسددين للاشتراك السنوي، استُبعدوا من حساب النصاب." : "، جميعهم مسددون للاشتراك السنوي.");
+}
+function quorumSentence(r) {
+  const opened=Number(r.openingPresentCount ?? r.presentCount) || 0;
+  const paid=Number(r.totalVotingCount ?? Object.values(r.attendanceSheet||{}).filter(m=>m.paid && m.category!=="NON_VOTING").length);
+  const ratio=paid || r.totalVotingCount===0 ? " ("+opened+" من أصل "+paid+" عضوًا مسددًا)" : "";
+  if(r.documentKind==="NO_QUORUM" || r.quorumMet===false)
+    return "لم يكتمل النصاب"+ratio+(r.quorumRequired ? "، إذ يتطلب انعقاد الجلسة حضور "+r.quorumRequired+" أعضاء على الأقل." : ".");
+  const by=String(r.openedBy||"").trim();
+  const legacy=String(r.openingNote||"").trim();
+  const phrase=by ? "افتُتحت الجلسة من طرف "+by+"." : (/^افت[ُ]?تحت/.test(legacy)?legacy:"افتُتحت الجلسة.");
+  const late=Math.max(0,Number(r.presentCount||0)-opened);
+  return "وعند اكتمال النصاب"+ratio+"، "+phrase+(late?" والتحق بعد ذلك "+late+" من الأعضاء المسددين.":"");
+}
+function eligibleGuest(m,d) {
+  if (m.category!=="NON_VOTING") return true;
+  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^عضو\//.test(m.name)) return true;
+  return !!(m.name && m.nin && m.nin!=="—" && m.position && m.position!=="عضو جمعية عامة" &&
+    m.position!=="حاضر دون تصويت" && m.proofFileId &&
+    Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
+}
+function canAttend(m,d,settings) {
+  if (m.category==="NON_VOTING") return eligibleGuest(m,d);
+  return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
+}
+// End shared minutes formatting.
+
 function reportPdfHtml_(report, club) {
   const e = pdfEscape_;
   const text = function(value, fallback) { return e(value == null || value === "" ? (fallback || "—") : value); };
   const rows = function(values) { return Object.values(values || {}); };
-  const year = report.fiscalYear || String(report.heldAt || report.accreditedAt || "").slice(0, 4);
   const kind = report.type === "AGE" ? "الانتخابية" : report.type === "AGEx" ? "الاستثنائية" : "العادية";
   const noQuorum = report.documentKind === "NO_QUORUM";
   const title = (report.originalVisa ? "محضر تصحيحي — " : "") +
     (noQuorum ? "محضر إثبات عدم اكتمال النصاب" : "محضر الجمعية العامة " + kind);
-  const issuer = report.issuerRole || ("المفتشية الولائية — الولاية " + report.wilaya);
-  const opening = report.openingNote || ("افتتحت الجلسة من طرف رئيس النادي " + (report.presidentName || "") + " مرحباً بالحضور ومذكراً بجدول الأعمال المتمثل في:");
-  const present = Number(report.presentCount || 0);
-  const total = Number(report.totalVotingCount || present);
-  const exec = Number(report.execPresentCount || 0);
-  const general = Number(report.generalPresentCount == null ? Math.max(0, present - exec) : report.generalPresentCount);
+  const exclusion=sharedExclusion(report);
   const qr = typeof report.qrImage === "string" && report.qrImage.length <= 100000 &&
     /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(report.qrImage) ?
-      '<img width="100" height="100" alt="QR" src="' + report.qrImage + '">' : "";
+      '<img width="128" height="128" alt="QR" src="' + report.qrImage + '">' : "";
   const agenda = rows(report.agenda).map(function(item) { return "<li>" + e(item) + "</li>"; }).join("");
-  const votes = rows(report.voteItems).map(function(v) {
-    const y = Number(v.yes || 0), n = Number(v.no || 0), a = Number(v.abstain || 0);
-    const outcome = y > n ? "تمت المصادقة عليه بالأغلبية" : n > y ? "رُفض بأغلبية أصوات لا وتترتب عليه الإجراءات المسجلة في الخلاصة" : "لم تتحقق أغلبية تتجاوز 50٪ ولم تتم المصادقة";
-    return "<p>تم عرض ومناقشة <b>" + e(v.title) + "</b> على الحضور، " + outcome +
-      " (" + y + " نعم، " + n + " لا" + (a ? " و" + a + " ممتنع" : "") + "). " + e(v.excludeExecNote || "") + "</p>";
-  }).join("");
-  const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+(item.executiveAllowed?"":" — استثناء المكتب التنفيذي")+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
+  const votes = rows(report.voteItems).map(v=>"<p>"+e(voteSentence(v,report))+"</p>").join("");
+  const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
   const meta = [
     ["المحضر الأصلي", report.originalVisa],
     ["تعليل التصحيح", report.correctionReason],
-    ["تأشيرة المفتشية", report.inspectionVisa],
-    ["تاريخ التأشير والاعتماد", report.visaDate || report.accreditedAt],
-    ["الاشتراك السنوي المحدد", report.subscriptionFee ? report.subscriptionFee + " دج" : "—"],
+    ["رقم الجمعية العامة", report.assemblyNumber],
+    ["تاريخ الاعتماد", report.visaDate || report.accreditedAt],
     ["رئيس النادي", report.presidentName],
     ["ملاحظات المفتشية", report.inspectionNote]
   ].filter(function(item) { return item[1] != null && item[1] !== ""; })
     .map(function(item) { return "<tr><th>" + e(item[0]) + "</th><td>" + e(item[1]) + "</td></tr>"; }).join("");
-  const paragraphs = noQuorum ?
-    "<p>اجتمعت الجمعية العامة " + kind + " بتاريخ <b>" + text(report.heldAt) + "</b> في <b>" + text(report.place, "مقر النادي") +
-    "</b>. حضر " + present + " من المصوتين المسددين، والنصاب المطلوب " + Number(report.quorumRequired || 0) + ". غير المسددين يسمح لهم بالحضور دون احتسابهم أو منحهم حق التصويت.</p>" :
-    "<p>انعقدت الجمعية العامة " + kind + " للنادي المذكور أعلاه يوم: <b>" + text(report.heldAt) + "</b> على الساعة: <b>" + text(report.startTime, "16:00") +
-    "</b> بـ: <b>" + text(report.place, "مقر النادي") + "</b> بحضور ممثل الشباب والرياضة السيد: <b>" + text(report.repName, "ممثل مديرية الشباب والرياضة") + "</b>.</p>" +
-    "<p>وبعد اكتمال النصاب القانوني بحضور <b>" + present + "</b> عضو من أصل <b>" + total + "</b> من الجمعية العامة (" +
-    exec + " أعضاء مكتب و" + general + " أعضاء من الجمعية العامة). " + e(opening) + "</p>" +
+  const repName=String(report.repName||"").trim();
+  const rep=repName && !/^ممثل (مديرية )?الشباب والرياضة$/.test(repName) ? "، السيد "+repName : "";
+  const intro="<p>"+(noQuorum?"اجتمعت":"انعقدت")+" الجمعية العامة "+kind+" يوم <b>"+e(meetingDay(report.heldAt))+"</b>"+
+    (report.startTime ? " على الساعة <b>"+e(report.startTime)+"</b>" : "") +
+    " في " + text(report.place,"مقر النادي") + " بحضور ممثل مديرية الشباب والرياضة" + e(rep) +
+    "، "+e(memberAttendance(report))+"</p><p>"+e(quorumSentence(report))+"</p>";
+  const paragraphs = noQuorum ? intro : intro +
     (agenda ? "<ul>" + agenda + "</ul>" : "") + votes + elections +
-    "<p>وقد تمت العملية الانتخابية / التصويتية عن طريق <b>" + text(report.votingMethod) + "</b>.</p><p style='text-align:left'>رفعت الجلسة في تمام الساعة <b>" + text(report.endTime, "19:00") + "</b>.</p>";
+    "<p>جرى التصويت عن طريق <b>" + text(report.votingMethod, report.type==="AGE" ? "الاقتراع السري" : "التصويت بالرمز الإلكتروني") + "</b>.</p><p style='text-align:left'>رفعت الجلسة في تمام الساعة <b>" + text(report.endTime, "19:00") + "</b>.</p>";
   return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>' +
-    '@page{size:A4;margin:18mm} body{direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.9;color:#111}' +
-    'h1{font-size:20px;margin:2px 0} p{text-align:justify;margin:10px 0} table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;text-align:right;vertical-align:top} .meta{border-top:1px dashed #777;margin-top:14px} .meta tr{border-bottom:1px solid #ddd} .header{border-bottom:2px solid #777;margin-bottom:15px} .issuer{font-weight:bold;font-size:12px} li{margin:4px 0}</style></head><body>' +
-    '<table class="header"><tr><td><div>الولاية ' + e(report.wilaya) + ' • اعتماد رقم: ' + text(report.accreditation || (club && club.accreditation)) +
-    '</div><h1>' + title + ' لسنة ' + e(year) + '</h1><b>' + text(report.assocName) + '</b><div class="issuer">الجهة المصدرة: ' + e(issuer) +
-    '</div></td><td style="width:118px;text-align:center">' + qr + '<div style="direction:ltr">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
-    paragraphs + (report.summary ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
-    '<table class="meta">' + meta + '</table></body></html>';
+    '@page{size:A4;margin:18mm} body{direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.6;color:#111}' +
+    'h1{font-size:20px;margin:2px 0} p{text-align:justify;margin:7px 0;page-break-inside:avoid} table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;text-align:right;vertical-align:top} .meta{border-top:1px dashed #777;margin-top:14px} .meta tr{border-bottom:1px solid #ddd} .header{border-bottom:2px solid #777;margin-bottom:15px} li{margin:4px 0}</style></head><body>' +
+    '<div style="text-align:center;font-weight:bold;line-height:1.5">الجمهورية الجزائرية الديمقراطية الشعبية<br>وزارة الشباب والرياضة<br>ولاية ' +
+    text(report.wilayaName || report.wilaya) + '<br>مديرية الشباب والرياضة</div>' +
+    '<table class="header"><tr><td style="text-align:center;vertical-align:middle"><h1>' + title + ' ' + e(periodText(report)) +
+    '</h1><b>' + text(report.assocName) + '</b><div>رقم الاعتماد: ' + text(report.accreditation || (club && club.accreditation)) +
+    '</div></td><td style="width:138px;text-align:center">' + qr + '<div style="direction:ltr;font-size:12px">' + text(report.inspectionVisa) + '</div></td></tr></table>' +
+    paragraphs + (report.summary && (noQuorum || !report.minutesVersion) ? "<p><b>الخلاصة:</b> " + e(report.summary) + "</p>" : "") +
+    '<table class="meta">' + meta + '</table>' +
+    (exclusion ? '<p style="font-size:12px;line-height:1.5;color:#444">ملاحظة: '+e(exclusion)+'</p>' : '') + '</body></html>';
 }
 
 function reportPdf_(report, club, reportId) {
@@ -995,6 +1061,7 @@ function repAssignment_(ref, allowClosed) {
   const locked = d.type === "AGE" && settings.enforceAgeAppealLock !== false && repList_(doc.appeals).some(x => x.status === "PENDING" && (x.assocId === d.assocId || x.dossierId === d.id));
   if (locked && !allowClosed) repFail_("REP_APPEAL_LOCKED");
   const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:String(m.name||""),position:String(m.position||""),category:m.category||"GENERAL",paid:m.paid===true}));
+  const attendanceFlags=repList_(d.members).map(m=>canAttend(m,d,settings));
   const numerator = Math.max(1,Number(settings.quorumNumerator)||2), denominator = Math.max(1,Number(settings.quorumDenominator)||3);
   const round = Number(d.convocationRound || 1);
   const bundle = {contractVersion:2,rulesVersion:REP_RULES_VERSION,sessionId:"RS-"+d.repSession.codeHash.slice(0,32),dossierId:d.id,assocId:d.assocId,wilaya:d.wilaya,
@@ -1003,7 +1070,13 @@ function repAssignment_(ref, allowClosed) {
     approvedCandidates:repList_(doc.candidates).filter(x=>x.status==="APPROVED"&&x.dossierId===d.id).map(x=>({id:x.id,name:x.name,candidateGroup:candidateGroup(x)})),
     ageAppealLocked:locked,rules:{quorumNumerator:numerator,quorumDenominator:denominator,secondRoundMinPaidPresent:1,zeroEligibleFirstRound:"BLOCK",majority:"STRICT_HALF_EXPRESSED",allowLateAttendance:true,executiveVotePolicy:"PER_AGENDA_ITEM"},
     expiresAt:d.repSession.expiresAt,isDemo:false};
-  const fingerprint = bridgeDigest_(JSON.stringify({members:bundle.members,agenda:bundle.agenda,candidates:bundle.approvedCandidates,rules:bundle.rules,heldAt:bundle.heldAt,time:bundle.time,place:bundle.place}));
+  bundle.fiscalYear=String(d.fiscalYear||d.submittedAt.slice(0,4));
+  bundle.fiscalPeriod=d.fiscalPeriod||"YEAR";
+  bundle.assemblyNumber=d.assemblyNumber||"";
+  bundle.reportCode="REP-"+bundle.sessionId.slice(3).toUpperCase();
+  bundle.allowUnpaidAttendance=settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false;
+  bundle.members.forEach((m,i)=>{ if(!attendanceFlags[i]) m.attendanceAllowed=false; });
+  const fingerprint = bridgeDigest_(JSON.stringify({members:bundle.members,agenda:bundle.agenda,candidates:bundle.approvedCandidates,rules:bundle.rules,fiscalYear:d.fiscalYear,fiscalPeriod:d.fiscalPeriod,heldAt:bundle.heldAt,time:bundle.time,place:bundle.place}));
   return {d,rep,bundle,fingerprint,settings};
 }
 function repGrant_(p, allowClosed) {
@@ -1160,6 +1233,8 @@ function repReport_(p,g,a) {
     return {num:String(i+1),memberId:m.id,name:m.name,position:m.position,category:m.category,paid:m.paid,signed:wanted.has(m.id),
       arrivedAt:row.signed===true&&Number.isFinite(Date.parse(row.arrivedAt))?new Date(row.arrivedAt).toISOString():"",lateArrival:row.signed===true&&row.lateArrival===true};
   });
+  if (attendance.some((row,i)=>row.signed && b.members[i].attendanceAllowed===false)) repFail_("REP_ATTENDANCE_FORBIDDEN");
+  if (r.reportCode && r.reportCode!==b.reportCode)repFail_("REP_REPORT_INVALID");
   const present=attendance.filter(m=>m.signed&&m.paid&&m.category!=="NON_VOTING").length;
   const eligible=b.members.filter(m=>m.paid&&m.category!=="NON_VOTING").length;
   const q=b.convocationRound>=2?1:Math.max(1,Math.ceil(eligible*b.rules.quorumNumerator/b.rules.quorumDenominator));
@@ -1171,6 +1246,8 @@ function repReport_(p,g,a) {
   const votes=repList_(r.voteItems), elections=repList_(r.electionResults);
   if((!met&&(votes.length||elections.length)) || (met&&(votes.length!==normal.length||elections.length!==ballots.length)) ||
       votes.some((v,i)=>![v.yes,v.no,v.abstain].every(x=>Number.isInteger(x)&&x>=0)||v.yes+v.no<1||v.yes+v.no+v.abstain>repAgendaEligible_(attendance,normal[i]))) repFail_("REP_VOTES_INVALID");
+  const fees=votes.map((v,i)=>feeItem(normal[i].title)?feeValue(v.proposedFee ?? r.subscriptionFee):"");
+  if (votes.some((v,i)=>feeItem(normal[i].title) && !fees[i] && (v.proposedFee!=null || r.reportCode))) repFail_("REP_FEE_INVALID");
   const electionResults=met?ballots.map(item=>{
     const matching=elections.filter(x=>x.ballotId===item.id);
     if(matching.length!==1)repFail_("REP_BALLOT_INVALID");
@@ -1191,25 +1268,30 @@ function repReport_(p,g,a) {
   for(const x of refs){const f=firebaseMailRecord_("associatech_dz_files/"+x.fileId);if(!f||f.deleted||f.file?.sessionId!==g.sessionId||f.file?.driveId!==x.driveId)repFail_("REP_ATTACHMENT_INVALID");}
   const digest=bridgeDigest_(JSON.stringify(r)), path="associatech_dz_field_reports/"+reportId;
   const old=firebaseMailRecord_(path);
-  if(old){if(old.contentDigest!==digest)repFail_("REP_REPORT_CONFLICT");return {ok:true,reportId,reportStatus:"RECEIVED",duplicate:true};}
+  if(old){if(old.contentDigest!==digest)repFail_("REP_REPORT_CONFLICT");return {ok:true,reportId,reportCode:old.reportCode||reportId,reportStatus:"RECEIVED",duplicate:true};}
   if(a.d.status!=="APPROVED")repFail_("REP_SESSION_CLOSED");
   const now=new Date().toISOString();
   const secondDate=new Date(b.heldAt+"T12:00:00Z");secondDate.setUTCDate(secondDate.getUTCDate()+8);
   const report={id:reportId,sessionId:g.sessionId,dossierId:g.dossierId,assocId:g.assocId,wilaya:g.wilaya,assocName:b.assocName,repId:g.repId,repName:b.repName,type:b.type,
     documentKind:r.documentKind,convocationRound:b.convocationRound,rulesVersion:REP_RULES_VERSION,source:"APP",accredited:false,approvalStatus:"PENDING",dossierStatus:met?"HELD":"POSTPONED",
-    heldAt:b.heldAt,place:b.place,startTime:String(r.startTime||b.time||"").slice(0,5),endTime:String(r.endTime||"").slice(0,5),fiscalYear:String(b.heldAt).slice(0,4),
+    heldAt:b.heldAt,place:b.place,startTime:String(r.startTime||b.time||"").slice(0,5),endTime:String(r.endTime||"").slice(0,5),fiscalYear:b.fiscalYear,
+    fiscalPeriod:b.fiscalPeriod,assemblyNumber:b.assemblyNumber,reportCode:b.reportCode,
+    carriedDocs:Object.values(r.carriedDocs||{}).filter(x=>typeof x==="string").map(x=>x.trim().slice(0,200)).filter(Boolean).slice(0,100),
     presentCount:present,openingPresentCount:openingPresent,totalVotingCount:eligible,quorumRequired:q,quorumMet:met,presentUnpaidCount:attendance.filter(m=>m.signed&&!m.paid&&m.category!=="NON_VOTING").length,
     presentNonVotingCount:attendance.filter(m=>m.signed&&m.category==="NON_VOTING").length,attendanceSheet:attendance,agenda:met?b.agenda.map(x=>x.title):[],voteItems:votes.map((v,i)=>({title:normal[i].title,yes:v.yes,no:v.no,abstain:v.abstain,
+      ...(fees[i]?{proposedFee:fees[i]}:{}),
       executiveAllowed:normal[i].executiveAllowed,eligibleVoterCount:repAgendaEligible_(attendance,normal[i]),
       excludeExecNote:normal[i].executiveAllowed?"":"أعضاء المكتب التنفيذي مستثنون من التصويت وفق القاعدة المعتمدة لهذا البند."})),
     electionResults,
     execPresentCount:attendance.filter(m=>m.signed&&m.paid&&m.category==="EXECUTIVE").length,
     generalPresentCount:attendance.filter(m=>m.signed&&m.paid&&m.category==="GENERAL").length,
-    outcome,summary:r.summary,openingNote:String(r.openingNote||"").slice(0,2000),votingMethod:String(r.votingMethod||"").slice(0,100),subscriptionFee:String(r.subscriptionFee||"").slice(0,40),presidentName:electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||String(r.presidentName||"").slice(0,200),reason:String(r.reason||"").slice(0,2000),attachmentRefs:refs,checkedDocs:[],updatedAt:now,submittedAt:now,rev:1,originDevice:g.deviceId,opId:reportId,contentDigest:digest};
+    totalMemberCount:b.members.filter(m=>m.category!=="NON_VOTING").length,
+    openedBy:met?String(r.openedBy||"").trim().slice(0,180):"",
+    outcome,summary:r.summary,openingNote:String(r.openingNote||"").slice(0,2000),votingMethod:String(r.votingMethod||"").slice(0,100),subscriptionFee:fees.find((amount,i)=>amount&&votes[i].yes>votes[i].no)||"",presidentName:electionResults.find(x=>x.kind==="PRESIDENT")?.elected[0]?.name||String(r.presidentName||"").slice(0,200),reason:String(r.reason||"").slice(0,2000),attachmentRefs:refs,checkedDocs:[],updatedAt:now,submittedAt:now,rev:1,originDevice:g.deviceId,opId:reportId,contentDigest:digest};
   if(voteCodesSheet!==undefined)report.voteCodesSheet=voteCodesSheet;
   if(!met&&b.convocationRound===1) report.secondConvocationDate=secondDate.toISOString().slice(0,10);
   if(!repCreate_(path,report))repFail_("REP_REPORT_CONFLICT");
-  return {ok:true,reportId,reportStatus:"RECEIVED",mailSent:false};
+  return {ok:true,reportId,reportCode:report.reportCode,reportStatus:"RECEIVED",mailSent:false};
 }
 // Keep DEMO-1..6 identifiers stable for earlier Android builds. The selection is
 // read-only and does not persist votes or bypass the assigned device or wilaya.
