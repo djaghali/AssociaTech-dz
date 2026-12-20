@@ -81,6 +81,51 @@ with sync_playwright() as pw:
             ev('AT_FLOWS.openCorrection(localRows("archive")[0].id)')
             assert page.locator('#pvCorrection').count()==0
         if role=='MJS-ADMIN':ev('App.go("settings")')
+    ev("""() => {
+      goAs("DJS-BUREAU");
+      const pending=state.dossiers.find(x=>x.status==="PENDING");
+      if(pending)AT_FLOWS.viewDossier(pending.id);
+    }""")
+    assert page.locator('body').get_by_text('المزيد من الإجراءات', exact=True).count()>0
+    assert page.locator('body').get_by_text('اعتماد الطلب وتعيين الممثل', exact=True).count()>0
+    assert page.locator('body').get_by_text('إلغاء الطلب بتعليل', exact=True).count()>0
+    ev('UI.closeModal()')
+    ev("""() => {
+      goAs("DJS-BUREAU");
+      const approved=state.dossiers.find(x=>x.status==="APPROVED");
+      if(approved)AT_FLOWS.viewDossier(approved.id);
+    }""")
+    assert page.locator('body').get_by_text('تأكيد الموعد', exact=True).count()>0
+    assert page.locator('body').get_by_text('المزيد من الإجراءات', exact=True).count()>0
+    ev('UI.closeModal()')
+    ev("""() => {
+      state.candidates.push(
+        ...["PENDING","REJECTED","APPROVED"].flatMap((status,group)=>[
+          {id:"ORDER-"+group+"-2",wilaya:"04",assocId:"ORDER-2",assocName:"02 جمعية اختبار",name:"مرشح ب",nin:"1",position:"عضو",status},
+          {id:"ORDER-"+group+"-1",wilaya:"04",assocId:"ORDER-1",assocName:"01 جمعية اختبار",name:"مرشح أ",nin:"2",position:"رئيس",status}
+        ])
+      );
+      state.appeals.push(
+        {id:"ORDER-APPEAL-PENDING",wilaya:"04",assocId:"ORDER-1",assocName:"01 جمعية اختبار",appellant:"طاعن",nin:"3",subject:"طعن قيد الدراسة",status:"PENDING"},
+        {id:"ORDER-APPEAL-REJECTED",wilaya:"04",assocId:"ORDER-2",assocName:"02 جمعية اختبار",appellant:"طاعن نهائي",nin:"4",subject:"طعن مرفوض",status:"REJECTED"}
+      );
+      goAs("DJS-BUREAU");App.go("candidacies");
+    }""")
+    assert ev("""() => {
+      const titles=[...document.querySelectorAll("#mainContent > .panel > h3")].map(x=>x.textContent);
+      const candidacy=titles.filter(x=>x.startsWith("ملفات الترشح —"));
+      const appealTitles=[...document.querySelectorAll("#mainContent .panel h3")].map(x=>x.textContent);
+      const firstRows=[...document.querySelectorAll("#mainContent > .panel")].slice(0,3).map(panel=>
+        [...panel.querySelectorAll("tbody tr")].map(row=>row.children[3].textContent));
+      return candidacy[0].includes("قيد الانتظار") && candidacy[1].includes("مرفوض") &&
+        candidacy[2].includes("مقبول") && firstRows.every(rows=>rows.join("|")==="01 جمعية اختبار|02 جمعية اختبار") &&
+        appealTitles.some(x=>x.includes("الطعون قيد الانتظار")) &&
+        appealTitles.some(x=>x.includes("الطعون المرفوضة نهائياً"));
+    }""")
+    ev("""() => {
+      state.candidates=state.candidates.filter(x=>!x.id.startsWith("ORDER-"));
+      state.appeals=state.appeals.filter(x=>!x.id.startsWith("ORDER-"));
+    }""")
     assert 'دون تاريخ اعتماد' in page.inner_text('#mainContent')
     ev('AT_FLOWS.openCorrection("ARC-NODATE")')
     assert page.locator('#pvCorrection').count()==0

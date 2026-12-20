@@ -564,7 +564,8 @@ window.AT_PAGES = (() => {
     },
 
     candidacies() {
-      const rows = window.App.vis(window.state.candidates).map(c => {
+      const candidates = window.App.vis(window.state.candidates);
+      const renderCandidateRows = list => list.map(c => {
         const [sl, sc] = U.decStatus(c.status);
         const needsReview = c.verificationStatus === "needs_review";
         return `<tr>
@@ -586,7 +587,8 @@ window.AT_PAGES = (() => {
           </div></td>
         </tr>`;
       });
-      const appealRows = window.App.vis(window.state.appeals).map(a => {
+      const appeals = window.App.vis(window.state.appeals);
+      const renderAppealRows = list => list.map(a => {
         const [sl, sc] = U.decStatus(a.status);
         const needsReview = a.verificationStatus === "needs_review";
         const actions = `${a.fileId ? `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(a.fileId)}')">المرفق</button>` : ""}
@@ -594,6 +596,43 @@ window.AT_PAGES = (() => {
           ${P.hasPerm("appeal.decide") && a.status === "PENDING" ? `<button type="button" class="btn btn-sm btn-primary" onclick="AT_FLOWS.decideAppeal('${U.esc(a.id)}',true)">قبول</button><button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.decideAppeal('${U.esc(a.id)}',false)">رفض مسبب</button>` : window.App.role() === "INSPECTION" && a.status === "PENDING" ? U.badge("قرار المدير مطلوب", "warn") : ""}`;
         return `<tr><td><b>${U.esc(a.appellant)}</b></td><td class="ltr">${U.esc(U.maskNin(a.nin))}</td><td>${U.esc(a.assocName)}</td><td>${U.esc(a.subject)}</td><td>${U.badge(sl, sc)}${a.decisionNote ? `<div class="small muted">${U.esc(a.decisionNote)}</div>` : ""}</td><td><div class="row-actions">${actions}</div></td></tr>`;
       });
+      if (window.App.role() === "DJS-BUREAU") {
+        const byAssociation = (a, b) => String(a.assocName || "").localeCompare(String(b.assocName || ""), "ar") ||
+          String(a.name || a.appellant || "").localeCompare(String(b.name || b.appellant || ""), "ar");
+        const groups = [
+          ["PENDING", "قيد الانتظار"],
+          ["REJECTED", "مرفوض — يحق له الطعن"],
+          ["APPROVED", "مقبول"]
+        ];
+        const candidacyPanels = groups.map(([status, label]) => {
+          const list = candidates.filter(candidate => candidate.status === status).sort(byAssociation);
+          return `<div class="panel"><h3>ملفات الترشح — ${label} (${list.length})</h3>${window.UI.table(["المترشح", "رقم التعريف (NIN)", "المنصب", "الجمعية", "الحالة", "إجراءات"], renderCandidateRows(list), `لا توجد ملفات ترشح ${label}.`)}</div>`;
+        }).join("");
+        const otherCandidates = candidates.filter(candidate => !groups.some(([status]) => candidate.status === status)).sort(byAssociation);
+        const otherPanel = otherCandidates.length
+          ? `<div class="panel"><h3>ملفات ترشح بحالات أخرى (${otherCandidates.length})</h3>${window.UI.table(["المترشح", "رقم التعريف (NIN)", "المنصب", "الجمعية", "الحالة", "إجراءات"], renderCandidateRows(otherCandidates))}</div>`
+          : "";
+        const sortedAppeals = [...appeals].sort(byAssociation);
+        const pendingAppeals = sortedAppeals.filter(appeal => appeal.status === "PENDING");
+        const finalRejectedAppeals = sortedAppeals.filter(appeal => appeal.status === "REJECTED");
+        const otherAppeals = sortedAppeals.filter(appeal => !["PENDING", "REJECTED"].includes(appeal.status));
+        const appealPanels = [
+          ["الطعون قيد الانتظار", pendingAppeals],
+          ["الطعون المرفوضة نهائياً", finalRejectedAppeals],
+          ["طعون أخرى", otherAppeals]
+        ].filter(([, list]) => list.length).map(([label, list]) =>
+          `<div class="panel"><h3>${label} (${list.length})</h3>${window.UI.table(["الطاعن", "NIN", "الجمعية", "الموضوع", "الحالة", "إجراءات"], renderAppealRows(list))}</div>`
+        ).join("");
+        return window.UI.head(
+          "الترشحات والطعون",
+          "",
+          P.hasPerm("cand.submit") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.addCand()"><i class="fas fa-plus"></i> تسجيل ترشح</button>` : ""
+        ) + candidacyPanels + otherPanel
+          + `<div class="panel"><h3>الطعون</h3>${appealPanels || `<div class="empty">لا توجد طعون مسجلة.</div>`}</div>`;
+      }
+
+      const rows = renderCandidateRows(candidates);
+      const appealRows = renderAppealRows(appeals);
       return window.UI.head(
         "الترشحات والطعون",
         "",
