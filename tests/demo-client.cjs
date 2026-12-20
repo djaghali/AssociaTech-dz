@@ -24,5 +24,21 @@ vm.runInContext(fs.readFileSync('js/email-bridge.js','utf8'),ctx);
   assert.equal((await M.sendMail('x','y',target)).error,'MAIL_DISABLED');
   window.currentUser=user;mode='registered';
   assert.equal((await M.sendMail('x','y',target)).error,'BRIDGE_SESSION_REQUIRED');assert.equal(prompts,1);assert.equal(queued.length,1);
-  console.log('PASS: automatic demo notices, PDF, uploads, retrieval; inbox/settings protected; admin mail disabled; registered mode retains grant');
+  window.AT_CONST={NATIONAL_ROLES:['ADMIN-ALL','MJS-MINISTER','MJS-ADMIN']};
+  window.state={files:[
+    {id:'inspection-to-bureau',fromUser:'ins-user',fromEntityId:'inspection-04',fromRole:'INSPECTION',toKey:'ent:bureau-04',wilaya:'04'},
+    {id:'inspection-private',fromUser:'ins-user',fromEntityId:'inspection-04',fromRole:'INSPECTION',toKey:'central',wilaya:'04'},
+    {id:'central-to-bureau',fromUser:'mjs-user',fromRole:'MJS-ADMIN',toKey:'ent:bureau-04',wilaya:'04'},
+    {id:'forwarded',fromUser:'mjs-user',fromRole:'MJS-ADMIN',toKey:'central',sharedWith:['ent:bureau-04'],wilaya:'04'}
+  ]};
+  window.currentUser={role:'DJS-BUREAU',username:'bureau-user',entityId:'bureau-04',wilaya:'04'};
+  assert.deepEqual(M.visibleFiles().map(file=>file.id).sort(),['central-to-bureau','forwarded','inspection-to-bureau']);
+  assert.equal(M.isFileReceivedByCurrentUser(window.state.files[0]),true);
+  assert.equal(M.isFileSentByCurrentUser(window.state.files[0]),false);
+  window.currentUser={role:'INSPECTION',username:'ins-user',entityId:'inspection-04',wilaya:'04'};
+  assert.deepEqual(M.visibleFiles().map(file=>file.id).sort(),['inspection-private','inspection-to-bureau']);
+  assert.equal(M.isFileSentByCurrentUser(window.state.files[0]),true);
+  window.currentUser={role:'MJS-MINISTER',username:'minister',wilaya:'00'};
+  assert.deepEqual(M.visibleFiles().map(file=>file.id).sort(),['central-to-bureau','forwarded','inspection-private']);
+  console.log('PASS: demo mail/file bridge, registered grants, and sender/recipient mailbox separation');
 })().catch(e=>{console.error(e);process.exitCode=1});

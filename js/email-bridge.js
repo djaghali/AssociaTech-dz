@@ -324,11 +324,45 @@ window.AT_MAIL = (() => {
     return { label: "الإدارة المركزية لوزارة الرياضة", email: fallbackEmail, wilaya: "00", assocId: "", routeKind: "central" };
   }
 
+  function isFileSentByCurrentUser(file) {
+    const user = window.currentUser;
+    return Boolean(user && (
+      file.fromUser === user.username ||
+      (user.entityId && file.fromEntityId === user.entityId) ||
+      (window.AT_CONST.NATIONAL_ROLES.includes(user.role) &&
+        window.AT_CONST.NATIONAL_ROLES.includes(file.fromRole))
+    ));
+  }
+
+  function fileRecipientMatchesUser(key, user = window.currentUser) {
+    if (!key || !user) return false;
+    if (key === "central") return window.AT_CONST.NATIONAL_ROLES.includes(user.role);
+    const [kind, id] = String(key).split(":");
+    if (kind === "ent" || kind === "rep") return Boolean(user.entityId && user.entityId === id);
+    if (kind === "assoc") return Boolean(user.assocId && user.assocId === id);
+    return false;
+  }
+
+  function isFileReceivedByCurrentUser(file) {
+    return [file.toKey, ...(Array.isArray(file.sharedWith) ? file.sharedWith : [])]
+      .some(key => fileRecipientMatchesUser(key));
+  }
+
   function visibleFiles() {
-    const u = window.currentUser;
-    if (!u) return [];
-    if (window.App.isNat()) return window.state.files;
-    return window.state.files.filter(f => f.fromUser === u.username || f.wilaya === u.wilaya);
+    const user = window.currentUser;
+    if (!user) return [];
+    if (user.role === "ADMIN-ALL") return window.state.files;
+    return window.state.files.filter(file =>
+      isFileSentByCurrentUser(file) || isFileReceivedByCurrentUser(file)
+    );
+  }
+
+  function currentInboxTarget() {
+    const user = window.currentUser;
+    if (user?.role === "CLUB" && user.assocId) return `assoc:${user.assocId}`;
+    if (user?.role === "REP" && user.entityId) return `rep:${user.entityId}`;
+    if (user?.entityId) return `ent:${user.entityId}`;
+    return "central";
   }
 
   async function deliver(meta, blob, interactive = false) {
@@ -508,7 +542,7 @@ window.AT_MAIL = (() => {
 
   async function downloadFile(id) {
     const f = window.state.files.find(x => x.id === id);
-    if (!f) return;
+    if (!f || !visibleFiles().includes(f)) return;
     const b = await getBlob(f);
     if (!b) return window.UI.toast("تعذّر جلب الملف.", "err");
     const a = document.createElement("a");
@@ -575,7 +609,9 @@ window.AT_MAIL = (() => {
     });
     if (!v) return;
     const r = resolveRecipient(v.to);
-    Object.assign(f, { toKey: v.to, toLabel: r.label, wilaya: r.wilaya, assocId: r.assocId || f.assocId, updatedAt: new Date().toISOString() });
+    if (!r) return window.UI.toast("تعذّر تحديد الجهة المستلمة.", "err");
+    const sharedWith = new Set([...(Array.isArray(f.sharedWith) ? f.sharedWith : []), f.toKey].filter(Boolean));
+    Object.assign(f, { toKey: v.to, sharedWith: [...sharedWith], toLabel: r.label, wilaya: r.wilaya, assocId: r.assocId || f.assocId, updatedAt: new Date().toISOString() });
     window.AT_STATE.logAudit("إسناد ملف", `${f.name} → ${r.label}`, r.wilaya);
     await window.AT_STATE.saveState({ files: true, audit: true });
     window.App.render();
@@ -709,8 +745,8 @@ window.AT_MAIL = (() => {
             fromName: senderDisplay,
             fromRole: ent ? window.AT_CONST.ENTITY_TYPES[ent.type].role : as ? "CLUB" : rep ? "REP" : "",
             fromEntityId: ent?.id || "",
-            toKey: "central",
-            toLabel: "البريد المركزي",
+            toKey: currentInboxTarget(),
+            toLabel: window.currentUser?.name || "البريد الوارد",
             assocId: as?.id || "",
             dossierId: targetDossier?.id || "",
             wilaya: w,
@@ -819,6 +855,8 @@ window.AT_MAIL = (() => {
     recipients,
     resolveRecipient,
     visibleFiles,
+    isFileSentByCurrentUser,
+    isFileReceivedByCurrentUser,
     uploadCore,
     uploadFile,
     openFile,

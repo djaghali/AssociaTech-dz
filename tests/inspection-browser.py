@@ -41,6 +41,24 @@ with sync_playwright() as pw:
     page.click('#loginForm button')
     page.wait_for_function("document.querySelector('#nationalShares')?.textContent.includes('225')")
     assert 'ملغاة' in page.inner_text('#mainContent') and '9.3٪' in page.inner_text('#nationalShares')
+    for role in ['INSPECTION','DJS-BUREAU']:
+        ev('r=>goAs(r)',role)
+        ev('AT_FLOWS.sendNotice()')
+        assert page.locator('select#noticeCategory').count()==0
+        assert page.is_visible('#noticeSearch')
+        assert page.locator('#noticeAssociationPicker input[type=checkbox]').count()>1
+        page.locator('#noticeAssociationPicker input[type=checkbox]').first.check()
+        assert not page.inner_text('#noticeAssociationSelectionCount').startswith('0 ')
+        assert ';' in page.input_value('#noticeEmails')
+        page.select_option('#noticeAssociationDelivery','MEMBERS')
+        assert page.is_visible('#noticeEntityPickerGroup')
+        assert not page.inner_text('#noticeAssociationSelectionCount').startswith('0 ')
+        page.locator('#noticeRecipients input[type=checkbox]').first.check()
+        assert ev('document.querySelector("#noticeEmails").value.length>0')
+        page.click('#modal .modal-close')
+    ev('goAs("ADMIN-ALL"); AT_FLOWS.sendNotice()')
+    assert page.locator('select#noticeCategory').count()==1
+    page.click('#modal .modal-close')
     ev('state.archive.push({...localRows("archive")[0], id:"ARC-NODATE", accreditedAt:"", inspectionVisa:"TEST"})')
     for role in ['INSPECTION','DJS-BUREAU','DJS-DIRECTOR']:
         ev('r=>goAs(r)',role)
@@ -70,6 +88,7 @@ with sync_playwright() as pw:
     assert page.locator('#pvCorrection').count()==0
     ev('''() => { window.FB={ref:()=>({}),update:async(ref,updates)=>window.writes.push(updates)};window.writes=[];
       window.pv=localRows("results").find(r=>!r.accredited&&r.documentKind!=="NO_QUORUM");
+      pv.extraFiles=[{id:"LEGACY-INSPECTION-ATTACHMENT",name:"نسخة رقمية قديمة"}];
       pv.voteCodesSheet=[{voteCode:"VT-1A2B-3C4D-5E6F-7890",choices:{"A-1":"تقرير — نعم","A-2":"ميزانية — لا"}}];
       window.pending=state.dossiers.find(x=>x.id===pv.dossierId);
       window.prevType=pending.type; pending.type="AGE";
@@ -80,11 +99,14 @@ with sync_playwright() as pw:
     ev('AT_FLOWS.confirmAccreditation(pv.id)')
     assert not ev("pv.accredited")
     ev('state.appeals.pop(); pending.type=prevType; App.go("audit"); AT_FLOWS.openInspectionWorkbench(pv.id)')
-    assert page.locator('.insp-file').count()==8
-    assert page.locator('.insp-file[required]').count()==0
+    assert page.locator('.insp-file').count()==0
+    assert page.locator('.insp-reviewed').count()==len(ev('AT_CONST.INSPECTION_ATTACHMENTS'))
+    assert page.is_disabled('#inspSubmitBtn')
+    page.check('#inspArchiveConfirmed')
     assert not page.is_disabled('#inspSubmitBtn')
     page.click('#inspSubmitBtn')
     page.wait_for_function("pv.accredited && !document.querySelector('#modal.open')")
+    assert ev('pv.extraFiles.length===0 && pv.paperDocumentsConfirmed===true')
     assert ev('writes.length && Object.keys(writes[0]).filter(k=>k.includes("archive")).length===1')
     ev('''() => { App.go("archive");window.arc=state.archive.find(x=>x.pvId===pv.id);
         window.n=state.archive.length;window.orig=JSON.stringify(arc);AT_FLOWS.openCorrection(arc.id) }''')
@@ -123,11 +145,14 @@ with sync_playwright() as pw:
     ev('window.dispatchEvent(new Event("afterprint")); UI.closeModal();AT_FLOWS.viewPV(arc.id)')
     assert 'المكان المصحح' not in page.inner_text('#pv')
     ev('UI.closeModal();window.nq=localRows("results").find(r=>!r.accredited&&r.documentKind==="NO_QUORUM"); AT_FLOWS.openInspectionWorkbench(nq.id)')
-    page.locator('.insp-file').nth(3).set_input_files(dummy)
-    page.locator('#inspExtraFile').set_input_files(dummy)
+    page.locator('.insp-reviewed').nth(3).check()
+    page.fill('#inspOtherDocs','وثيقة ورقية إضافية')
+    assert page.locator('.insp-file').count()==0
+    assert page.is_disabled('#inspSubmitBtn')
+    page.check('#inspArchiveConfirmed')
     page.click('#inspSubmitBtn')
     page.wait_for_function("nq.accredited && !document.querySelector('#modal.open')")
-    assert ev('nq.extraFiles.length===2 && nq.extraFiles[0].category.includes("محافظ الحسابات")')
+    assert ev('nq.checkedDocs.includes(AT_CONST.INSPECTION_ATTACHMENTS[3]) && nq.checkedDocs.includes("وثيقة ورقية إضافية") && nq.extraFiles.length===0')
     assert all(x.get('storageOnly') and not x.get('routeKind') and not x.get('to') for x in requests if x.get('operation')=='upload')
     assert ev('savedSettings===JSON.stringify(state.settings) && savedPerms===JSON.stringify(state.permissions)')
     print('PASS: gateway, six roles, overview, appeal lock, no files, file categories, no-quorum, two corrections, approval/print/annex, mocked transport',len(requests))
@@ -204,6 +229,7 @@ with sync_playwright() as pw:
     assert ev("newReport.totalVotingCount===15 && newReport.presentCount===10 && newReport.quorumRequired===10 && newReport.presentNonVotingCount===1 && newReport.voteItems[0].eligibleVoterCount===5")
     page.check('.insp-reviewed >> nth=1')
     page.fill('#inspOtherDocs','عقد رسمي')
+    page.check('#inspArchiveConfirmed')
     page.click('#inspSubmitBtn')
     page.wait_for_function("newReport.accredited && !document.querySelector('#modal.open')")
     ev('window.newArc=state.archive.find(a=>a.pvId===newReport.id); AT_FLOWS.viewPV(newArc.id)')

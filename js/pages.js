@@ -14,6 +14,7 @@ window.AT_PAGES = (() => {
   let archiveQ = "";
   let filesQ = "";
   let filesC = "";
+  let filesBox = "all";
 
   function setAssembliesView(m) {
     assembliesViewMode = m;
@@ -287,7 +288,10 @@ window.AT_PAGES = (() => {
 
   function buildFilesRows() {
     const q = filesQ.toLowerCase();
-    const list = M.visibleFiles().filter(f => (!filesC || f.category === filesC) && (!q || `${f.name} ${f.subject} ${f.fromName} ${f.toLabel}`.toLowerCase().includes(q)));
+    const list = M.visibleFiles()
+      .filter(f => filesBox === "sent" ? M.isFileSentByCurrentUser(f)
+        : filesBox === "inbox" ? M.isFileReceivedByCurrentUser(f) : true)
+      .filter(f => (!filesC || f.category === filesC) && (!q || `${f.name} ${f.subject} ${f.fromName} ${f.toLabel}`.toLowerCase().includes(q)));
     const ST = {
       STORED: ["محفوظ في Drive", "ok"],
       SENT: ["أُرسل", "info"],
@@ -336,6 +340,11 @@ window.AT_PAGES = (() => {
 
   function setFilesC(val) {
     filesC = val;
+    window.UI.setRegion("filesTableRegion", window.UI.table(["الملف", "التصنيف", "من", "إلى", "التاريخ والحجم", "الحالة", "إجراءات"], buildFilesRows(), "لا توجد ملفات مطابقة."));
+  }
+
+  function setFilesBox(val) {
+    filesBox = ["all", "inbox", "sent"].includes(val) ? val : "all";
     window.UI.setRegion("filesTableRegion", window.UI.table(["الملف", "التصنيف", "من", "إلى", "التاريخ والحجم", "الحالة", "إجراءات"], buildFilesRows(), "لا توجد ملفات مطابقة."));
   }
 
@@ -744,6 +753,11 @@ window.AT_PAGES = (() => {
       )
       + `         <div class="toolbar">
            <input class="form-input" id="fsq" aria-label="بحث في الملفات" placeholder="بحث في الملفات…" value="${U.esc(filesQ)}" oninput="AT_PAGES.setFilesQ(this.value)">
+        <select class="form-input" aria-label="صندوق البريد" onchange="AT_PAGES.setFilesBox(this.value)">
+          <option value="all" ${filesBox === "all" ? "selected" : ""}>كل الملفات المتاحة لي</option>
+          <option value="inbox" ${filesBox === "inbox" ? "selected" : ""}>البريد الوارد</option>
+          <option value="sent" ${filesBox === "sent" ? "selected" : ""}>البريد الصادر</option>
+        </select>
            <select class="form-input" aria-label="تصفية حسب التصنيف" onchange="AT_PAGES.setFilesC(this.value)">
              <option value="">كل التصنيفات</option>
              ${[...new Set([...window.AT_CONST.FILE_CATS, ...window.AT_CONST.INSPECTION_ATTACHMENTS, "مستند تصحيحي"])].map(c => `<option value="${U.esc(c)}" ${c === filesC ? "selected" : ""}>${U.esc(c)}</option>`).join("")}
@@ -765,6 +779,7 @@ window.AT_PAGES = (() => {
     filterArchive,
     setFilesQ,
     setFilesC,
+    setFilesBox,
     resetViewState: () => {
       selectedOverviewCard = null;
       adminOverviewWilaya = DEFAULT_ADMIN_OVERVIEW_WILAYA;
@@ -772,6 +787,7 @@ window.AT_PAGES = (() => {
       archiveQ = "";
       filesQ = "";
       filesC = "";
+      filesBox = "all";
     }
   };
 })();
