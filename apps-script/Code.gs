@@ -982,6 +982,9 @@ const REP_RULES_VERSION = "ATDZ-2026-12-16-Q3";
 function repList_(value) { return Object.values(value || {}).filter(x => x && typeof x === "object"); }
 function repIdOk_(x) { return typeof x === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(x); }
 function repFail_(code) { throw new Error(code); }
+function repSessionTypeCode_(type) {
+  return type === "AGO" ? "AGO" : type === "AGEx" ? "AGX" : type === "AGE" ? "AGE" : "";
+}
 function repFetch_(path, options) {
   const res = UrlFetchApp.fetch(RTDB_URL + path + ".json", Object.assign({muteHttpExceptions:true},options || {}));
   if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) repFail_("REP_FIREBASE_" + res.getResponseCode());
@@ -1514,8 +1517,17 @@ function repMobile_(p) {
         if(action==="activateSession"){
           checkScope(p);
           const a=repAssignment_(p,false);
-          if(!repIdOk_(p.deviceId)||typeof p.sessionCode!=="string"||!/^[A-F0-9]{32}$/.test(p.sessionCode)||bridgeDigest_(p.sessionCode)!==a.d.repSession.codeHash||
-             String(p.repCode||"")!==String(a.rep.accessCode||"")||!a.rep.accessCode)repFail_("REP_CODE_INVALID");
+          const attemptCache=CacheService.getScriptCache(), attemptKey="REP_ACTIVATE_FAIL_"+bridgeDigest_(a.bundle.sessionId).slice(0,32);
+          if(Number(attemptCache.get(attemptKey)||0)>=5)repFail_("REP_CODE_RATE_LIMITED");
+          const expectedPrefix=repSessionTypeCode_(a.d.type);
+          const codeValid=typeof p.sessionCode==="string"&&/^(?:AGO|AGX|AGE)[A-HJ-NP-Z2-9]{3}$/.test(p.sessionCode)&&
+            p.sessionCode.slice(0,3)===expectedPrefix&&bridgeDigest_(p.sessionCode)===a.d.repSession.codeHash;
+          if(!repIdOk_(p.deviceId)||!codeValid||String(p.repCode||"")!==String(a.rep.accessCode||"")||!a.rep.accessCode){
+            const attempts=Number(attemptCache.get(attemptKey)||0)+1;
+            attemptCache.put(attemptKey,String(attempts),900);
+            repFail_("REP_CODE_INVALID");
+          }
+          attemptCache.remove(attemptKey);
           const token=bridgeDigest_("REP-GRANT:"+p.sessionCode+":"+p.deviceId);
           const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
           const props=PropertiesService.getScriptProperties(), binding="REP_DEVICE_"+g.sessionId;

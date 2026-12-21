@@ -721,8 +721,7 @@ window.AT_FLOWS = (() => {
       delete d.repSession;
       return "";
     }
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const code = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const code = window.AT_REP_SESSION_CODE.generate(d.type);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
     const expiresAt = new Date(Math.max(Date.now() + 86400000, Date.parse(d.submittedAt + "T23:59:59+01:00") + 2 * 86400000)).toISOString();
     d.repSession = { codeHash: Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""),

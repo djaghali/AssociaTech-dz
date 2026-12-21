@@ -17,12 +17,12 @@
 لا تحمّل التطبيق مسؤولية إرسال المحضر الرسمي. بعد اعتماد المفتشية يرسل الويب طلبين مستقلين من نوع PV_ACCREDITED إلى الجمعية والممثل المكلّف عن طريق الجسر. يتحقق الجسر من الاعتماد والنطاق والتكليف وعنوان الجهة. تبقى وثيقة PDF بلا ملاحق. لا يرسل التطبيق تقريره النهائي إلا بعد تأكيد الممثل نهاية الجلسة.
 
 ## التفعيل
-مكتب الجمعيات يبرمج الجمعية ويعين ممثلاً معتمداً. يُولّد رمز 32 حرفاً hex عشوائياً، ويحفظ SHA-256 فقط في `associatech_dz_clubs/{assocId}/dossiers` في `repSession`. يُرسل للممثل رمز الجلسة مع معرف الجمعية والملف والولاية والدورة، وليس رمز حسابه. زر «إرسال / تجديد رمز جلسة الممثل» يعالج الملفات المبرمجة سابقاً، ويُلغي الاعتماد السابق عند تجديد الرمز أو تعديل الموعد. رمز صالح حتى يومين بعد تاريخ الجلسة (على الأقل 24 ساعة بعد الإصدار)، وجهاز واحد لكل رمز.
+مكتب الجمعيات يبرمج الجمعية ويعين ممثلاً معتمداً. رمز الجلسة ست خانات كبيرة بلا فاصل: بادئة من ثلاثة أحرف لنوع الجلسة (`AGO` للعادية، `AGX` للاستثنائية، `AGE` للانتخابية) وثلاثة رموز عشوائية من الحروف والأرقام. تُستبعد `0/O` و`1/I` لتقليل أخطاء القراءة. يحفظ الجسر SHA-256 فقط في `associatech_dz_clubs/{assocId}/dossiers` في `repSession`. يحد التفعيل بخمس محاولات فاشلة خلال 15 دقيقة لكل جلسة، إضافة إلى حد الجسر العام. يُرسل للممثل رمز الجلسة مع معرف الجمعية والملف والولاية والدورة، وليس رمز حسابه. زر «إرسال / تجديد رمز جلسة الممثل» يعالج الملفات المبرمجة سابقاً، ويُلغي الاعتماد السابق عند تجديد الرمز أو تعديل الموعد. رمز صالح حتى يومين بعد تاريخ الجلسة (على الأقل 24 ساعة بعد الإصدار)، وجهاز واحد لكل رمز.
 
 جميع الطلبات التالية POST JSON UTF-8 `Content-Type: text/plain;charset=utf-8` إلى **staticBridgeUrl في js/config.js** (نفس /exec). المعرف العام للتجربة من config.js. لا تستعمله كرمز حساب أو تفويض جلسة.
 
 ```json
-{"action":"repMobile","operation":"activateSession","demoKey":"ATDZ-PAGES-DEMO-V1","wilaya":"04","assocId":"<actual-id>","dossierId":"<actual-id>","repId":"<actual-id>","repCode":"<existing-rep-account-code>","sessionCode":"<32 uppercase hex characters>","deviceId":"<stable-installation-id>"}
+{"action":"repMobile","operation":"activateSession","demoKey":"ATDZ-PAGES-DEMO-V1","wilaya":"04","assocId":"<actual-id>","dossierId":"<actual-id>","repId":"<actual-id>","repCode":"<existing-rep-account-code>","sessionCode":"<3-letter type + 3 uppercase alphanumeric characters>","deviceId":"<stable-installation-id>"}
 ```
 
 الجواب `{ok:true, grant, expiresAt, bundle}`. الحزمة: contractVersion=2، rulesVersion=ATDZ-2026-12-16-Q3، sessionId، dossierId، assocId، wilaya، repId، repName، assocName، type، convocationRound، heldAt، time، place، status، members (id/name/position/category/paid)، agenda (id/title/kind/executiveAllowed/candidates/seats)، approvedCandidates (id/name/candidateGroup)، ageAppealLocked، rules، expiresAt، isDemo:false. معرف العضو M-1 حسب لقطة ترتيب قائمة الأعضاء، لا تتغير أثناء الجلسة. لا تتضمن الحزمة صور الهوية أو NIN صريحًا أو البريد أو بيانات الحساب. يحفظ التطبيق grant بشكل خاص (Keystore) وdeviceId، ويعيد استخدامهما. إذا تغيرت القواعد أو القائمة أو الموعد أو التكليف أو سُحب الرمز، يُرفض الإرسال وتُراجع المسودة. الاتصال مطلوب أول مرة. في الوضع registered تبقى المسارات القديمة دون تغيير؛ المسار الجديد معطل.
@@ -41,7 +41,7 @@
 - قبل تفعيل الاختبار المؤقت: **المالك يشغل installRepTestCleanup مرة واحدة من محرر Apps Script** (يشغّل cleanupRepTests تلقائياً كل ساعة). لا تُعطّل هذه الحماية؛ عند غيابها يرجع REP_TEST_CLEANUP_REQUIRED. التنظيف يقتصر على العقدة والمجلد المخصصين، وعلى الاعتمادات المنتهية. الملفات في سلة المهملات قابلة للاسترجاع وفق سياسة Drive. لا تمس الوثائق القديمة.
 
 ## الأخطاء
-REP_CODE_INVALID، REP_DEVICE_BOUND، REP_ASSIGNMENT_UNAVAILABLE، REP_SESSION_CHANGED، REP_APPEAL_LOCKED، REP_NOT_APPROVED، REP_GRANT_REQUIRED/EXPIRED: وقف العملية وأظهر السبب، دون تبديل الأدوار.
+REP_CODE_INVALID: رمز الجلسة أو بيانات الممثل غير صحيحة. REP_CODE_RATE_LIMITED: أوقف المحاولة حتى انتهاء مهلة 15 دقيقة. REP_DEVICE_BOUND، REP_ASSIGNMENT_UNAVAILABLE، REP_SESSION_CHANGED، REP_APPEAL_LOCKED، REP_NOT_APPROVED، REP_GRANT_REQUIRED/EXPIRED: وقف العملية وأظهر السبب، دون تبديل الأدوار.
 REP_QUORUM_INVALID / REP_VOTES_INVALID / REP_FILE_INVALID / REP_ATTACHMENT_INVALID: مراجعة البيانات محلياً.
 REP_FILE_CONFLICT / REP_REPORT_CONFLICT: لا تعاود بمعرف جديد؛ مراجعة.
 REP_TEST_CLEANUP_REQUIRED: يحتاج تشغيل المالك.
@@ -49,7 +49,7 @@ DEMO_DAILY_LIMIT: انتظر الحصة؛ REP_FIREBASE_*: افحص الاتصا�
 REP_DEMO_ONLY: لا تحاول تجاوز الوضع المسجل.
 
 ## النطاق والاختبارات
-- node tests/demo-bridge.cjs; node tests/demo-client.cjs; node tests/rep-sync.cjs
+- node tests/rep-session-code.cjs; node tests/demo-bridge.cjs; node tests/demo-client.cjs; node tests/rep-sync.cjs
 - الاختبارات المحلية تحاكي Firebase وDrive وMailApp، ولا تدل على نشر أو اختبار حي.
 - التفعيل والتخزين والمزامنة دون مصادقة قوية يقتصر على بيانات اصطناعية. التحقق الحيوي في Android محلي؛ يبقى تسجيل الممثل السابق كما هو. لا تغيّر قواعد RTDB الحالية.
 - لا يوجد endpoint منفصل لأحداث الحضور/التصويت أو التسجيل في هذا الإصدار؛ يخزن Android الأحداث في Room ويرسل المحضر النهائي دفعة واحدة، ويحافظ على مسار التسجيل السابق. لا تربط هوية المصوت باختياره؛ التطبيق يفرض عدد الاختيارات ويحفظ نتائج مجمعة. تمثيل الاقتراع المفصل في Q3 أدناه؛ لا يعمل على Q2 المنشور.

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const crypto = require('node:crypto');
 const props = new Map(), files = [], mail = [], records = {};
 let mailFailure = false, lock = false, pdfHtml = '';
@@ -16,7 +18,7 @@ const ctx = vm.createContext({
   ContentService:{MimeType:{JSON:'json'},createTextOutput: s => ({setMimeType(){return JSON.parse(s)}})},
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),getProperties:()=>Object.fromEntries(props),setProperties:x=>Object.entries(x).forEach(([k,v])=>props.set(k,v)),deleteProperty:k=>props.delete(k)})},
   LockService:{getScriptLock:()=>({tryLock(){if(lock)return false;lock=true;return true},releaseLock(){lock=false}})},
-  CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},
+  CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
   DriveApp:{getFoldersByName:()=>it([folder]),getFileById:id=>files.find(f=>f.getId()===id)},
   MailApp:{sendEmail(...args){if(mailFailure)throw Error('mock mail failure');mail.push(args)}},
   UrlFetchApp:{fetch:(url,opt={})=>{
@@ -117,11 +119,11 @@ assert.equal(demo({...reportNotice,reportId:'ARC-OTHER'}).error,'MAIL_REPORT_NOT
 props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'registered',addresses:{}}));
 assert.equal(demo(upload).error,'MAIL_MODE_CHANGED');
 console.log('PASS: demo scope, private files denied, Drive ID persists across retry, admin mail disabled, appeal routing, PDF attachment and header, registered mode isolated');
-fs.writeFileSync('/tmp/associatech-synthetic-report.html',pdfHtml);
+fs.writeFileSync(path.join(os.tmpdir(),'associatech-synthetic-report.html'),pdfHtml);
 
 // Directorate tests. All records/Drive/mail are mocked; no live data is touched.
 props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'demo',addresses:{}}));
-const code='A'.repeat(32), hash=crypto.createHash('sha256').update(code).digest('hex');
+const code='AGO7K2', hash=crypto.createHash('sha256').update(code).digest('hex');
 const scope={assocId:'club-rep',dossierId:'DOS-REP',repId:'REP-TEST',wilaya:'04',deviceId:'DEVICE-1'};
 const assigned={id:scope.dossierId,assocId:scope.assocId,repId:scope.repId,wilaya:'04',status:'APPROVED',type:'AGO',convocationRound:2,submittedAt:'2026-12-16',time:'16:00',place:'test',assocName:'test',agenda:['agenda'],members:[{name:'Synthetic 1',paid:true,category:'GENERAL'},{name:'Synthetic 2',paid:false,category:'GENERAL'},{name:'Synthetic 3',paid:true,category:'EXECUTIVE'}],repSession:{codeHash:hash,round:2,repId:scope.repId,expiresAt:'2099-12-31T23:59:59Z'}};
 records['associatech_dz_clubs/club-rep']={wilaya:'04',dossiers:[assigned],candidates:[],appeals:[]};
@@ -136,7 +138,8 @@ assert.equal(send(labelAuth).ok,true);
 assert.equal(Buffer.from(send(labelAuth).key,"base64").length,32);
 const mobile=p=>send({action:'repMobile',demoKey:'ATDZ-PAGES-DEMO-V1',...p});
 const activate={operation:'activateSession',...scope,sessionCode:code,repCode:'REP-SYNTHETIC'};
-assert.equal(mobile({...activate,sessionCode:'B'.repeat(32)}).error,'REP_CODE_INVALID');
+assert.equal(mobile({...activate,sessionCode:'AGO8M3'}).error,'REP_CODE_INVALID');
+assert.equal(mobile({...activate,sessionCode:'AGE8M3'}).error,'REP_CODE_INVALID');
 // Independent mobile-equivalent derivation with synthetic inputs.
 assert.equal(ctx.doGet().identityMatchVersion,2);
 const fixture={"box":{"v":2,"mode":"FULL","salt":"AQEBAQEBAQEBAQEBAQEBAQ==","iv":"AgICAgICAgICAgIC","data":"c6gXCQ2NtutvlENEr6sAEzmiCiXHajmkr8na+njqyQjB+wGTNNGcHeDgsInGOJ9Uz0GFL5M7NKFn5qDzaRocx6kcWOaXPXyZxxM0SWELSRGrkcTm7oP/dcVU/ovX/DPPrg=="},"tag":"dac2e224cd804640d6c1a28f86c2f4cf91a6479331d0ccdd7a4346000027549d","ref":"88b7493c6bf934fd3955d07698e8224eccc43e24dbb855dd8ef5b8350a168004"};
@@ -223,7 +226,7 @@ assigned.convocationRound=3;
 assert.equal(req('retrieveRepAttachment',{fileId:up.fileId}).error,'REP_ASSIGNMENT_UNAVAILABLE');
 console.log('PASS: REP activation, device binding, scoped file upload/read, idempotency, temporary test cleanup, round-2 quorum, report ACK/conflict, stale assignment rejected');
 // A separate synthetic election, including an auditor, with runoff and PDF.
-const code2='C'.repeat(32), scope2={...scope,assocId:'club-election',dossierId:'DOS-ELECTION'};
+const code2='AGE9P4', scope2={...scope,assocId:'club-election',dossierId:'DOS-ELECTION'};
 const ed={...assigned,id:scope2.dossierId,assocId:scope2.assocId,type:'AGE',convocationRound:2,executiveSeats:2,agenda:['انتخاب محافظ الحسابات'],auditorCandidates:['Auditor A','Auditor B','Auditor C'],repSession:{...assigned.repSession,round:2,codeHash:crypto.createHash('sha256').update(code2).digest('hex')}};
 const ec=[['P1','President A','PRESIDENT'],['P2','President B','PRESIDENT'],['E1','Executive A','EXECUTIVE'],['E2','Executive B','EXECUTIVE'],['E3','Executive C','EXECUTIVE']].map(([id,name,candidateGroup])=>({id,name,candidateGroup,status:'APPROVED',dossierId:ed.id}));
 records['associatech_dz_clubs/'+ed.assocId]={wilaya:'04',dossiers:[ed],candidates:ec,appeals:[]};
@@ -257,7 +260,7 @@ console.log('PASS: 18 scoped Android demo scenarios');
 // One ticket for all eligible items. No external services in this suite.
 const voteCode='VT-1A2B-3C4D-5E6F-7890', otherCode='VT-1111-2222-3333-4444';
 const setupTickets=(letter,members,extra={})=>{
-  const secret=letter.repeat(32);
+  const secret='AGO'+letter+'23';
   const d={...assigned,convocationRound:2,id:'DOS-'+letter,assocId:'ASSOC-'+letter,
     agenda:['التقرير المالي','التقرير الأدبي'],members,...extra,
     repSession:{...assigned.repSession,codeHash:crypto.createHash('sha256').update(secret).digest('hex')}};
@@ -397,3 +400,8 @@ real.d.members[0].email=real.d.members[1].email;
 assert.equal(sendTicket(mobile({...real.request,portalAuth}),{portalAuth}).error,'REP_RECEIPT_SHARED_ADDRESS');
 assert.equal(mail.length,before+2);
 console.log('PASS: registered mail grant, real-address resolution with simulated transport, missing/shared/changed address rejected');
+props.set('PORTAL_NOTICE_ROUTING',JSON.stringify({mode:'demo',addresses:{}}));
+const throttle=setupTickets('T',roster);
+for(let i=0;i<5;i++) assert.equal(mobile({...throttle.request,sessionCode:'AGO8M3'}).error,'REP_CODE_INVALID');
+assert.equal(mobile({...throttle.request,sessionCode:'AGO8M3'}).error,'REP_CODE_RATE_LIMITED');
+console.log('PASS: representative session-code attempts are throttled after five failures');
