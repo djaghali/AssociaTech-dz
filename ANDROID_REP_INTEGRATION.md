@@ -41,7 +41,7 @@
 - قبل تفعيل الاختبار المؤقت: **المالك يشغل installRepTestCleanup مرة واحدة من محرر Apps Script** (يشغّل cleanupRepTests تلقائياً كل ساعة). لا تُعطّل هذه الحماية؛ عند غيابها يرجع REP_TEST_CLEANUP_REQUIRED. التنظيف يقتصر على العقدة والمجلد المخصصين، وعلى الاعتمادات المنتهية. الملفات في سلة المهملات قابلة للاسترجاع وفق سياسة Drive. لا تمس الوثائق القديمة.
 
 ## الأخطاء
-REP_CODE_INVALID: رمز الجلسة أو بيانات الممثل غير صحيحة. REP_CODE_RATE_LIMITED: أوقف المحاولة حتى انتهاء مهلة 15 دقيقة. REP_DEVICE_BOUND، REP_ASSIGNMENT_UNAVAILABLE، REP_SESSION_CHANGED، REP_APPEAL_LOCKED، REP_NOT_APPROVED، REP_GRANT_REQUIRED/EXPIRED: وقف العملية وأظهر السبب، دون تبديل الأدوار.
+REP_CODE_INVALID: رمز الجلسة أو بيانات الممثل غير صحيحة. REP_CODE_RATE_LIMITED: أوقف المحاولة حتى انتهاء مهلة 15 دقيقة. REP_PAYLOAD_REJECTED: احذف حقول التفعيل الإضافية غير المعتمدة. REP_DEVICE_BOUND، REP_ASSIGNMENT_UNAVAILABLE، REP_SESSION_CHANGED، REP_APPEAL_LOCKED، REP_NOT_APPROVED، REP_GRANT_REQUIRED/EXPIRED: وقف العملية وأظهر السبب، دون تبديل الأدوار.
 REP_QUORUM_INVALID / REP_VOTES_INVALID / REP_FILE_INVALID / REP_ATTACHMENT_INVALID: مراجعة البيانات محلياً.
 REP_FILE_CONFLICT / REP_REPORT_CONFLICT: لا تعاود بمعرف جديد؛ مراجعة.
 REP_TEST_CLEANUP_REQUIRED: يحتاج تشغيل المالك.

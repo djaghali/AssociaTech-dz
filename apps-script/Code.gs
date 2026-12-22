@@ -985,6 +985,10 @@ function repFail_(code) { throw new Error(code); }
 function repSessionTypeCode_(type) {
   return type === "AGO" ? "AGO" : type === "AGEx" ? "AGX" : type === "AGE" ? "AGE" : "";
 }
+function repActivationParamsValid_(p) {
+  const allowed = ["action","operation","demoKey","portalAuth","wilaya","assocId","dossierId","repId","repCode","sessionCode","deviceId"];
+  return Object.keys(p || {}).every(key => allowed.includes(key));
+}
 function repFetch_(path, options) {
   const res = UrlFetchApp.fetch(RTDB_URL + path + ".json", Object.assign({muteHttpExceptions:true},options || {}));
   if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) repFail_("REP_FIREBASE_" + res.getResponseCode());
@@ -1515,6 +1519,7 @@ function repMobile_(p) {
       try{
         if(routing.mode!==noticeRouting_().mode)repFail_("REP_RECEIPT_SCOPE");
         if(action==="activateSession"){
+          if(!repActivationParamsValid_(p))repFail_("REP_PAYLOAD_REJECTED");
           checkScope(p);
           const a=repAssignment_(p,false);
           const attemptCache=CacheService.getScriptCache(), attemptKey="REP_ACTIVATE_FAIL_"+bridgeDigest_(a.bundle.sessionId).slice(0,32);
