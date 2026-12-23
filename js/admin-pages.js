@@ -56,7 +56,6 @@ window.AT_ADMIN_PAGES = (() => {
         <h3>نماذج التجربة</h3>
         <div class="alert alert-info">تحميل النموذج يستبدل البيانات المحلية وبيانات Firebase ويحفظ الإعدادات والصلاحيات.</div>
         <div class="toolbar">
-          <button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> اختيار نموذج تجريبي</button>
           <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()"><i class="fas fa-clipboard-check"></i> سجل نتائج التجربة</button>
           ${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة النسخة السابقة</button>` : ""}
         </div>
@@ -225,7 +224,6 @@ window.AT_ADMIN_PAGES = (() => {
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
             <button class="btn" type="button" onclick="AT_ADMIN_PAGES.configureNoticeRouting()">توجيه الإشعارات حسب الدور</button>
             <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
-            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.testMail()"><i class="fas fa-envelope"></i> إرسال بريد تجريبي</button>
             <button class="btn btn-blue" type="button" onclick="AT_DRIVE_SYNC.pushBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-cloud-arrow-up"></i> نسخ احتياطي إلى Drive</button>
             <button class="btn" type="button" onclick="AT_DRIVE_SYNC.downloadBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-download"></i> تنزيل نسخة Drive</button>
             <button class="btn btn-blue" type="button" onclick="AT_SYNC.pullFromCloudOnStartup()"><i class="fas fa-cloud-arrow-down"></i> سحب من السحابة</button>
@@ -480,7 +478,7 @@ window.AT_ADMIN_PAGES = (() => {
       desc: "عناوين الأسفل تُستخدم في وضع التجريب. في الوضع الفعلي يستخدم الجسر البريد المسجل لكل مستلم.",
       ok: "حفظ توجيه البريد",
       fields: [
-        { id: "mode", label: "وضع الإرسال", type: "select", options: [["demo", "التجريب"], ["registered", "الإرسال إلى البريد المسجّل"]], value: mode },
+        { id: "mode", label: "وضع الإرسال", type: "select", options: [["registered", "الإرسال إلى البريد المسجّل"]], value: mode },
         ...Object.entries(labels).map(([id, label]) => ({ id, label: `بريد التجربة — ${label}`, type: "email", required: true, value: addresses[id] }))
       ]
     });

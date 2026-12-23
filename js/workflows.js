@@ -721,12 +721,11 @@ window.AT_FLOWS = (() => {
       delete d.repSession;
       return "";
     }
-    const code = window.AT_REP_SESSION_CODE.generate(d.type);
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+    if(d.repSession?.repId===d.repId && d.repSession.round===Number(d.convocationRound||1) && Date.parse(d.repSession.expiresAt)>Date.now())return;
+    const digest = crypto.getRandomValues(new Uint8Array(32));
     const expiresAt = new Date(Math.max(Date.now() + 86400000, Date.parse(d.submittedAt + "T23:59:59+01:00") + 2 * 86400000)).toISOString();
     d.repSession = { codeHash: Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""),
       round: Number(d.convocationRound || 1), repId: d.repId, expiresAt, issuedAt: new Date().toISOString() };
-    return code;
   }
 
   async function deliverMinutes(arc,subject,body,correctionId) {
@@ -747,15 +746,15 @@ window.AT_FLOWS = (() => {
       if (!d || d.status !== "APPROVED" || (!window.App.isNat() && d.wilaya !== window.currentUser.wilaya)) return;
       const rep = window.state.representatives.find(r => r.id === d.repId && r.status === "APPROVED" && r.wilaya === d.wilaya);
       if (!rep) return window.UI.toast("عيّن ممثلاً معتمداً أولاً.", "warn");
-      try { S.ballotPlan(d, window.state.candidates, S.executiveVoteAllowed); } catch(e) { return window.UI.toast("استكمل بيانات الاقتراع قبل إرسال رمز الممثل: "+e.message, "warn"); }
+      try { S.ballotPlan(d, window.state.candidates, S.executiveVoteAllowed); } catch(e) { return window.UI.toast("استكمل بيانات الاقتراع قبل إشعار الممثل: "+e.message, "warn"); }
       if (!await ensureAssemblyNumber(d)) return;
-      const code = await prepareRepSession(d);
+      await prepareRepSession(d);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       const synced = await window.AT_SYNC?.flushSessionChanges(false);
-      if (!synced) return window.UI.toast("تعذّر تأكيد مزامنة الرمز؛ أعد المحاولة عند الاتصال.", "warn");
+      if (!synced) return window.UI.toast("تعذّر تأكيد مزامنة التكليف؛ أعد المحاولة عند الاتصال.", "warn");
       const delivery = await M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`,
-        `مرجع الملف: ${d.id}\nمعرف الجمعية: ${d.assocId}\nالولاية: ${d.wilaya}\nالدورة: ${d.convocationRound || 1}\nالموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nرمز الجلسة: ${code}\nالصلاحية: ${d.repSession.expiresAt}`, noticeTarget("representative", rep), "REP_ASSIGN");
-      window.UI.toast(delivery.ok ? "تم إرسال رمز الجلسة للممثل." : "حُفظ الرمز؛ تعذّر تأكيد البريد.", delivery.ok ? "ok" : "warn");
+        `مرجع الملف: ${d.id}\nمعرف الجمعية: ${d.assocId}\nالولاية: ${d.wilaya}\nالدورة: ${d.convocationRound || 1}\nالموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nافتح «تكليفاتي» في تطبيق الممثل لبدء الجلسة.`, noticeTarget("representative", rep), "REP_ASSIGN");
+      window.UI.toast(delivery.ok ? "تم إرسال إشعار الموعد والمكان للممثل." : "حُفظ التكليف؛ تعذّر تأكيد البريد.", delivery.ok ? "ok" : "warn");
     });
   }
 

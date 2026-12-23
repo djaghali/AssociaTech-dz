@@ -440,11 +440,8 @@ window.AT_PAGES = (() => {
         return `<button type="button" class="stat clickable ${cls} ${active ? "active-stat" : ""}" data-card-key="${U.esc(key)}" aria-pressed="${active}" onclick="AT_PAGES.selectOverviewCard('${U.esc(key)}')" title="اضغط لعرض التفاصيل مرتبة"><b>${U.esc(val)}</b><span>${U.esc(label)}</span></button>`;
       };
 
-      const demoActions = P.hasPerm("settings.manage")
-        ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.installDemoModel()"><i class="fas fa-database"></i> نماذج التجربة</button>${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة البيانات السابقة</button>` : ""}`
-        : "";
       const overviewScopeLabel = useNational ? "المستوى الوطني" : getOverviewScope() === "focus" ? "أم البواقي (04)" : "المستوى الولائي";
-      return window.UI.head("نظرة عامة", `النطاق المعروض: ${overviewScopeLabel} — الجهة: ${U.roleLabel(window.App.role(), window.currentUser?.wilaya)}`, demoActions)
+      return window.UI.head("نظرة عامة", `النطاق المعروض: ${overviewScopeLabel} — الجهة: ${U.roleLabel(window.App.role(), window.currentUser?.wilaya)}`)
         + adminSelector
         + (lockedAges.length ? `<div class="alert alert-warn"><i class="fas fa-lock"></i> توجد <b>${lockedAges.length}</b> جمعية انتخابية (AGE) مقفلة تلقائياً بانتظار بت ${lockedWilayas.length > 1 ? "مديري الشباب والرياضة لولايات" : "مدير الشباب والرياضة لولاية"} ${U.esc(lockedWilayas.join("، "))} في الطعون.</div>` : "")
         + (conflicts.length ? `<div class="alert alert-danger"><i class="fas fa-triangle-exclamation"></i> <b>تنبيه تعدد العهدات (NIN):</b> تم رصد <b>${conflicts.length}</b> حالة لنفس رقم التعريف الوطني في رئاسة أكثر من جمعية! <button type="button" class="btn btn-sm btn-danger" onclick="App.go('conflicts')">معاينة الحالات</button></div>` : "")

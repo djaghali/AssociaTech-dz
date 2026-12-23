@@ -35,7 +35,7 @@ window.AT_MAIL = (() => {
   let bridgeCredential = "";
   let bridgeDriveOnly = false;
   let bridgeIdentity = null;
-  let noticeMode = "demo";
+  let noticeMode = "registered";
 
   async function callStaticBridge(payload, user, credential) {
     const url = window.AT_CONFIG?.staticBridgeUrl;
