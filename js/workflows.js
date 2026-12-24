@@ -1751,6 +1751,7 @@ window.AT_FLOWS = (() => {
           heldAt,
           startTime: r.startTime || dossier?.time || "16:00",
           endTime: r.endTime || "19:00",
+          ...(r.attendanceMode==="ADMIN_MANUAL" ? {attendanceMode:r.attendanceMode,adminOperator:r.adminOperator} : {}),
           repName: r.repName || dossier?.repName || "ممثل مديرية الشباب والرياضة",
           openedBy:r.openedBy || dossier?.openedBy || "",
           totalMemberCount:r.totalMemberCount ?? (Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING").length || null),
@@ -2045,7 +2046,7 @@ window.AT_FLOWS = (() => {
             <div class="pv-qr-stack">${qrHtml}</div>
           </div>
           <p class="pv-doc-para">${noQuorumReport?"اجتمعت":"انعقدت"} الجمعية العامة ${gaTitleWord} يوم ${U.esc(U.meetingDay(heldAt))} على الساعة <bdi>${U.esc(startTime)}</bdi>
-            في ${U.esc(r.place||"مقر النادي")} بحضور ممثل مديرية الشباب والرياضة${U.esc(repLabel)}، ${U.esc(U.memberAttendance(r))}</p>
+            في ${U.esc(r.place||"مقر النادي")} ${r.attendanceMode==="ADMIN_MANUAL" ? "، وسجّل المدير الحضور يدويًا ("+U.esc(r.adminOperator)+")" : "بحضور ممثل مديرية الشباب والرياضة"+U.esc(repLabel)}، ${U.esc(U.memberAttendance(r))}</p>
           <p class="pv-doc-para">${U.esc(U.maskSensitiveText(U.quorumSentence(r)))}</p>
           ${noQuorumReport?`<p>${U.esc(U.maskSensitiveText(r.summary||r.reason||""))}</p>`:""}
           ${agendaHtml}
