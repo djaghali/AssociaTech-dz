@@ -59,8 +59,22 @@ window.AT_MAIL = (() => {
     }
   }
 
+  const BRIDGE_STORAGE_KEY = "associatech_bridge_cred_v1";
   let bridgeConnecting = null;
   let useGoogleIdentity = false;
+
+  function getSavedBridgeCredential() {
+    try { return String(localStorage.getItem(BRIDGE_STORAGE_KEY) || "").trim(); }
+    catch { return ""; }
+  }
+
+  function saveBridgeCredential(credential) {
+    try { if (credential) localStorage.setItem(BRIDGE_STORAGE_KEY, credential); } catch {}
+  }
+
+  function clearSavedBridgeCredential() {
+    try { localStorage.removeItem(BRIDGE_STORAGE_KEY); } catch {}
+  }
 
   function bridgeConnected() {
     return Boolean(bridgeCredential && bridgeIdentity === window.currentUser);
@@ -70,12 +84,33 @@ window.AT_MAIL = (() => {
     const user = window.currentUser;
     if (!user) return false;
     let credential;
+    let fromSaved = false;
     const googleEnabled = user.role === "DJS-BUREAU" && user.username === "DJS-MODEL_2-04" && Boolean(window.AT_CONFIG.firebase?.apiKey);
     if (googleEnabled) {
       try { credential = await window.getPortalBridgeToken(interactive); }
       catch { if (interactive) window.UI.toast("تعذر تسجيل الدخول بحساب Google.","err"); return false; }
       if (!credential || user !== window.currentUser) return false;
     } else {
+      const saved = getSavedBridgeCredential();
+      if (saved) {
+        credential = saved;
+        fromSaved = true;
+      } else {
+        if (!interactive) return false;
+        const input = await window.UI.formModal({
+          title: "ربط البريد والملفات",
+          desc: "أدخل اعتماد الجسر الذي سلّمك إياه مسؤول المنصة لهذا الحساب.",
+          ok: "ربط",
+          fields: [{ id: "bridgeCredential", label: "اعتماد الجسر", type: "password", required: true }]
+        });
+        if (!input || user !== window.currentUser) return false;
+        credential = input.bridgeCredential.trim();
+      }
+    }
+    let result = await callStaticBridge({ action: "authorize" }, user, credential);
+    if (user !== window.currentUser) return false;
+    if (!result.ok && fromSaved) {
+      clearSavedBridgeCredential();
       if (!interactive) return false;
       const input = await window.UI.formModal({
         title: "ربط البريد والملفات",
@@ -85,11 +120,11 @@ window.AT_MAIL = (() => {
       });
       if (!input || user !== window.currentUser) return false;
       credential = input.bridgeCredential.trim();
+      result = await callStaticBridge({ action: "authorize" }, user, credential);
+      if (user !== window.currentUser) return false;
     }
-    const result = await callStaticBridge({ action: "authorize" }, user, credential);
-    if (user !== window.currentUser) return false;
     if (!result.ok) {
-      window.UI.toast(`تعذّر ربط البريد والملفات (${result.error}).`, "err");
+      if (interactive) window.UI.toast(`تعذّر ربط البريد والملفات (${result.error}).`, "err");
       return false;
     }
     useGoogleIdentity = googleEnabled;
@@ -97,7 +132,10 @@ window.AT_MAIL = (() => {
     bridgeIdentity = user;
     bridgeDriveOnly = result.driveOnly === true;
     bridgeCanMail = result.canMail ?? null;
-    window.UI.toast(bridgeDriveOnly ? "تم ربط ملفات Drive لهذا الحساب." : "تم ربط البريد والملفات لهذا الحساب.", "ok");
+    if (!googleEnabled) saveBridgeCredential(credential);
+    if (interactive) {
+      window.UI.toast(bridgeDriveOnly ? "تم ربط ملفات Drive لهذا الحساب." : "تم ربط البريد والملفات لهذا الحساب.", "ok");
+    }
     window.App?.render?.();
     return true;
   }
@@ -156,6 +194,7 @@ window.AT_MAIL = (() => {
     if (!credential || identity !== window.currentUser) return {ok:false,error:"BRIDGE_SESSION_REQUIRED"};
     const result = await callStaticBridge(payload, identity, credential);
     if (identity === bridgeIdentity && result.error === "BRIDGE_CREDENTIAL_REJECTED") {
+      clearSavedBridgeCredential();
       disconnectBridge();
     }
     return result;
