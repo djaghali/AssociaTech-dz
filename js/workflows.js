@@ -772,40 +772,44 @@ window.AT_FLOWS = (() => {
       if(d.type==="AGE"&&(!Number.isInteger(Number(d.executiveSeats))||Number(d.executiveSeats)<1||Number(d.executiveSeats)>100))return window.UI.toast("أعد الطلب للجمعية لتحديد عدد مقاعد المكتب التنفيذي قبل الاعتماد.", "warn");
       if((d.auditorCandidates?.length||Object.values(d.agenda||{}).some(x=>/(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(String(x))))&&S.auditorNames(d.auditorCandidates).length<3)return window.UI.toast("يلزم استكمال أسماء محافظي الحسابات من الجمعية قبل الاعتماد.", "warn");
       const reps = window.state.representatives.filter(r => r.status === "APPROVED" && (window.App.isNat() || r.wilaya === d.wilaya));
-      const attsBox = `<div class="alert alert-info">${d.fiscalYear?U.esc(U.periodText(d))+"<br>":""}<b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}</div>`;
+      const effectiveYear = d.fiscalYear || String(d.submittedAt || "").slice(0, 4) || String(new Date().getFullYear());
+      const effectivePeriod = d.fiscalPeriod || "YEAR";
+      const periodLabel = U.periodText({ ...d, fiscalYear: effectiveYear, fiscalPeriod: effectivePeriod });
+      const dateLabel = d.type === "AGE" ? "تاريخ الجمعية الانتخابية" : "تاريخ الانعقاد";
+      const attsBox = `<div class="alert alert-info">
+        <b>السنة والفترة المعنية:</b> ${U.esc(periodLabel)}<br>
+        <b>${dateLabel}:</b> ${U.esc(d.submittedAt || "—")} • <b>الساعة:</b> <span class="ltr">${U.esc(d.time || "09:30")}</span><br>
+        <b>المكان:</b> ${U.esc(d.place || "—")}<br>
+        <b>الوثائق المرفقة مع الطلب (${d.source === "APP" ? "واردة من تطبيق الجمعية" : "مرفوعة عبر البوابة"}):</b>${renderDossierAttachmentsHtml(d.assocId, d)}
+      </div>`;
       const v = await window.UI.formModal({
         title: `اعتماد وقبول طلب الجمعية العامة — ${d.assocName}`,
         alertHtml: attsBox,
         ok: "اعتماد وتعيين الممثل",
         fields: [
-          ...(d.fiscalYear ? [] : periodFields(d)),
           {id:"allowUnpaid",label:"حضور غير المسددين",type:"checkbox",
             checkLabel:"السماح للأعضاء غير المسددين بحضور أشغال الجمعية العامة",
             disabled:getSettingsSafe().allowUnpaidAttendance===false,
             value:getSettingsSafe().allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false},
           ...Object.values(d.attachments||{}).map((f,i)=>({id:"review_"+i,type:"checkbox",label:"تم الاطلاع على " + (f.name||f.category||"الوثيقة")})),
-          { id: "d", label: d.type === "AGE" ? "تاريخ الجمعية الانتخابية" : "تاريخ الانعقاد", type: "date", value: d.submittedAt, required: true },
-          { id: "tm", label: "الساعة", type: "time", value: d.time || "09:30", required: true },
-          { id: "p", label: "المكان", value: d.place, required: true },
           { id: "rep", label: "ممثل المديرية المعتمد", type: "select", options: [["", "— اختيار لاحقاً —"], ...reps.map(r => [r.id, `${r.fullName} (${r.grade || ""})`])] },
-          { id: "mandAg", label: "نقطة إلزامية إضافية في جدول الأعمال (اختياري)", placeholder: "مثال: تسوية الوضعية المالية العالقة" }
+          { id: "mandAg", label: "نقطة إلزامية إضافية في جدول الأعمال", placeholder: "مثال: تسوية الوضعية المالية العالقة" }
         ]
       });
       if (!v) return;
       const rep = reps.find(r => r.id === v.rep);
       if (v.mandAg && /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(v.mandAg) && S.auditorNames(d.auditorCandidates).length<3) return window.UI.toast("أكمل أسماء محافظي الحسابات من طلب الجمعية أولاً.", "warn");
-      if (!d.fiscalYear && !/^\d{4}$/.test(v.year)) return window.UI.toast("تحقق من السنة المعنية.","warn");
       if (!await ensureAssemblyNumber(d)) return;
-      if (!d.fiscalYear) Object.assign(d,{fiscalYear:v.year,fiscalPeriod:v.period});
+      if (!d.fiscalYear) Object.assign(d,{fiscalYear:effectiveYear,fiscalPeriod:effectivePeriod});
       d.allowUnpaidAttendance=getSettingsSafe().allowUnpaidAttendance!==false && v.allowUnpaid;
       d.bureauReviewedDocs=Object.values(d.attachments||{}).filter((f,i)=>v["review_"+i]).map(f=>f.id||f.fileId||f.name);
       d.bureauReviewDate=U.algeriaDate();
       if (v.mandAg && !d.agenda.includes(v.mandAg)) d.agenda.push(`[إلزامي] ${v.mandAg}`);
-      Object.assign(d, { status: "APPROVED", submittedAt: v.d, time: v.tm, place: v.p, repId: rep?.id || "", repName: rep?.fullName || "" });
+      Object.assign(d, { status: "APPROVED", time: d.time || "09:30", repId: rep?.id || "", repName: rep?.fullName || "" });
 
-      S.notify("قبول وبرمجة جمعية عامة", `${d.assocName}: ${v.d} ${v.tm} — ${v.p}`, d.assocId);
+      S.notify("قبول وبرمجة جمعية عامة", `${d.assocName}: ${d.submittedAt} ${d.time} — ${d.place}`, d.assocId);
       delete d.repSession;
-      S.logAudit("قبول جمعية عامة", `${d.assocName} (${v.d})`, d.wilaya);
+      S.logAudit("قبول جمعية عامة", `${d.assocName} (${d.submittedAt})`, d.wilaya);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("تمت البرمجة وتفويض الممثل وإرسال الاستدعاءات الأولية.", "ok");
@@ -939,10 +943,10 @@ window.AT_FLOWS = (() => {
       let confirmed = 0;
       for (const member of members) {
         const invitedGuest = member.category === "NON_VOTING";
-        const subject = invitedGuest || member.paid ? "استدعاء لحضور الجمعية العامة" : "تذكير بتسوية الاشتراك السنوي";
+        const subject = invitedGuest || member.paid ? "استدعاء لحضور الجمعية العامة" : "إشعار بموعد الجمعية العامة وتذكير بتسوية الاشتراك";
         const body = invitedGuest || member.paid
           ? `الموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nجدول الأعمال:\n${(d.agenda || []).join("\n")}`
-          : "يرجى تسوية اشتراكك السنوي لدى الجمعية.";
+          : `تمت برمجة الجمعية العامة بتاريخ: ${d.submittedAt} على الساعة: ${d.time}\nالمكان: ${d.place}\nيرجى تسوية اشتراكك السنوي لدى الجمعية قبل الموعد${d.allowUnpaidAttendance !== false ? " (يُسمح لك بالحضور دون تصويت ما لم يُسوَّ الاشتراك)." : "."}`;
         const recipient = noticeTarget("members", member, { id: member.mailId, assocId: d.assocId, dossierId: d.id, wilaya: d.wilaya });
         const result = await M.sendMail(`${subject} — ${d.assocName}`, body, recipient, "INVITES", { mode: routing.mode });
         if (result.ok) confirmed++;
