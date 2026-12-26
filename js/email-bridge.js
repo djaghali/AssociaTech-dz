@@ -34,6 +34,7 @@ window.AT_MAIL = (() => {
 
   let bridgeCredential = "";
   let bridgeDriveOnly = false;
+  let bridgeCanMail = null;
   let bridgeIdentity = null;
   let noticeMode = "registered";
 
@@ -47,7 +48,7 @@ window.AT_MAIL = (() => {
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           ...payload,
-          ...(user ? { portalAuth: { credential, role: user.role, username: user.username } } : {})
+          ...(user ? { portalAuth: { ...(credential.includes(".") ? {idToken:credential} : {credential}), role: user.role, username: user.username } } : {})
         })
       });
       if (!response.ok) return { ok: false, error: `HTTP_${response.status}` };
@@ -59,31 +60,43 @@ window.AT_MAIL = (() => {
   }
 
   let bridgeConnecting = null;
+  let useGoogleIdentity = false;
 
   function bridgeConnected() {
     return Boolean(bridgeCredential && bridgeIdentity === window.currentUser);
   }
 
-  async function authorizeBridge() {
+  async function authorizeBridge(interactive = true) {
     const user = window.currentUser;
     if (!user) return false;
-    const input = await window.UI.formModal({
-      title: "ربط البريد والملفات",
-      desc: "أدخل اعتماد الجسر الذي سلّمك إياه مسؤول المنصة لهذا الحساب.",
-      ok: "ربط",
-      fields: [{ id: "bridgeCredential", label: "اعتماد الجسر", type: "password", required: true }]
-    });
-    if (!input || user !== window.currentUser) return false;
-    const credential = input.bridgeCredential;
+    let credential;
+    const googleEnabled = user.role === "DJS-BUREAU" && user.username === "DJS-MODEL_2-04" && Boolean(window.AT_CONFIG.firebase?.apiKey);
+    if (googleEnabled) {
+      try { credential = await window.getPortalBridgeToken(interactive); }
+      catch { if (interactive) window.UI.toast("تعذر تسجيل الدخول بحساب Google.","err"); return false; }
+      if (!credential || user !== window.currentUser) return false;
+    } else {
+      if (!interactive) return false;
+      const input = await window.UI.formModal({
+        title: "ربط البريد والملفات",
+        desc: "أدخل اعتماد الجسر الذي سلّمك إياه مسؤول المنصة لهذا الحساب.",
+        ok: "ربط",
+        fields: [{ id: "bridgeCredential", label: "اعتماد الجسر", type: "password", required: true }]
+      });
+      if (!input || user !== window.currentUser) return false;
+      credential = input.bridgeCredential.trim();
+    }
     const result = await callStaticBridge({ action: "authorize" }, user, credential);
     if (user !== window.currentUser) return false;
     if (!result.ok) {
       window.UI.toast(`تعذّر ربط البريد والملفات (${result.error}).`, "err");
       return false;
     }
+    useGoogleIdentity = googleEnabled;
     bridgeCredential = credential;
     bridgeIdentity = user;
     bridgeDriveOnly = result.driveOnly === true;
+    bridgeCanMail = result.canMail ?? null;
     window.UI.toast(bridgeDriveOnly ? "تم ربط ملفات Drive لهذا الحساب." : "تم ربط البريد والملفات لهذا الحساب.", "ok");
     window.App?.render?.();
     return true;
@@ -133,7 +146,13 @@ window.AT_MAIL = (() => {
       return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
     }
     const identity = bridgeIdentity;
-    const result = await callStaticBridge(payload, identity, bridgeCredential);
+    let credential = bridgeCredential;
+    if (useGoogleIdentity) {
+      try { credential = await window.getPortalBridgeToken(false); }
+      catch { credential = null; }
+    }
+    if (!credential || identity !== window.currentUser) return {ok:false,error:"BRIDGE_SESSION_REQUIRED"};
+    const result = await callStaticBridge(payload, identity, credential);
     if (identity === bridgeIdentity && result.error === "BRIDGE_CREDENTIAL_REJECTED") {
       disconnectBridge();
     }
@@ -179,6 +198,7 @@ window.AT_MAIL = (() => {
     }
     if (interactive && !await ensureBridge()) return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
     if (isDriveOnly()) return { ok: false, error: "MAIL_DISABLED" };
+    if (bridgeConnected() && bridgeCanMail === false) return {ok:false,error:"اعتماد هذا الحساب لا يتضمن صلاحية إرسال البريد (mail)"};
     // An appeal may have been removed from the active list after the decision.
     // The old queues did not store its actual address; never fall back to central mail.
     if (payload.type === "APPEAL_DECISION" && routing.mode === "registered" && !payload.recipient) {
@@ -838,6 +858,7 @@ window.AT_MAIL = (() => {
   return {
     effectiveMail,
     connectBridge,
+    restoreBridge: () => authorizeBridge(false),
     ensureBridge,
     bridgeConnected,
     isDriveOnly,

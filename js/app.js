@@ -222,6 +222,7 @@ window.App = (() => {
 
   function openSession(acc) {
     window.currentUser = acc;
+    window.AT_MAIL?.restoreBridge?.();
     page = "overview";
     window.AT_PAGES?.resetViewState?.();
     U.$("loginScreen").classList.add("hidden");
