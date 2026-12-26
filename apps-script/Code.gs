@@ -358,7 +358,7 @@ function staticBridgeRequest_(request) {
   }
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
-  if (action === "authorize") return { action: action, driveOnly: driveOnly };
+  if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.indexOf("mail") >= 0 };
   if (["registeredNotice", "noticeSettings"].indexOf(action) >= 0) {
     if (driveOnly || grant.allow.indexOf("mail") < 0 ||
         (action === "noticeSettings" && grant.role !== "MJS-ADMIN")) {
@@ -908,7 +908,7 @@ function doPost(e) {
   } else if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
-    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly });
+    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail: data.canMail });
     if (data.action === "registeredNotice") return sendRoutedNotice_(data.request, data.grant);
     if (data.action === "noticeSettings") {
       try { return updateNoticeRouting_(data.request); }

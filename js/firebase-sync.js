@@ -291,7 +291,7 @@ window.AT_SYNC = (() => {
       }
 
       // 3) الملفات الوصفية
-      if (forceAll || dirty.files) {
+      if (forceAll || dirty.files || (dirty.deletedFiles || []).length) {
         window.state.files.slice(0, 80).forEach(f => {
           const safeFid = sanitizeKey(f.id, "file");
           const { dataBase64, ...cleanMeta } = f;
@@ -302,6 +302,19 @@ window.AT_SYNC = (() => {
             assocId: f.assocId || "",
             deleted: Boolean(f.deleted),
             file: cleanMeta,
+            updatedAt: nowIso,
+            rev: nextRev,
+            originDevice: myDevice,
+            opId
+          });
+        });
+        (dirty.deletedFiles || []).forEach(fid => {
+          const safeFid = sanitizeKey(fid, "file");
+          seenDocMeta.set(`file:${safeFid}`, { updatedAt: nowIso, rev: nextRev });
+          updates[`${COLS.files}/${safeFid}`] = sanitizePayloadForRtdb({
+            fileId: fid,
+            wilaya: window.currentUser?.wilaya || "00",
+            deleted: true,
             updatedAt: nowIso,
             rev: nextRev,
             originDevice: myDevice,
@@ -443,14 +456,23 @@ window.AT_SYNC = (() => {
     const accMap = new Map(window.state.accounts.map(a => [a.username, a]));
     const entMap = new Map(window.state.entities.map(e => [e.id, e]));
     const nMap = new Map(window.state.notifications.map(n => [n.id, n]));
+    const stampOf = (rec, docStamp = "") => String(rec?.mailUpdatedAt || rec?.updatedAt || rec?.approvedAt || rec?.rejectedAt || docStamp || "");
+    const shouldReplace = (prev, next, docStamp = "") => !prev || stampOf(next, docStamp) >= stampOf(prev);
 
     const processSingleGovObj = (g, idKey) => {
       if (!g || typeof g !== "object") return;
       if (!shouldAcceptDoc(`gov:${idKey || g.scope || "gov"}`, g)) return;
       changed = true;
-      if (Array.isArray(g.accounts)) g.accounts.forEach(a => a?.username && accMap.set(a.username, a));
-      if (Array.isArray(g.entities)) g.entities.forEach(e => e?.id && entMap.set(e.id, e));
-      if (Array.isArray(g.representatives)) g.representatives.forEach(r => r?.id && repMap.set(r.id, r));
+      const docStamp = String(g.updatedAt || "");
+      if (Array.isArray(g.accounts)) g.accounts.forEach(a => {
+        if (a?.username && shouldReplace(accMap.get(a.username), a, docStamp)) accMap.set(a.username, { ...a, updatedAt: a.updatedAt || docStamp });
+      });
+      if (Array.isArray(g.entities)) g.entities.forEach(e => {
+        if (e?.id && shouldReplace(entMap.get(e.id), e, docStamp)) entMap.set(e.id, { ...e, updatedAt: e.updatedAt || docStamp });
+      });
+      if (Array.isArray(g.representatives)) g.representatives.forEach(r => {
+        if (r?.id && shouldReplace(repMap.get(r.id), r, docStamp)) repMap.set(r.id, { ...r, updatedAt: r.updatedAt || docStamp });
+      });
       if (Array.isArray(g.notifications)) g.notifications.forEach(n => n?.id && nMap.set(n.id, n));
       if (g.scope === "national_summary" || idKey === "national_summary") {
         if (g.settings) window.state.settings = { ...window.state.settings, ...window.AT_PERMS.withoutBridgeSecrets(g.settings) };
@@ -773,7 +795,7 @@ window.AT_SYNC = (() => {
     window.UI?.toast?.("جارٍ إعادة محاولة مزامنة الطابور العالق…");
     const fsOk = await flushSessionChanges(false);
     const mailRes = window.AT_MAIL?.retryPendingFiles
-      ? await window.AT_MAIL.retryPendingFiles()
+      ? await window.AT_MAIL.retryPendingFiles(true)
       : { total: 0, succeeded: 0 };
 
     setCloud(Boolean(window.FB && fsOk));
@@ -840,6 +862,9 @@ window.AT_SYNC = (() => {
       MAIL_RECIPIENT_NOT_FOUND: "لم يجد الجسر سجل المستلم المحدد",
       MAIL_MODE_CHANGED: "تغيّر وضع التوجيه منذ إنشاء الإشعار. راجع الوجهة قبل إعادة إرساله.",
       BRIDGE_SESSION_REQUIRED: "يلزم ربط اعتماد الجسر لهذا الحساب",
+      BRIDGE_OPERATION_FORBIDDEN: "اعتماد الجسر لا يتضمن صلاحية إرسال البريد (mail) أو الإجراء غير مسموح لهذا الحساب",
+      BRIDGE_CREDENTIAL_REJECTED: "تم رفض اعتماد الجسر أو انتهت صلاحيته",
+      BRIDGE_MAIL_SEND_FAILED: "تعذّر إرسال البريد من خادم Apps Script",
       DRIVE_STORAGE_NOT_CONFIRMED: "لم يؤكد الجسر حفظ الملف في Drive",
       MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
     };

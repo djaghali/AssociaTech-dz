@@ -2156,7 +2156,7 @@ window.AT_FLOWS = (() => {
       const rep = {
         id, wilaya: w, fullName: v.name, nin: v.nin, grade: v.grade, address: v.address,
         email: v.email, status: "APPROVED", approvedAt: U.today(),
-        approvedBy: window.currentUser.name, accessCode
+        approvedBy: window.currentUser.name, accessCode, mailUpdatedAt: new Date().toISOString()
       };
       window.state.representatives.unshift(rep);
       window.state.accounts.push({
@@ -2186,6 +2186,7 @@ window.AT_FLOWS = (() => {
       rep.approvedAt = U.today();
       rep.approvedBy = window.currentUser.name;
       rep.accessCode = `REP-${rep.wilaya}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      rep.mailUpdatedAt = new Date().toISOString();
       const existingAccount = window.state.accounts.find(a => a.entityId === rep.id || (a.role === "REP" && a.wilaya === rep.wilaya && a.name === rep.fullName));
       if (existingAccount) {
         existingAccount.code = rep.accessCode;
@@ -2219,6 +2220,7 @@ window.AT_FLOWS = (() => {
       rep.decisionNote = reason;
       rep.rejectedAt = U.today();
       rep.rejectedBy = window.currentUser.name;
+      rep.mailUpdatedAt = new Date().toISOString();
       window.state.accounts = window.state.accounts.filter(a => a.entityId !== rep.id);
       S.logAudit("رفض طلب ممثل مديرية", `${rep.fullName}: ${reason}`, rep.wilaya);
       await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
@@ -2299,11 +2301,12 @@ window.AT_FLOWS = (() => {
       const rep = window.state.representatives.find(x => x.id === id && x.status === "APPROVED");
       if (!rep) return;
       rep.accessCode = `REP-${rep.wilaya}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      rep.mailUpdatedAt = new Date().toISOString();
       const repAccounts = window.state.accounts.filter(a => a.entityId === rep.id || (a.role === "REP" && a.wilaya === rep.wilaya && a.name === rep.fullName));
       if (repAccounts.length) repAccounts.forEach(a => { a.code = rep.accessCode; });
       else window.state.accounts.push({ username: `REP-${rep.wilaya}-${rep.id}`, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, name: rep.fullName, entityId: rep.id });
       S.logAudit("تجديد رمز ممثل", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya);
-      await S.saveState({ wilaya: "00", governance: true, audit: true });
+      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
       const delivery = await M.sendMail("تجديد رمز تطبيق الممثل", `تم تجديد رمز الدخول الخاص بكم للتطبيق المرافق.\nرمز الدخول الجديد: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_CODE_REGEN");
       window.App.render();
       window.UI.toast(delivery.ok ? "تم تجديد رمز الممثل وإرساله." : "تم تجديد الرمز وتعذّر تأكيد الإرسال.", delivery.ok ? "ok" : "warn");

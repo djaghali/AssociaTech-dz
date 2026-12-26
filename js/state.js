@@ -299,6 +299,7 @@ window.AT_STATE = (() => {
       dossiers: [],
       wilayas: [],
       files: false,
+      deletedFiles: [],
       archive: false,
       archiveIds: [],
       correctionIds: [],
@@ -311,7 +312,7 @@ window.AT_STATE = (() => {
   // Older demo seeds used booleans instead of the ID arrays in the dirty queue.
   function normalizeDirty(raw) {
     const d = { ...emptyDirty(), ...(raw && typeof raw === "object" ? raw : {}) };
-    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas", "archiveIds", "correctionIds"]) {
+    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas", "deletedFiles", "archiveIds", "correctionIds"]) {
       const list = Array.isArray(d[key]) ? d[key] : (d[key] && typeof d[key] === "object" ? Object.values(d[key]) : []);
       d[key] = [...new Set(list.filter(id => typeof id === "string" && id))];
     }
@@ -458,6 +459,7 @@ window.AT_STATE = (() => {
     if (opts.dossierId && !d.dossiers.includes(opts.dossierId)) d.dossiers.push(opts.dossierId);
     if (opts.wilaya && !d.wilayas.includes(opts.wilaya)) d.wilayas.push(opts.wilaya);
     if (opts.files) d.files = true;
+    if (opts.deletedFileId && !d.deletedFiles.includes(opts.deletedFileId)) d.deletedFiles.push(opts.deletedFileId);
     if (opts.archive) d.archive = true;
     if (opts.archiveId && !d.archiveIds.includes(opts.archiveId)) d.archiveIds.push(opts.archiveId);
     if (opts.correctionId && !d.correctionIds.includes(opts.correctionId)) d.correctionIds.push(opts.correctionId);

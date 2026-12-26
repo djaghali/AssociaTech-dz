@@ -9,7 +9,7 @@ const fb={ref:(_,path)=>path,runTransaction:async(path,fn)=>{
 const window={state:{archive:[],results:[],dossiers:[]},FB:fb};
 const ctx=vm.createContext({window,crypto,TextEncoder,console,Date,setTimeout,clearTimeout});
 const client=fs.readFileSync("js/state.js","utf8"), server=fs.readFileSync("apps-script/Code.gs","utf8");
-const shared=s=>s.split("// Minutes formatting shared")[1].split("// End shared minutes formatting.")[0];
+const shared=s=>s.replace(/\r\n/g,"\n").split("// Minutes formatting shared")[1].split("// End shared minutes formatting.")[0];
 assert.equal(shared(client),shared(server));
 vm.runInContext(client,ctx);
 const u=window.AT_UTILS;

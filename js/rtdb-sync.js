@@ -823,7 +823,7 @@ window.AT_SYNC = (() => {
     const noticeOps = window.AT_STATE.getSyncQueue().filter(x => x.kind === "EMAIL_NOTICE" && x.payload);
     let noticesOk = 0;
     for (const op of noticeOps) {
-      const r = await window.AT_MAIL.bridgePost(op.payload);
+      const r = await window.AT_MAIL.postNotice(op.payload, op.id, true);
       if (r.ok && r.confirmed) {
         window.AT_STATE.dequeueSyncOp(op.id);
         noticesOk++;

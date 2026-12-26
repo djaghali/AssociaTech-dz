@@ -119,7 +119,7 @@ window.AT_MAIL = (() => {
   }
 
   function canRetryNotices() {
-    return Boolean(window.currentUser && !isDriveOnly());
+    return Boolean(window.currentUser && !isDriveOnly() && !(bridgeConnected() && bridgeCanMail === false));
   }
 
   function usesDemoNoticeRouting() {
@@ -129,6 +129,8 @@ window.AT_MAIL = (() => {
   function disconnectBridge() {
     bridgeCredential = "";
     bridgeDriveOnly = false;
+    bridgeCanMail = null;
+    useGoogleIdentity = false;
     bridgeIdentity = null;
   }
 
@@ -142,7 +144,7 @@ window.AT_MAIL = (() => {
 
   async function bridgeRequest(payload) {
     if (!bridgeConnected()) {
-      if (["upload", "file"].includes(payload.action)) return demoRequest(payload);
+      if (["upload", "file"].includes(payload.action) && noticeMode === "demo") return demoRequest(payload);
       return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
     }
     const identity = bridgeIdentity;
@@ -513,11 +515,15 @@ window.AT_MAIL = (() => {
     window.App.render();
   }
 
-  async function getBlob(f) {
+  async function getBlob(f, interactive = false) {
     const c = await idbGet(f.id);
     if (c) return c;
     if (f.driveId) {
       try {
+        if (interactive && !bridgeConnected()) {
+          const routing = await getNoticeRouting();
+          if (routing.ok && routing.mode !== "demo") await ensureBridge();
+        }
         const j = await bridgeGet({ action: "file", id: f.driveId });
         if (j.ok && j.data) {
           const b = b64ToBlob(j.data, j.mime || f.mime);
@@ -538,7 +544,7 @@ window.AT_MAIL = (() => {
     const f = window.state.files.find(x => x.id === id);
     if (!f || !visibleFiles().includes(f)) return;
     window.UI.openModal(f.name, `<div class="preview"><div class="empty">جارٍ التحميل…</div></div>`, true);
-    const b = await getBlob(f);
+    const b = await getBlob(f, true);
     const box = document.querySelector("#modalBody .preview");
     if (!box) return;
     if (!b) {
@@ -563,7 +569,7 @@ window.AT_MAIL = (() => {
   async function downloadFile(id) {
     const f = window.state.files.find(x => x.id === id);
     if (!f || !visibleFiles().includes(f)) return;
-    const b = await getBlob(f);
+    const b = await getBlob(f, true);
     if (!b) return window.UI.toast("تعذّر جلب الملف.", "err");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(b);
@@ -575,7 +581,7 @@ window.AT_MAIL = (() => {
   async function resendFile(id) {
     const f = window.state.files.find(x => x.id === id);
     if (!f || f.fromUser !== window.currentUser?.username || !visibleFiles().includes(f) || !window.AT_PERMS.hasPerm("files.upload")) return false;
-    const b = await getBlob(f);
+    const b = await getBlob(f, true);
     if (!b) {
       window.UI.toast("النسخة المحلية غير متوفرة.", "err");
       return false;
@@ -590,16 +596,16 @@ window.AT_MAIL = (() => {
     return f.status !== "PENDING_RETRY";
   }
 
-  async function retryPendingFiles() {
+  async function retryPendingFiles(interactive = false) {
     const user = window.currentUser;
     const pending = visibleFiles().filter(f => f.fromUser === user?.username && (f.status === "PENDING_RETRY" || f.status === "FAILED"));
     if (!pending.length) return { total: 0, succeeded: 0 };
     let succeeded = 0;
     for (const f of pending) {
       if (user !== window.currentUser) break;
-      const b = await getBlob(f);
+      const b = await getBlob(f, interactive);
       if (!b) continue;
-      await deliver(f, b);
+      await deliver(f, b, interactive);
       if (f.status !== "PENDING_RETRY") succeeded++;
     }
     if (pending.length) {
@@ -615,7 +621,7 @@ window.AT_MAIL = (() => {
     await idbDelete(id);
     window.AT_STATE?.dequeueSyncOp?.(`FILE:${id}`);
     window.AT_STATE.logAudit("حذف ملف من المنصة", id);
-    await window.AT_STATE.saveState({ files: true, audit: true });
+    await window.AT_STATE.saveState({ files: true, deletedFileId: id, audit: true });
     window.App.render();
   }
 
