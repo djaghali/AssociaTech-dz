@@ -622,16 +622,34 @@ window.AT_FLOWS = (() => {
   }
 
   const periodChoices = [["YEAR","السنة كاملة"],["H1","السداسي الأول"],["H2","السداسي الثاني"]];
-  const periodFields = (d={}) => [
-    {id:"year", label:"السنة المعنية", type:"number", required:true, value:String(d.fiscalYear || d.submittedAt?.slice(0,4) || "")},
-    {id:"period", label:"الفترة",type:"select",options:periodChoices,value:d.fiscalPeriod || "YEAR"}
-  ];
+  const periodFields = (d={}) => {
+    const currentYear = Number((U.today() || "").slice(0, 4)) || new Date().getFullYear();
+    const yearOptions = Array.from({ length: 11 }, (_, i) => {
+      const y = String(currentYear - i);
+      return [y, y];
+    });
+    const initialYear = String(d.fiscalYear || d.submittedAt?.slice(0, 4) || currentYear);
+    if (!yearOptions.some(([y]) => y === initialYear)) yearOptions.push([initialYear, initialYear]);
+    return [
+      {id:"year", label:"السنة", type:"select", required:true, options:yearOptions, value:initialYear},
+      {id:"period", label:"الفترة",type:"select",options:periodChoices,value:d.fiscalPeriod || "YEAR"}
+    ];
+  };
   function agendaPicker(form) {
     const type=form.querySelector("#f_t"), target=form.querySelector("#f_ag");
+    const seatsInput = form.querySelector("#f_seats");
+    const seatsGroup = seatsInput?.closest(".form-group");
+    if (seatsInput) { seatsInput.min = "1"; seatsInput.max = "100"; }
     const box=document.createElement("fieldset");
     box.className="agenda-options";
     target.parentNode.before(box);
     function render() {
+      const isAGE = type.value === "AGE";
+      if (seatsGroup) seatsGroup.style.display = isAGE ? "" : "none";
+      if (seatsInput) {
+        seatsInput.required = isAGE;
+        if (!isAGE) seatsInput.value = "";
+      }
       const defaults=window.AT_CONST.MANDATORY_AGENDA_DEFAULTS[type.value] || [];
       const other=["قبول الاستقالات","قبول انخراط أعضاء جدد","سحب الثقة من الرئيس","تعديل القانون الأساسي",
         "تعديل النظام الداخلي","استحداث فرع رياضي","حذف فرع رياضي","انتخاب محافظ الحسابات","تحديد مبلغ الاشتراك السنوي"];
@@ -648,7 +666,6 @@ window.AT_FLOWS = (() => {
       }
       target.value=[...list,target.value].filter(Boolean).join("\n");
     },true);
-    U.$("f_year").min="1000";U.$("f_year").max="9999";
   }
 
   async function requestGA() {
@@ -669,7 +686,7 @@ window.AT_FLOWS = (() => {
           { id: "p", label: "المكان", required: true },
           { id: "f", label: `وثيقة الطلب والملف المرفق (إجباري، <= ${maxFileKB} KB)`, type: "file", required: true },
           { id: "ag", label: "جدول الأعمال الإضافي (كل بند في سطر)", type: "textarea" },
-          { id: "seats", label: "عدد مقاعد أعضاء المكتب التنفيذي (إجباري للانتخابية؛ دون الرئيس)", type: "number", placeholder:"عدد المقاعد الذي حددته الجمعية" },
+          { id: "seats", label: "عدد مقاعد أعضاء المكتب التنفيذي", type: "number", placeholder:"عدد المقاعد الذي حددته الجمعية" },
           { id: "auditors", label: "المترشحون لمحافظ الحسابات (عند إدراج الانتخاب، ثلاثة أسماء مختلفة على الأقل؛ كل اسم في سطر)", type: "textarea" }
         ]
       });
