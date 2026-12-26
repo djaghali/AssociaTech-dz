@@ -534,22 +534,18 @@ window.AT_FLOWS = (() => {
         member.membershipApprovedByGA = true;
       }
       d.members.push(member);
-      const matchNote = guest
-        ? ""
-        : approvedMatch
-          ? ` | مطابق لطلب انخراط مقبول (${approvedMatch.visa || approvedMatch.pvId})`
-          : " | تنبيه: غير مدرج في القائمة الاحتياطية لطلبات الانخراط المقبولة";
+      const matchNote = approvedMatch
+        ? ` | مطابق لطلب انخراط مقبول (${approvedMatch.visa || approvedMatch.pvId})`
+        : " | تنبيه: غير مدرج في القائمة الاحتياطية لطلبات الانخراط المقبولة";
       S.logAudit("إضافة عضو", `${proof.nin} (${v.cat}) — ${d.assocName}${matchNote}`, d.wilaya, v.r);
-      await S.saveState({ clubId: aid, dossierId: d.id, files:guest, audit: true });
+      await S.saveState({ clubId: aid, dossierId: d.id, audit: true });
       window.App.render();
       if(dossierId)viewDossier(dossierId);else viewAssoc(aid);
       window.UI.toast(
         approvedMatch
           ? "تمت إضافة العضو ومطابقة رقمه الوطني مع القائمة الاحتياطية المقبولة في الجمعية العامة."
-          : !guest
-            ? "تمت إضافة العضو مع تسجيل تنبيه عدم المطابقة في سجل التدقيق."
-            : "تمت إضافة العضو وتحديث النصاب القانوني.",
-        approvedMatch || guest ? "ok" : "warn"
+          : "تمت إضافة العضو مع تسجيل تنبيه عدم المطابقة في سجل التدقيق.",
+        approvedMatch ? "ok" : "warn"
       );
     });
   }
