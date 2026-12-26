@@ -1544,6 +1544,40 @@ window.AT_FLOWS = (() => {
       `);
   }
 
+  function proxyFileLinksHtml(r, fileId) {
+    if (!fileId) return `<span class="small muted">بدون مرفق</span>`;
+    const localFile = (window.state.files || []).find(f => f.id === fileId);
+    const ref = Object.values(r.attachmentRefs || {}).find(x => x && x.fileId === fileId);
+    const driveId = localFile?.driveId || ref?.driveId || "";
+    const driveUrl = localFile?.driveUrl || ref?.driveUrl || (driveId ? `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view` : "");
+    const parts = [];
+    if (localFile) parts.push(`<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(fileId)}')"><i class="fas fa-eye"></i> معاينة</button>`);
+    if (driveUrl) parts.push(`<a class="btn btn-sm btn-blue" href="${U.esc(driveUrl)}" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square"></i> Drive</a>`);
+    return parts.length ? parts.join(" ") : `<code class="ltr small">${U.esc(fileId)}</code>`;
+  }
+
+  function proxyInspectionHtml(r) {
+    const { proxies, personal, represented, cancelled } = U.proxyBreakdown(r);
+    if (!proxies.length && !represented && !cancelled) return "";
+    const rows = proxies.map(p => {
+      const isCancelled = p.status === "CANCELLED_PERSONAL";
+      const badge = isCancelled ? U.badge("ملغاة لحضور الموكِّل شخصياً", "warn") : U.badge("سارية (بالوكالة)", "ok");
+      return `<tr>
+        <td>${U.esc(p.principalName || p.principalId || "—")}</td>
+        <td>${U.esc(p.agentName || p.agentId || "—")}</td>
+        <td>${badge}</td>
+        <td>${proxyFileLinksHtml(r, p.fileId)}</td>
+      </tr>`;
+    }).join("");
+    return `<div class="panel" style="margin-bottom:12px;padding:12px">
+      <h3 style="margin-bottom:6px"><i class="fas fa-file-signature"></i> وثائق الوكالات المرفقة (${proxies.length})</h3>
+      <div class="small muted" style="margin-bottom:8px">
+        الحضور الشخصي (مسددون): <b>${personal}</b> • الممثَّلون بالوكالة: <b>${represented}</b> • الوكالات الملغاة لحضور الموكِّل شخصياً: <b>${cancelled}</b>
+      </div>
+      ${proxies.length ? window.UI.table(["الموكِّل", "الوكيل", "الحالة", "وثيقة الوكالة"], rows) : `<div class="small muted">لا توجد تفاصيل وكالات مسجلة.</div>`}
+    </div>`;
+  }
+
   function openInspectionWorkbench(pvId) {
     if (!P.hasPerm("pv.accredit")) return window.UI.toast(`الاعتماد النهائي للمحضر من صلاحية ${U.roleLabel("INSPECTION", window.currentUser?.wilaya)}.`, "err");
     const r = window.state.results.find(x => x.id === pvId);
@@ -1581,6 +1615,8 @@ window.AT_FLOWS = (() => {
         ${electionResultsHtml(r)}
         <div id="inspQrPreview">${U.renderQrHtml({ ...r, inspectionVisa: autoVisa, visaDate: defaultDate, heldAt: r.heldAt || dossier?.submittedAt })}</div>
       </div>
+
+      ${proxyInspectionHtml(r)}
 
       <div class="panel" style="margin-bottom:12px;padding:12px">
         <h3 style="margin-bottom:4px"><i class="fas fa-paperclip"></i> المرفقات</h3>
@@ -2003,16 +2039,42 @@ window.AT_FLOWS = (() => {
     const votesTextHtml = noQuorumReport ? "" : Object.values(voteItems).map(v =>
       `<p class="pv-doc-para">${U.esc(U.voteSentence(v,r))}</p>`).join("");
 
-    const attTableRows = attendanceRows.map(row => `
+    const proxySummary = U.proxyBreakdown(r);
+    const activeProxyByPrincipal = new Map(proxySummary.activeProxies.map(p => [p.principalId, p]));
+    const cancelledProxyPrincipals = new Set(proxySummary.cancelledProxies.map(p => p.principalId));
+
+    const attTableRows = attendanceRows.map(row => {
+      const activeProxy = row.byProxy ? { agentName: row.proxyAgentName || activeProxyByPrincipal.get(row.memberId)?.agentName } : activeProxyByPrincipal.get(row.memberId);
+      const isCancelledPersonal = row.proxyCancelledPersonal || cancelledProxyPrincipals.has(row.memberId);
+      const statusText = row.category === "NON_VOTING"
+        ? "حضور دون تصويت"
+        : !row.paid
+          ? "غير مسدد"
+          : activeProxy
+            ? "مسدد — ممثَّل بالوكالة"
+            : isCancelledPersonal
+              ? "مسدد — حضر شخصيًا (أُلغيت الوكالة)"
+              : row.category === "EXECUTIVE"
+                ? "مسدد — حسب البند"
+                : "مسدد";
+      const signText = !row.signed
+        ? ""
+        : activeProxy
+          ? `<span class="small muted">بالوكالة${activeProxy.agentName ? `: ${U.esc(activeProxy.agentName)}` : ""}</span>`
+          : isCancelledPersonal
+            ? `<span class="small muted">حاضر شخصيًا (أُلغيت الوكالة)</span>`
+            : `<span class="small muted">حاضر / موقّع</span>`;
+      return `
       <tr>
         <td class="pv-att-num">${U.esc(row.num || "")}</td>
         <td>${U.esc(row.name || "")}</td>
         <td>${U.esc(row.position || "")}</td>
-        <td>${row.category === "NON_VOTING" ? "حضور دون تصويت" : !row.paid ? "غير مسدد" : row.category==="EXECUTIVE" ? "مسدد — حسب البند" : "مسدد"}</td>
+        <td>${statusText}</td>
         <td class="ltr">${U.esc(U.maskNin(row.idNumber))}</td>
-        <td class="pv-att-sign">${row.signed ? '<span class="small muted">حاضر / موقّع</span>' : ""}</td>
+        <td class="pv-att-sign">${signText}</td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
 
     const voteCodesRows = voteCodes.map(vc => {
       const summaryChoices = Object.entries(vc.choices || {})
@@ -2065,6 +2127,10 @@ window.AT_FLOWS = (() => {
               ${r.assemblyNumber ? `<dt>رقم الجمعية العامة</dt><dd dir="ltr">${U.esc(r.assemblyNumber)}</dd>`:""}
               ${r.inspectionVisa ? `<dt>رقم التأشيرة</dt><dd dir="ltr">${U.esc(r.inspectionVisa)}</dd>`:""}
               <dt>تاريخ الاعتماد</dt><dd>${U.esc(r.visaDate || r.accreditedAt || "—")}</dd>
+              ${(proxySummary.represented > 0 || proxySummary.cancelled > 0) ? `
+                <dt>الحضور الشخصي (مسددون)</dt><dd>${proxySummary.personal}</dd>
+                <dt>الممثَّلون بالوكالة</dt><dd>${proxySummary.represented}</dd>
+                ${proxySummary.cancelled > 0 ? `<dt>وكالات ملغاة (حضور شخصي)</dt><dd>${proxySummary.cancelled}</dd>` : ""}` : ""}
               ${r.presidentName ? `<dt>رئيس النادي</dt><dd>${U.esc(r.presidentName)}</dd>` : ""}
               ${r.inspectionNote ? `<dt>ملاحظات المفتشية</dt><dd>${U.esc(U.maskSensitiveText(r.inspectionNote))}</dd>` : ""}
             </dl>

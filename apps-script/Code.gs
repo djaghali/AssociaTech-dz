@@ -594,15 +594,28 @@ function meetingDay(date) {
   const weekday=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][day.getUTCDay()];
   return weekday+" الموافق "+value.split("-").reverse().join("/");
 }
+function proxyBreakdown(r = {}) {
+  const proxies = Array.isArray(r.proxies) ? r.proxies : Object.values(r.proxies || {});
+  const activeProxies = proxies.filter(p => p && p.status === "ACTIVE");
+  const cancelledProxies = proxies.filter(p => p && p.status === "CANCELLED_PERSONAL");
+  const presentPaid = Number(r.presentCount ?? r.openingPresentCount) || 0;
+  const represented = r.representedCount != null ? Number(r.representedCount) || 0 : activeProxies.length;
+  const personal = Math.max(0, presentPaid - represented);
+  const cancelled = r.cancelledProxyCount != null ? Number(r.cancelledProxyCount) || 0 : cancelledProxies.length;
+  return { proxies, activeProxies, cancelledProxies, presentPaid, personal, represented, cancelled };
+}
 function memberAttendance(r) {
   const members=Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING");
   const paid=Number(r.totalVotingCount ?? members.filter(m=>m.paid===true).length);
   const unpaid=members.filter(m=>m.paid===false).length;
   const total=Number(r.totalMemberCount ?? (members.length && members.length===paid+unpaid ? members.length : 0));
-  const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
-  if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
-  return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
-    (total>paid ? "، منهم " + (total-paid) + " غير مسددين." : "، جميعهم مسددون للاشتراك السنوي.");
+  const { presentPaid, personal, represented, cancelled } = proxyBreakdown(r);
+  const proxyDetail = (represented > 0 || cancelled > 0)
+    ? ` (منهم ${personal} حضورًا شخصيًا و${represented} بالوكالة${cancelled > 0 ? `، كما أُلغيت ${cancelled} وكالة لحضور الموكِّل شخصيًا` : ""})`
+    : "";
+  if (!total || total<paid || presentPaid>total) return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail}.`;
+  return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail} من أصل ${paid} مسددًا (${total} إجمالًا في الجمعية العامة` +
+    (total>paid ? `، منهم ${total-paid} غير مسددين لا يُحتسبون في النصاب).` : "، جميعهم مسددون للاشتراك السنوي).");
 }
 function quorumSentence(r) {
   const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
@@ -643,15 +656,19 @@ function reportPdfHtml_(report, club) {
   const agenda = rows(report.agenda).map(function(item) { return "<li>" + e(item) + "</li>"; }).join("");
   const votes = rows(report.voteItems).map(v=>"<p>"+e(voteSentence(v,report))+"</p>").join("");
   const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
+  const pb = proxyBreakdown(report);
   const meta = [
     ["المحضر الأصلي", report.originalVisa],
     ["تعليل التصحيح", report.correctionReason],
     ["رقم الجمعية العامة", report.assemblyNumber],
     ["رقم التأشيرة", report.inspectionVisa, "ltr"],
     ["تاريخ الاعتماد", report.visaDate || report.accreditedAt],
+    pb.represented > 0 || pb.cancelled > 0 ? ["الحضور الشخصي (مسددون)", String(pb.personal)] : null,
+    pb.represented > 0 || pb.cancelled > 0 ? ["الممثَّلون بالوكالة", String(pb.represented)] : null,
+    pb.cancelled > 0 ? ["وكالات ملغاة (حضور شخصي)", String(pb.cancelled)] : null,
     ["رئيس النادي", report.presidentName],
     ["ملاحظات المفتشية", report.inspectionNote]
-  ].filter(function(item) { return item[1] != null && item[1] !== ""; })
+  ].filter(function(item) { return item && item[1] != null && item[1] !== ""; })
     .map(function(item) { return "<tr><th>" + e(item[0]) + (item[2] === "ltr" ? '</th><td dir="ltr">' : "</th><td>") + e(item[1]) + "</td></tr>"; }).join("");
   const repName=String(report.repName||"").trim();
   const rep=repName && !/^ممثل (مديرية )?الشباب والرياضة$/.test(repName) ? "، السيد "+repName : "";
@@ -1034,7 +1051,8 @@ function repExecutiveVoteAllowed_(type,title,settings) {
 }
 function repAgendaEligible_(attendance, item) {
   return attendance.filter(m=>m.signed===true&&m.paid===true&&m.category!=="NON_VOTING"&&
-    (!m.byProxy||m.proxyVoteAllowed) && (item.executiveAllowed===true||(m.category!=="EXECUTIVE" && m.proxyAgentCategory!=="EXECUTIVE"))).length;
+    (!m.byProxy||(m.proxyVoteAllowed&&(item.executiveAllowed===true||m.proxyAgentCategory!=="EXECUTIVE"||m.proxyExecAllowed===true))) &&
+    (item.executiveAllowed===true||m.category!=="EXECUTIVE")).length;
 }
   // Shared ballot rules (mirrored verbatim in the Apps Script bridge).
   function candidateGroup(c) {
@@ -1185,7 +1203,7 @@ function repAssignment_(ref, allowClosed) {
     approvedCandidates:repList_(doc.candidates).filter(x=>x.status==="APPROVED"&&x.dossierId===d.id).map(x=>({id:x.id,name:x.name,candidateGroup:candidateGroup(x)})),
     ageAppealLocked:locked,rules:{quorumNumerator:numerator,quorumDenominator:denominator,secondRoundMinPaidPresent:1,zeroEligibleFirstRound:"BLOCK",majority:"STRICT_HALF_EXPRESSED",allowLateAttendance:true,executiveVotePolicy:"PER_AGENDA_ITEM"},
     expiresAt:d.repSession.expiresAt,isDemo:false};
-  bundle.proxyPolicy={allowed:settings.allowProxies===true,limit:Math.max(1,Math.floor(Number(settings.proxyLimit)||1)),canVote:settings.allowProxies===true&&(settings.proxyVoteTypes||[]).includes(d.type)};
+  bundle.proxyPolicy={allowed:settings.allowProxies===true,limit:Math.max(1,Math.floor(Number(settings.proxyLimit)||1)),canVote:settings.allowProxies===true&&(settings.proxyVoteTypes||[]).includes(d.type),allowExecutiveAgentVote:settings.allowProxies===true&&settings.allowExecutiveProxyVote===true};
   bundle.fiscalYear=String(d.fiscalYear||d.submittedAt.slice(0,4));
   bundle.fiscalPeriod=d.fiscalPeriod||"YEAR";
   bundle.assemblyNumber=d.assemblyNumber||"";
@@ -1292,7 +1310,7 @@ function repReceipt_(p,g,a,routing) {
 function repVoteSheet_(r,b,attendance,votes,elections) {
   if (r.voteCodesSheet===undefined) return undefined; // legacy client
   const sheet=r.voteCodesSheet, invalid=()=>repFail_("REP_VOTE_SHEET_INVALID");
-  const eligible=attendance.filter(x=>x.signed&&x.paid&&x.category!=="NON_VOTING"&&(!x.byProxy||x.proxyVoteAllowed)&&b.agenda.some(i=>i.executiveAllowed||(x.category!=="EXECUTIVE" && x.proxyAgentCategory!=="EXECUTIVE")));
+  const eligible=attendance.filter(x=>x.signed&&x.paid&&x.category!=="NON_VOTING"&&(!x.byProxy||(x.proxyVoteAllowed&&b.agenda.some(i=>i.executiveAllowed||(x.category!=="EXECUTIVE"&&(x.proxyAgentCategory!=="EXECUTIVE"||x.proxyExecAllowed===true)))))&&b.agenda.some(i=>i.executiveAllowed||x.category!=="EXECUTIVE"));
   if (!Array.isArray(sheet) || sheet.length!==eligible.length || r.documentKind!=="PV") invalid();
   const codeSet=new Set(), plan=[], labels={yes:"نعم",no:"لا",abstain:"امتناع"};
   let n=0;
@@ -1407,12 +1425,19 @@ function repReport_(p,g,a) {
   for(const x of refs){const f=firebaseMailRecord_("associatech_dz_files/"+x.fileId);if(!f||f.deleted||f.file?.sessionId!==g.sessionId||f.file?.driveId!==x.driveId)repFail_("REP_ATTACHMENT_INVALID");}
   const proxies=repProxies_(r,b,attendance,refs);
   const representedCount=proxies.filter(x=>x.status==="ACTIVE").length;
-  for(const proxy of proxies.filter(x=>x.status==="ACTIVE")){
+  for(const proxy of proxies){
     const row=attendance.find(x=>x.memberId===proxy.principalId);
     const agent=attendance.find(x=>x.memberId===proxy.agentId);
-    row.byProxy=true;
-    row.proxyVoteAllowed=b.proxyPolicy.canVote;
-    row.proxyAgentCategory=agent.category;
+    if(proxy.status==="ACTIVE"){
+      row.byProxy=true;
+      row.proxyAgentId=agent.memberId;
+      row.proxyAgentName=agent.name;
+      row.proxyVoteAllowed=b.proxyPolicy.canVote;
+      row.proxyAgentCategory=agent.category;
+      row.proxyExecAllowed=b.proxyPolicy.allowExecutiveAgentVote===true;
+    }else if(proxy.status==="CANCELLED_PERSONAL"){
+      row.proxyCancelledPersonal=true;
+    }
   }
   const normal=b.agenda.filter(x=>x.kind==="YES_NO_ABSTAIN");
   const ballots=b.agenda.filter(x=>x.kind!=="YES_NO_ABSTAIN");
@@ -1450,7 +1475,7 @@ function repReport_(p,g,a) {
     heldAt:b.heldAt,place:b.place,startTime:String(r.startTime||b.time||"").slice(0,5),endTime:String(r.endTime||"").slice(0,5),fiscalYear:b.fiscalYear,
     fiscalPeriod:b.fiscalPeriod,assemblyNumber:b.assemblyNumber,reportCode:b.reportCode,
     carriedDocs:Object.values(r.carriedDocs||{}).filter(x=>typeof x==="string").map(x=>x.trim().slice(0,200)).filter(Boolean).slice(0,100),
-    proxies,representedCount,personalPresentCount:attendance.filter(m=>m.signed).length-representedCount,
+    proxies,representedCount,personalPresentCount:Math.max(0,present-representedCount),cancelledProxyCount:proxies.filter(x=>x.status==="CANCELLED_PERSONAL").length,
     presentCount:present,openingPresentCount:openingPresent,totalVotingCount:eligible,quorumRequired:q,quorumMet:met,presentUnpaidCount:attendance.filter(m=>m.signed&&!m.paid&&m.category!=="NON_VOTING").length,
     presentNonVotingCount:attendance.filter(m=>m.signed&&m.category==="NON_VOTING").length,attendanceSheet:attendance,agenda:met?b.agenda.map(x=>x.title):[],voteItems:votes.map((v,i)=>({title:normal[i].title,yes:v.yes,no:v.no,abstain:v.abstain,
       ...(fees[i]?{proposedFee:fees[i]}:{}),

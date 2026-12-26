@@ -38,6 +38,35 @@ window.AT_ADMIN_PAGES = (() => {
     </div>`;
   }
 
+  function renderProxyPolicySettings(s) {
+    const voteTypes = Array.isArray(s.proxyVoteTypes) ? s.proxyVoteTypes : Object.values(s.proxyVoteTypes || {});
+    const typeLabels = [
+      ["AGO", "الجمعية العامة العادية (AGO)"],
+      ["AGEx", "الجمعية العامة الاستثنائية (AGEx)"],
+      ["AGE", "الجمعية العامة الانتخابية (AGE)"]
+    ];
+    return `<div class="panel" style="margin:16px 0">
+      <h3>إعدادات وضوابط الوكالات (Proxy Policy)</h3>
+      <p class="small muted">تُرسل هذه الضوابط ضمن حزمة الجلسة (<span class="ltr">proxyPolicy</span>) لتطبيق الممثل الميداني وتُعتمد في حسابات المحضر.</p>
+      <div class="grid2">
+        <label class="doc-check-item"><input type="checkbox" id="set_allowProxies" ${s.allowProxies === true ? "checked" : ""}><span>1. السماح باحتساب الوكالات في الحضور والنصاب</span></label>
+        <div class="form-group">
+          <label class="form-label" for="set_proxyLimit">الحد الأقصى للوكالات لكل عضو (الافتراضي: 1)</label>
+          <input class="form-input" type="number" min="1" max="10" id="set_proxyLimit" value="${U.esc(Math.max(1, Number(s.proxyLimit) || 1))}">
+        </div>
+      </div>
+      <div class="form-group" style="margin-top:8px">
+        <label class="form-label">2. السماح لحاملي الوكالات بالتصويت حسب نوع الجمعية</label>
+        <div class="doc-check-list">
+          ${typeLabels.map(([code, label]) => `<label class="doc-check-item"><input type="checkbox" class="set-proxy-vote-type" value="${code}" ${voteTypes.includes(code) ? "checked" : ""}><span>${label}</span></label>`).join("")}
+        </div>
+      </div>
+      <div class="doc-check-list" style="margin-top:8px">
+        <label class="doc-check-item"><input type="checkbox" id="set_allowExecProxyVote" ${s.allowExecutiveProxyVote === true ? "checked" : ""}><span>3. السماح لعضو المكتب بالتصويت بصفته وكيلاً في الحالات التي يُستثنى فيها من التصويت</span></label>
+      </div>
+    </div>`;
+  }
+
   function readExecutiveVotePolicy() {
     const policy = {};
     for (const type of ["AGO", "AGEx"]) {
@@ -107,6 +136,7 @@ window.AT_ADMIN_PAGES = (() => {
             <label class="doc-check-item"><input type="checkbox" id="set_ageLock" ${s.enforceAgeAppealLock ? "checked" : ""}><span>القفل التلقائي للانتخابية (AGE) عند وجود طعن معلق</span></label>
           </div>
           ${renderExecutiveVotePolicy(s)}
+          ${renderProxyPolicySettings(s)}
           <div class="modal-actions">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ الإعدادات وتطبيقها</button>
           </div>
@@ -385,12 +415,16 @@ window.AT_ADMIN_PAGES = (() => {
     s.enableExtendedWilayas = U.$("set_extW").value === "true";
     s.enforceReasonRequired = Boolean(U.$("set_reason").checked);
     s.enforceAgeAppealLock = Boolean(U.$("set_ageLock").checked);
+    s.allowProxies = Boolean(U.$("set_allowProxies")?.checked);
+    s.proxyLimit = Math.max(1, Math.floor(Number(U.$("set_proxyLimit")?.value || 1)));
+    s.proxyVoteTypes = Array.from(document.querySelectorAll(".set-proxy-vote-type:checked")).map(el => el.value);
+    s.allowExecutiveProxyVote = Boolean(U.$("set_allowExecProxyVote")?.checked);
 
     window.App.populateWilayasDatalist();
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
     else window.AT_SYNC.stopListeners();
 
-    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`);
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`);
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");

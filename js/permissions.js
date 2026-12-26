@@ -95,6 +95,10 @@ window.AT_PERMS = (() => {
     mailMode: "central",           // central | perEntity
     syncMode: "realtime",          // realtime | session
     executiveVotePolicy: { AGO: { defaultAllowed: false, allowTitles: [], denyTitles: [] }, AGEx: { defaultAllowed: false, allowTitles: [], denyTitles: [] } },
+    allowProxies: false,
+    proxyLimit: 1,
+    proxyVoteTypes: [],
+    allowExecutiveProxyVote: false,
     allowUnpaidAttendance: true,
     quorumNumerator: 2,
     quorumDenominator: 3,

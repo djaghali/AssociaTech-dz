@@ -114,15 +114,28 @@ function meetingDay(date) {
   const weekday=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][day.getUTCDay()];
   return weekday+" الموافق "+value.split("-").reverse().join("/");
 }
+function proxyBreakdown(r = {}) {
+  const proxies = Array.isArray(r.proxies) ? r.proxies : Object.values(r.proxies || {});
+  const activeProxies = proxies.filter(p => p && p.status === "ACTIVE");
+  const cancelledProxies = proxies.filter(p => p && p.status === "CANCELLED_PERSONAL");
+  const presentPaid = Number(r.presentCount ?? r.openingPresentCount) || 0;
+  const represented = r.representedCount != null ? Number(r.representedCount) || 0 : activeProxies.length;
+  const personal = Math.max(0, presentPaid - represented);
+  const cancelled = r.cancelledProxyCount != null ? Number(r.cancelledProxyCount) || 0 : cancelledProxies.length;
+  return { proxies, activeProxies, cancelledProxies, presentPaid, personal, represented, cancelled };
+}
 function memberAttendance(r) {
   const members=Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING");
   const paid=Number(r.totalVotingCount ?? members.filter(m=>m.paid===true).length);
   const unpaid=members.filter(m=>m.paid===false).length;
   const total=Number(r.totalMemberCount ?? (members.length && members.length===paid+unpaid ? members.length : 0));
-  const present=Number(r.presentCount||0)+Number(r.presentUnpaidCount||0);
-  if (!total || total<paid || present>total) return "وذلك بحضور " + present + " من أعضاء الجمعية.";
-  return "وذلك بحضور " + present + " من أصل " + total + " عضوًا في الجمعية العامة" +
-    (total>paid ? "، منهم " + (total-paid) + " غير مسددين." : "، جميعهم مسددون للاشتراك السنوي.");
+  const { presentPaid, personal, represented, cancelled } = proxyBreakdown(r);
+  const proxyDetail = (represented > 0 || cancelled > 0)
+    ? ` (منهم ${personal} حضورًا شخصيًا و${represented} بالوكالة${cancelled > 0 ? `، كما أُلغيت ${cancelled} وكالة لحضور الموكِّل شخصيًا` : ""})`
+    : "";
+  if (!total || total<paid || presentPaid>total) return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail}.`;
+  return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail} من أصل ${paid} مسددًا (${total} إجمالًا في الجمعية العامة` +
+    (total>paid ? `، منهم ${total-paid} غير مسددين لا يُحتسبون في النصاب).` : "، جميعهم مسددون للاشتراك السنوي).");
 }
 function quorumSentence(r) {
   const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
@@ -249,7 +262,7 @@ function canAttend(m,d,settings) {
 
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
-    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, memberAttendance, quorumSentence, eligibleGuest, canAttend,
+    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, proxyBreakdown, memberAttendance, quorumSentence, eligibleGuest, canAttend,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
     getDeviceId, generateAutoVisa, reserveNumber, algeriaDate, buildPvQrText, renderQrHtml, pvQrDataUrl,
     DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
