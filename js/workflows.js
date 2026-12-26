@@ -23,7 +23,10 @@ window.AT_FLOWS = (() => {
   async function editRegisteredEmail(kind, id) {
     const list = kind === "association" ? window.state.associations
       : kind === "representative" ? window.state.representatives : window.state.entities;
-    if (!P.hasPerm(kind === "association" ? "assoc.create" : "entities.manage")) return;
+    const allowed = kind === "association" ? P.hasPerm("assoc.create")
+      : kind === "representative" ? (P.hasPerm("rep.register") || P.hasPerm("entities.manage"))
+      : P.hasPerm("entities.manage");
+    if (!allowed) return;
     const record = window.App.vis(list).find(item => item.id === id);
     if (!record) return;
     const values = await window.UI.formModal({
@@ -2363,8 +2366,8 @@ window.AT_FLOWS = (() => {
 
   async function regenRepresentative(id) {
     return runGuarded(`regenRepresentative:${id}`, async () => {
-      if (!P.hasPerm("entities.manage")) return window.UI.toast("توليد رموز الممثلين من صلاحية الإدارة المركزية.", "err");
-      const rep = window.state.representatives.find(x => x.id === id && x.status === "APPROVED");
+      if (!P.hasPerm("rep.register") && !P.hasPerm("entities.manage")) return window.UI.toast("غير مخوّل لتوليد رموز الممثلين.", "err");
+      const rep = window.App.vis(window.state.representatives).find(x => x.id === id && x.status === "APPROVED");
       if (!rep) return;
       rep.accessCode = `REP-${rep.wilaya}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       rep.mailUpdatedAt = new Date().toISOString();
@@ -2375,7 +2378,23 @@ window.AT_FLOWS = (() => {
       await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
       const delivery = await M.sendMail("تجديد رمز تطبيق الممثل", `تم تجديد رمز الدخول الخاص بكم للتطبيق المرافق.\nرمز الدخول الجديد: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_CODE_REGEN");
       window.App.render();
-      window.UI.toast(delivery.ok ? "تم تجديد رمز الممثل وإرساله." : "تم تجديد الرمز وتعذّر تأكيد الإرسال.", delivery.ok ? "ok" : "warn");
+      window.UI.toast(delivery.ok ? "تم تجديد رمز الممثل وإرساله إلى بريده." : "تم تجديد الرمز وتعذّر تأكيد إرساله بالبريد.", delivery.ok ? "ok" : "warn");
+    });
+  }
+
+  async function deleteRepresentative(id) {
+    return runGuarded(`deleteRepresentative:${id}`, async () => {
+      if (!P.hasPerm("rep.register") && !P.hasPerm("entities.manage")) return window.UI.toast("غير مخوّل لحذف ممثل.", "err");
+      const rep = window.App.vis(window.state.representatives).find(x => x.id === id);
+      if (!rep) return;
+      const reason = await window.UI.askReason(`حذف ممثل المديرية: ${rep.fullName}`, "يُمنع حذف ممثل دون تعليل كتابي يُحفظ في السجل الرقمي للتدقيق.");
+      if (reason === null) return;
+      window.state.representatives = window.state.representatives.filter(x => x.id !== id);
+      window.state.accounts = window.state.accounts.filter(a => a.entityId !== id);
+      S.logAudit("حذف ممثل مديرية", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya, reason);
+      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
+      window.App.render();
+      window.UI.toast("تم حذف الممثل وتسجيل التعليل في سجل التدقيق.", "ok");
     });
   }
 
@@ -2718,7 +2737,7 @@ window.AT_FLOWS = (() => {
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
     showAttachmentNames, openInspectionWorkbench, toggleInspectionArchiveConfirmation, confirmAccreditation, canCorrect, versions, openCorrection, viewPV, switchPvSection, printPV, verifyVoteCode,
     registerRepresentative, approveRepresentativeRequest, rejectRepresentativeRequest,
-    registerEntity, toggleEntity, regenEntity, regenRepresentative,
+    registerEntity, toggleEntity, regenEntity, regenRepresentative, deleteRepresentative,
     sendNotice, refreshNoticeRecipients, toggleNoticeRecipient, selectAllNoticeRecipients, toggleNoticeAssociation, selectAllNoticeAssociations, changeNoticeCategory, changeNoticeAssociation, changeNoticeDelivery, submitNotice,
     installDemoModel, restorePreviousModel
   };

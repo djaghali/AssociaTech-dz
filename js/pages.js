@@ -735,6 +735,7 @@ window.AT_PAGES = (() => {
           ${P.hasPerm("rep.register") ? `<button type="button" class="btn btn-sm btn-primary" onclick="AT_FLOWS.approveRepresentativeRequest('${U.esc(r.id)}')">اعتماد</button><button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.rejectRepresentativeRequest('${U.esc(r.id)}')">رفض بتعليل</button>` : U.badge("بانتظار الاعتماد", "gray")}
         </div></td>
       </tr>`);
+      const canManageReps = P.hasPerm("rep.register") || P.hasPerm("entities.manage");
       const approvedRows = approvedReps.map(r => `<tr>
         <td><b>${U.esc(r.fullName)}</b></td>
         <td>${U.esc(r.grade || "—")}</td>
@@ -742,8 +743,11 @@ window.AT_PAGES = (() => {
         <td class="ltr">${U.esc(r.email || "—")}</td>
         <td class="ltr">${hideRepCodes ? U.badge("مخفي", "gray") : `<code>${U.esc(r.accessCode || "—")}</code>`}</td>
         <td>${U.badge("معتمد للتطبيق", "ok")}</td>
-        ${P.hasPerm("entities.manage") ? `<td><button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenRepresentative('${U.esc(r.id)}')">توليد وإرسال رمز جديد</button>
-          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('representative','${U.esc(r.id)}')">تعديل البريد</button></td>` : ""}
+        ${canManageReps ? `<td><div class="row-actions">
+          <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenRepresentative('${U.esc(r.id)}')">إعادة توليد الرمز</button>
+          <button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.deleteRepresentative('${U.esc(r.id)}')">حذف</button>
+          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('representative','${U.esc(r.id)}')">تعديل البريد</button>
+        </div></td>` : ""}
       </tr>`);
       const rejectedRows = rejectedReps.map(r => `<tr>
         <td><b>${U.esc(r.fullName)}</b></td><td>${U.esc(r.grade || "—")}</td><td>${U.esc(U.wName(r.wilaya))}</td>
@@ -756,7 +760,7 @@ window.AT_PAGES = (() => {
         P.hasPerm("rep.register") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.registerRepresentative()"><i class="fas fa-user-plus"></i> تسجيل ممثل جديد</button>` : ""
       )
       + `<div class="panel"><h3>طلبات التسجيل بانتظار الاعتماد (${pendingReps.length})</h3>${window.UI.table(["الاسم واللقب", "الرتبة / الصفة", "الولاية", "البريد", "الحالة", "الإجراء"], pendingRows, "لا توجد طلبات تسجيل معلقة.")}</div>`
-      + `<div class="panel"><h3>الممثلون المعتمدون (${approvedReps.length})</h3>${window.UI.table(["الاسم واللقب", "الرتبة", "الولاية", "البريد", "رمز تطبيق الممثل", "الحالة", ...(P.hasPerm("entities.manage") ? ["إجراء"] : [])], approvedRows, "لا يوجد ممثلون معتمدون بعد.")}</div>`
+      + `<div class="panel"><h3>الممثلون المعتمدون (${approvedReps.length})</h3>${window.UI.table(["الاسم واللقب", "الرتبة", "الولاية", "البريد", "رمز تطبيق الممثل", "الحالة", ...(canManageReps ? ["إجراء"] : [])], approvedRows, "لا يوجد ممثلون معتمدون بعد.")}</div>`
       + `${rejectedReps.length ? `<div class="panel"><h3>الطلبات المرفوضة (${rejectedReps.length})</h3>${window.UI.table(["الاسم واللقب", "الرتبة / الصفة", "الولاية", "البريد", "الحالة", "التعليل"], rejectedRows)}</div>` : ""}`;
     },
 
