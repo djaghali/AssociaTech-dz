@@ -299,20 +299,20 @@ window.App = (() => {
     if (!model) return window.UI.toast("النموذج المطلوب غير صالح.", "err");
 
     const previous = window.state;
-    const backupKey = `${window.AT_CONFIG.localKey}_backup_${Date.now()}`;
-    try { localStorage.setItem(backupKey, JSON.stringify(previous)); }
-    catch { return window.UI.toast("تعذر حفظ نسخة احتياطية محلية؛ لم تُحذف البيانات.", "err"); }
+    const backup = S.saveLocalBackup ? S.saveLocalBackup(previous, "backup") : { ok: false, key: "" };
     window.state = S.normalize({ ...window.AT_SEED.build(modelId), settings:previous.settings, permissions:previous.permissions });
-    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, backupKey };
-    if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
+    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, backupKey: backup.key };
+    try { if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData(); } catch {}
     if (window.state.settings) {
       window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
       window.state.settings.firebaseDatabaseURL = window.state.settings.firebaseDatabaseURL || DEFAULT_FB_DB_URL;
     }
     S.markSessionDirty({ clubs:window.state.associations.map(a=>a.id), governance:true, files:true, archive:true, audit:true });
     S.persistLocal();
-    const synced = await window.AT_SYNC?.flushSessionChanges(true);
-    window.UI.toast(synced ? `تم تحميل «${model.label}» وحذف النموذج السابق.` : "حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية.", synced ? "ok" : "warn");
+    let synced = false;
+    try { synced = Boolean(await window.AT_SYNC?.flushSessionChanges(true)); } catch {}
+    const backupNote = backup.ok ? "" : " (تعذر حفظ نسخة احتياطية محلية لضيق مساحة المتصفح)";
+    window.UI.toast(synced ? `تم تحميل «${model.label}» وحذف النموذج السابق${backupNote}.` : `حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية${backupNote}.`, synced ? "ok" : "warn");
     if (window.currentUser) logout();
   }
 

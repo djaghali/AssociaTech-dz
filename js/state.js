@@ -394,11 +394,56 @@ window.AT_STATE = (() => {
     return normalize(window.AT_SEED.build());
   }
 
-  function persistLocal() {
+  function clearLocalBackups(keepKey = "") {
     try {
-      const settings = window.AT_PERMS.withoutBridgeSecrets(window.state.settings);
-      localStorage.setItem(LOCAL_KEY, JSON.stringify({ ...window.state, settings },function(k,v){return k==="name"&&this.labelBox?"عضو":v;}));
+      const prefixes = [`${LOCAL_KEY}_backup_`, `${LOCAL_KEY}_demo_backup_`];
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k !== keepKey && prefixes.some(p => k.startsWith(p))) toRemove.push(k);
+      }
+      toRemove.forEach(k => { try { localStorage.removeItem(k); } catch {} });
     } catch {}
+  }
+
+  function serializeStateForLocal(stateObj) {
+    const src = stateObj || window.state;
+    const settings = window.AT_PERMS?.withoutBridgeSecrets ? window.AT_PERMS.withoutBridgeSecrets(src?.settings) : src?.settings;
+    return JSON.stringify({ ...src, settings }, function(k, v) { return k === "name" && this.labelBox ? "عضو" : v; });
+  }
+
+  function saveLocalBackup(stateObj, prefix = "backup") {
+    const key = `${LOCAL_KEY}_${prefix}_${Date.now()}`;
+    let json = "";
+    try { json = serializeStateForLocal(stateObj); } catch { return { ok: false, key: "" }; }
+    clearLocalBackups();
+    try {
+      localStorage.setItem(key, json);
+      return { ok: true, key };
+    } catch {
+      if (prefix === "backup") {
+        let prevLocal = null;
+        try { prevLocal = localStorage.getItem(LOCAL_KEY); localStorage.removeItem(LOCAL_KEY); } catch {}
+        try {
+          localStorage.setItem(key, json);
+          return { ok: true, key };
+        } catch {
+          if (prevLocal !== null) { try { localStorage.setItem(LOCAL_KEY, prevLocal); } catch {} }
+        }
+      }
+      return { ok: false, key: "" };
+    }
+  }
+
+  function persistLocal() {
+    let json = "";
+    try { json = serializeStateForLocal(window.state); } catch { return; }
+    try {
+      localStorage.setItem(LOCAL_KEY, json);
+    } catch {
+      clearLocalBackups();
+      try { localStorage.setItem(LOCAL_KEY, json); } catch {}
+    }
   }
 
   /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */
@@ -727,6 +772,8 @@ window.AT_STATE = (() => {
     normalize,
     loadLocal,
     persistLocal,
+    saveLocalBackup,
+    clearLocalBackups,
     enqueueSyncOp,
     dequeueSyncOp,
     getSyncQueue,

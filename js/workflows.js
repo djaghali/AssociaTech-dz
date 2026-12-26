@@ -2534,29 +2534,24 @@ window.AT_FLOWS = (() => {
       const model = models[modelId];
       const v = modelId ? { confirm: true } : null;
       if (!v?.confirm) return;
-      const localKey = window.AT_CONFIG?.localKey || DEFAULT_LOCAL_KEY;
-      const backupKey = `${localKey}_backup_${Date.now()}`;
-      try {
-        localStorage.setItem(backupKey, JSON.stringify(window.state));
-      } catch {
-        return window.UI.toast("تعذر حفظ نسخة احتياطية محلية من البيانات الحالية؛ لم يتم تحميل النموذج.", "err");
-      }
       const previous = window.state;
+      const backup = S.saveLocalBackup ? S.saveLocalBackup(previous, "backup") : { ok: false, key: "" };
       window.state = S.normalize({ ...window.AT_SEED.build(modelId), settings:previous.settings, permissions:previous.permissions });
-      window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, createdAt: U.nowStr(), backupKey };
-      if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData();
+      window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, createdAt: U.nowStr(), backupKey: backup.key };
+      try { if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData(); } catch {}
       S.markSessionDirty({ clubs:window.state.associations.map(a=>a.id), governance:true, files:true, archive:true, audit:true });
       S.persistLocal();
-      const synced = await window.AT_SYNC?.flushSessionChanges(true);
+      let synced = false;
+      try { synced = Boolean(await window.AT_SYNC?.flushSessionChanges(true)); } catch {}
       window.App.render();
-      window.UI.toast(synced ? `تم حذف النموذج السابق وتحميل «${model.label}» وحفظ نسخة احتياطية.` : "حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية.", synced ? "ok" : "warn");
+      const backupMsg = backup.ok ? " وحفظ نسخة احتياطية" : " (تعذر حفظ نسخة احتياطية محلية لضيق مساحة المتصفح)";
+      window.UI.toast(synced ? `تم حذف النموذج السابق وتحميل «${model.label}»${backupMsg}.` : `حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية${backup.ok ? "" : " (تعذر حفظ نسخة احتياطية محلية)"}.`, synced ? "ok" : "warn");
     });
   }
 
   async function restorePreviousModel() {
     return runGuarded("restorePreviousModel", async () => {
       if (!P.hasPerm("settings.manage")) return window.UI.toast("استعادة النسخة الاحتياطية من صلاحية الإدارة المركزية.", "err");
-      const localKey = window.AT_CONFIG?.localKey || DEFAULT_LOCAL_KEY;
       const backupKey = window.state?.meta?.backupKey;
       const raw = backupKey && localStorage.getItem(backupKey);
       if (!raw) return window.UI.toast("لم نعثر على النسخة الاحتياطية المحلية.", "err");
@@ -2568,8 +2563,9 @@ window.AT_FLOWS = (() => {
       });
       if (!v?.confirm) return;
       try {
-        localStorage.setItem(`${localKey}_demo_backup_${Date.now()}`, JSON.stringify(window.state));
-        window.state = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (S.saveLocalBackup) S.saveLocalBackup(window.state, "demo_backup");
+        window.state = parsed;
       } catch {
         return window.UI.toast("تعذر قراءة النسخة الاحتياطية؛ لم تتغير البيانات.", "err");
       }
