@@ -110,12 +110,24 @@
       getDatabase, ref, child, get, set, update, remove, runTransaction, onValue, off, query, orderByChild, equalTo
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
+    import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+    window.getPortalBridgeToken = async function(interactive) {
+      const config = window.AT_CONFIG.firebase;
+      if (!config.apiKey) return null;
+      const name = "portal-bridge-auth";
+      const auth = getAuth(getApps().find(app => app.name === name) || initializeApp(config, name));
+      await auth.authStateReady();
+      if (!auth.currentUser && interactive) await signInWithPopup(auth, new GoogleAuthProvider());
+      return auth.currentUser?.getIdToken() || null;
+    };
+
     window.initFirebaseClient = async function(firebaseConfig) {
       try {
         const cfg = firebaseConfig || window.AT_CONFIG.firebase;
         const existing = getApps();
         if (existing.length) {
-          for (const a of existing) await deleteApp(a);
+          for (const a of existing) if (a.name === "[DEFAULT]") await deleteApp(a);
         }
         const app = initializeApp(cfg);
         const dbUrl = cfg.databaseURL || "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
