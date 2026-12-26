@@ -145,7 +145,7 @@ window.UI = (() => {
         }
         const privacy=f.privateInput ? 'autocomplete="off"' : "";
         const fieldType = f.type || (/nin/i.test(f.id) ? "password" : "text");
-        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${privacy} ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
+        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${privacy} ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.capture ? `capture="${U.esc(f.capture)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
       };
 
       const bodyHtml = `

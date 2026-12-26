@@ -483,8 +483,10 @@ window.AT_PAGES = (() => {
       const q = S.calculateQuorum(ms);
       const paidPct = q.votingCount ? Math.round((q.paidVotingCount / q.votingCount) * 100) : 0;
 
+      const canApplyMembership = P.hasPerm("members.add") || P.hasPerm("ga.request") || window.App.role() === "CLUB";
       const actions = `
         <select class="form-input" id="msel" aria-label="اختر الجمعية" onchange="App.render()">${list.map(x => `<option value="${U.esc(x.id)}" ${x.id === a.id ? "selected" : ""}>${U.esc(x.name)}</option>`).join("")}</select>
+        ${canApplyMembership ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.submitMembershipApplication('${U.esc(a.id)}')"><i class="fas fa-id-card"></i> تقديم طلب انخراط</button>` : ""}
         ${P.hasPerm("members.import") ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.importMembers('${U.esc(a.id)}')"><i class="fas fa-file-import"></i> استيراد قائمة</button>` : ""}
         ${P.hasPerm("members.add") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.addMember('${U.esc(a.id)}')"><i class="fas fa-user-plus"></i> إضافة عضو</button>` : ""}
       `;
@@ -517,7 +519,8 @@ window.AT_PAGES = (() => {
             </div>
             <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>
           </div>`
-        + `<div class="panel">${window.UI.table(["الاسم", "رقم التعريف الوطني", "الصفة والفئة", "الاشتراك والتصويت", "إجراء"], rows, "لا يوجد أعضاء مسجلون بعد.")}</div>`;
+        + `<div class="panel">${window.UI.table(["الاسم", "رقم التعريف الوطني", "الصفة والفئة", "الاشتراك والتصويت", "إجراء"], rows, "لا يوجد أعضاء مسجلون بعد.")}</div>`
+        + (window.AT_FLOWS?.approvedApplicantsPanelHtml ? window.AT_FLOWS.approvedApplicantsPanelHtml(a) : "");
     },
 
     assemblies() {

@@ -775,6 +775,217 @@ window.AT_STATE = (() => {
     }
   }
 
+  function normalizeMemberName(name) {
+    return String(name ?? "")
+      .normalize("NFKC")
+      .replace(/[\u0640\u064B-\u065F\u0670]/gu, "")
+      .replace(/[أإآ]/gu, "ا")
+      .replace(/ى/gu, "ي")
+      .replace(/ة/gu, "ه")
+      .replace(/\s+/gu, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function parseResignationTitle(title) {
+    const clean = agendaPolicyKey(title);
+    if (!clean || clean === "قبول الاستقالات") return "";
+    const m = clean.match(/^قبول استقالة\s*[:：\-]?\s*(.+)$/u);
+    return m ? m[1].trim() : "";
+  }
+
+  function parseMembershipRequestTitle(title) {
+    const clean = agendaPolicyKey(title);
+    if (!clean || clean === "قبول انخراط أعضاء جدد" || clean === "قبول الانخراطات") return "";
+    const m = clean.match(/^قبول انخراط\s*[:：\-]?\s*(.+)$/u);
+    return m ? m[1].trim() : "";
+  }
+
+  function matchApprovedApplicant(assoc, name, ninTag = "") {
+    if (!assoc) return null;
+    const cleanTag = String(ninTag || "").trim();
+    const list = Array.isArray(assoc.approvedApplicants)
+      ? assoc.approvedApplicants
+      : Object.values(assoc.approvedApplicants || {});
+    const pending = list.filter(x => x && x.status === "PENDING");
+    if (cleanTag) {
+      const byNin = pending.find(x => x.ninTag && x.ninTag === cleanTag);
+      if (byNin) return byNin;
+    }
+    const target = normalizeMemberName(name);
+    if (!target) return null;
+    return pending.find(x => !x.ninTag && normalizeMemberName(x.normalizedName || x.name) === target) || null;
+  }
+
+  function applyAccreditedMemberDecisions(assoc, dossier, report, visaDate = U.today(), visa = "") {
+    const resigned = [];
+    const approvedApplicants = [];
+    const autoRegistered = [];
+    const rejectedApplicants = [];
+    if (!report || report.documentKind === "NO_QUORUM") {
+      return { resigned, approvedApplicants, autoRegistered, rejectedApplicants };
+    }
+    const votes = Object.values(report.voteItems || dossier?.voteItems || {});
+    const resReqs = Object.values(dossier?.resignationRequests || {});
+    const appReqs = Object.values(dossier?.membershipApplicants || {});
+    if (assoc && !Array.isArray(assoc.membershipApplications)) {
+      assoc.membershipApplications = Object.values(assoc.membershipApplications || {});
+    }
+    const pendingApps = assoc ? assoc.membershipApplications : [];
+
+    const removeMatchingMember = (list, targetReq, normName) => {
+      if (!Array.isArray(list)) return null;
+      const idx = list.findIndex(m => {
+        if (!m) return false;
+        if (targetReq?.ninTag && m.ninTag && m.ninTag === targetReq.ninTag) return true;
+        if (targetReq?.mailId && m.mailId && m.mailId === targetReq.mailId) return true;
+        return !targetReq?.ninTag && Boolean(normName) && normalizeMemberName(m.name) === normName;
+      });
+      if (idx === -1) return null;
+      return list.splice(idx, 1)[0];
+    };
+
+    const addMemberIfMissing = (list, newMember) => {
+      if (!Array.isArray(list)) return false;
+      const exists = list.some(m => m && (
+        (newMember.ninTag && m.ninTag === newMember.ninTag) ||
+        (newMember.mailId && m.mailId === newMember.mailId)
+      ));
+      if (!exists) {
+        list.push({ ...newMember });
+        return true;
+      }
+      return false;
+    };
+
+    votes.forEach(vote => {
+      if (!vote) return;
+      const yes = Number(vote.yes || 0);
+      const no = Number(vote.no || 0);
+      const cast = yes + no;
+      const approved = yes > 0 && yes * 2 > cast;
+
+      const resName = parseResignationTitle(vote.title);
+      if (resName) {
+        if (!approved) return;
+        const normRes = normalizeMemberName(resName);
+        const req = resReqs.find(r => r && (normalizeMemberName(r.name) === normRes)) || null;
+        let removed = null;
+        if (dossier && Array.isArray(dossier.members)) {
+          removed = removeMatchingMember(dossier.members, req, normRes) || removed;
+        }
+        if (assoc && Array.isArray(assoc.members)) {
+          removed = removeMatchingMember(assoc.members, req, normRes) || removed;
+        }
+        const assocId = assoc?.id || report.assocId || dossier?.assocId;
+        if (assocId && Array.isArray(window.state?.dossiers)) {
+          window.state.dossiers.forEach(d => {
+            if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+              removed = removeMatchingMember(d.members, req, normRes) || removed;
+            }
+          });
+        }
+        if (removed || req) {
+          resigned.push({
+            name: removed?.name || req?.name || resName,
+            ninTag: removed?.ninTag || req?.ninTag || "",
+            mailId: removed?.mailId || req?.mailId || ""
+          });
+        }
+        return;
+      }
+
+      const appName = parseMembershipRequestTitle(vote.title);
+      if (appName && assoc) {
+        const normApp = normalizeMemberName(appName);
+        const req = appReqs.find(r => r && normalizeMemberName(r.name) === normApp) || null;
+        const matchedApp = pendingApps.find(a => a && (
+          (req?.applicationId && a.id === req.applicationId) ||
+          (req?.ninTag && a.ninTag && a.ninTag === req.ninTag) ||
+          (!req?.ninTag && normalizeMemberName(a.name) === normApp)
+        )) || null;
+
+        if (matchedApp && matchedApp.status === "REGISTERED") return;
+
+        if (!approved) {
+          if (matchedApp && matchedApp.status === "PENDING_GA") {
+            matchedApp.status = "REJECTED";
+            matchedApp.pvId = report.id;
+            matchedApp.visa = visa || report.inspectionVisa || "";
+            matchedApp.decidedAt = visaDate;
+            rejectedApplicants.push(matchedApp);
+          }
+          return;
+        }
+
+        if (matchedApp && matchedApp.status === "PENDING_GA" && matchedApp.identityBox && matchedApp.ninTag) {
+          const newMember = {
+            mailId: U.uid("MEM"),
+            name: matchedApp.name,
+            nin: matchedApp.nin,
+            ninTag: matchedApp.ninTag,
+            identityBox: matchedApp.identityBox,
+            labelBox: matchedApp.labelBox,
+            email: matchedApp.email || "",
+            category: "GENERAL",
+            position: "عضو جمعية عامة",
+            paid: false,
+            requestFileId: matchedApp.requestFileId || "",
+            applicationId: matchedApp.id,
+            membershipApprovedByGA: true,
+            joinedAt: visaDate
+          };
+          if (dossier && Array.isArray(dossier.members)) addMemberIfMissing(dossier.members, newMember);
+          if (Array.isArray(assoc.members)) addMemberIfMissing(assoc.members, newMember);
+          const assocId = assoc?.id || report.assocId || dossier?.assocId;
+          if (assocId && Array.isArray(window.state?.dossiers)) {
+            window.state.dossiers.forEach(d => {
+              if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+                addMemberIfMissing(d.members, newMember);
+              }
+            });
+          }
+          matchedApp.status = "REGISTERED";
+          matchedApp.pvId = report.id;
+          matchedApp.visa = visa || report.inspectionVisa || "";
+          matchedApp.approvedAt = visaDate;
+          matchedApp.registeredAt = visaDate;
+          matchedApp.registeredMemberMailId = newMember.mailId;
+          autoRegistered.push(matchedApp);
+          return;
+        }
+
+        const displayName = (req?.name || appName).trim();
+        if (!Array.isArray(assoc.approvedApplicants)) {
+          assoc.approvedApplicants = Object.values(assoc.approvedApplicants || {});
+        }
+        const exists = assoc.approvedApplicants.some(x =>
+          x && x.pvId === report.id && (
+            (req?.ninTag && x.ninTag === req.ninTag) ||
+            normalizeMemberName(x.normalizedName || x.name) === normApp
+          )
+        );
+        if (!exists) {
+          const entry = {
+            id: U.uid("APP"),
+            name: displayName,
+            normalizedName: normApp,
+            ninTag: req?.ninTag || "",
+            dossierId: dossier?.id || report.dossierId || "",
+            pvId: report.id,
+            visa: visa || report.inspectionVisa || "",
+            approvedAt: visaDate,
+            status: "PENDING"
+          };
+          assoc.approvedApplicants.push(entry);
+          approvedApplicants.push(entry);
+        }
+      }
+    });
+
+    return { resigned, approvedApplicants, autoRegistered, rejectedApplicants };
+  }
+
   return {
     SCHEMA_VERSION,
     subscribe,
@@ -794,6 +1005,7 @@ window.AT_STATE = (() => {
     saveState,
     calculateQuorum,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
+    normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
     hasPendingAgeAppeal,
     prepareLegacyTags,detectNinConflicts,
     logAudit,
