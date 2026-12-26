@@ -473,7 +473,7 @@ window.AT_FLOWS = (() => {
       const assoc = findA(aid);
       const enforce = getSettingsSafe().enforceReasonRequired !== false;
       const v = await window.UI.formModal({
-        title: `إضافة عضو — ${d.assocName}`,
+        title: "إضافة عضو",
         onOpen:form=>{
           const cat=form.querySelector("#f_cat"), proof=form.querySelector("#f_proof"), paid=form.querySelector("#f_paid");
           function refresh(){
