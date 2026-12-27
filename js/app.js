@@ -4,10 +4,6 @@ window.App = (() => {
   const P = window.AT_PERMS;
   const S = window.AT_STATE;
 
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-
-  let entryUnlocked = false;
   let page = "overview";
   let charts = [];
 
@@ -94,7 +90,7 @@ window.App = (() => {
   ];
 
   function applyBranding() {
-    const b = window.AT_CONFIG?.branding || {};
+    const b = window.AT_CONFIG.branding || {};
     if (U.$("loginTagline") && b.loginTagline) U.$("loginTagline").textContent = b.loginTagline;
     if (U.$("headerAppName") && b.appName) U.$("headerAppName").textContent = b.appName;
     if (U.$("headerSubtitle") && b.headerSubtitle) U.$("headerSubtitle").textContent = b.headerSubtitle;
@@ -110,50 +106,7 @@ window.App = (() => {
     if (btn) btn.setAttribute("aria-expanded", String(isOpen));
   }
 
-  function checkEntryCode() {
-    if (entryUnlocked) return;
-    const input = U.$("entryCode");
-    const error = U.$("entryError");
-    if (input.value.length === 4) return unlockEntry();
-    error.style.display = "none";
-  }
-
-  function unlockEntry(event) {
-    event?.preventDefault();
-    const input = U.$("entryCode");
-    const error = U.$("entryError");
-    const valid = input.value.trim() === "1981";
-    input.value = "";
-    if (!valid) {
-      error.textContent = "رمز الدخول الأولي غير صحيح.";
-      error.style.display = "block";
-      input.focus();
-      return false;
-    }
-    entryUnlocked = true;
-    error.style.display = "none";
-    U.$("entryGate").classList.add("hidden");
-    U.$("roleLogin").classList.remove("hidden");
-    U.$("demoBox").classList.remove("hidden");
-    U.$("toggleDemoBtn").setAttribute("aria-expanded", "true");
-    U.$("toggleDemoBtn").innerHTML = '<i class="fas fa-eye-slash"></i> إخفاء أكواد الدخول';
-    renderDemos();
-    U.$("loginPass").focus();
-    return false;
-  }
-
-  function lockEntry() {
-    entryUnlocked = false;
-    U.$("demoList").replaceChildren();
-    U.$("roleLogin").classList.add("hidden");
-    U.$("entryGate").classList.remove("hidden");
-    U.$("entryCode").value = "";
-    U.$("entryError").style.display = "none";
-    U.$("loginError").style.display = "none";
-  }
-
   function toggleDemoCodes() {
-    if (!entryUnlocked) return;
     const box = U.$("demoBox");
     const btn = U.$("toggleDemoBtn");
     if (!box) return;
@@ -169,14 +122,13 @@ window.App = (() => {
 
   function renderDemos() {
     const list = U.$("demoList");
-    if (!list || !entryUnlocked) return;
+    if (!list) return;
     list.innerHTML = DEMOS.map(([l, c]) =>
       `<button type="button" class="demo-row" onclick="App.fillLogin('${U.esc(c)}')"><span>${U.esc(l)}</span><code>${U.esc(c)}</code></button>`
     ).join("");
   }
 
   function fillLogin(c) {
-    if (!entryUnlocked) return;
     const passEl = U.$("loginPass");
     const formEl = U.$("loginForm");
     if (!passEl) return;
@@ -191,18 +143,9 @@ window.App = (() => {
 
   function handleLogin(e) {
     if (e) e.preventDefault();
-    if (!entryUnlocked) return;
     if (!window.state || !Array.isArray(window.state.accounts)) window.state = S.loadLocal();
     const c = U.$("loginPass").value.trim().toUpperCase();
-    let acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
-    if (!acc) {
-      const club = window.state.associations?.find(a => String(a.accessCode || "").trim().toUpperCase() === c);
-      if (club) acc = { username: club.id, code: club.accessCode, role: "CLUB", wilaya: club.wilaya, assocId: club.id, name: club.name };
-    }
-    if (!acc) {
-      const rep = window.state.representatives?.find(r => String(r.accessCode || "").trim().toUpperCase() === c && r.status === "APPROVED");
-      if (rep) acc = { username: rep.id, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, entityId: rep.id, name: rep.fullName };
-    }
+    const acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
     const err = U.$("loginError");
     if (!acc) {
       err.textContent = "رمز الدخول غير صحيح أو غير مخوّل للولوج إلى هذه البوابة.";
@@ -222,7 +165,6 @@ window.App = (() => {
 
   function openSession(acc) {
     window.currentUser = acc;
-    window.AT_MAIL?.restoreBridge?.();
     page = "overview";
     window.AT_PAGES?.resetViewState?.();
     U.$("loginScreen").classList.add("hidden");
@@ -241,17 +183,12 @@ window.App = (() => {
   }
 
   async function syncNow() {
-    const dbLabel = window.state?.settings?.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
-    window.UI.toast(`جارٍ المزامنة مع Firebase Realtime DB (${dbLabel})…`);
-    if (!window.FB || !window.AT_SYNC) {
-      window.UI.toast("قاعدة البيانات اللحظية غير مهيأة حالياً؛ البيانات محفوظة محلياً.", "warn");
-      return;
-    }
+    window.UI.toast("جارٍ المزامنة مع Firebase…");
     const dirty = Number(window.state?.sessionDirty?.count || 0);
     const ok = dirty > 0
-      ? await window.AT_SYNC.flushSessionChanges?.(false)
-      : await window.AT_SYNC.pullFromCloudOnStartup?.();
-    if (window.AT_SYNC.getDataSyncQueue().length > 0) {
+      ? await window.AT_SYNC.flushSessionChanges(false)
+      : await window.AT_SYNC.pullFromCloudOnStartup();
+    if (window.AT_STATE.getSyncQueue().length > 0) {
       await window.AT_SYNC.retrySyncQueue();
     } else {
       window.UI.toast(ok ? "تمت المزامنة بنجاح." : "تعذر الاتصال بالسحابة؛ البيانات محفوظة محلياً.", ok ? "ok" : "warn");
@@ -259,13 +196,11 @@ window.App = (() => {
   }
 
   async function logout() {
-    if (Number(window.state?.sessionDirty?.count || 0) > 0 && window.AT_SYNC?.flushSessionChanges) {
-      window.UI.toast("جارٍ رفع التعديلات العالقة إلى Realtime DB قبل الخروج…");
+    if (Number(window.state?.sessionDirty?.count || 0) > 0) {
+      window.UI.toast("جارٍ رفع التعديلات العالقة إلى Firebase قبل الخروج…");
       await window.AT_SYNC.flushSessionChanges(false);
     }
     window.AT_SYNC?.stopListeners?.();
-    window.AT_MAIL?.disconnectBridge?.();
-    void window.AT_FLOWS?.restoreMemberNames?.(true);
     window.currentUser = null;
     sessionStorage.removeItem(window.AT_CONFIG.sessionKey);
     toggleSidebar(false);
@@ -273,46 +208,14 @@ window.App = (() => {
     U.$("loginScreen").classList.remove("hidden");
     U.$("loginPass").value = "";
     U.$("loginPass").type = "password";
-    lockEntry();
   }
 
   async function resetDemo() {
-    if (!window.currentUser && !entryUnlocked) return;
-    const models = window.AT_SEED?.DEMO_MODELS || {};
-    if (!Object.keys(models).length) {
-      window.UI.toast("تعذر تحميل قائمة النماذج التجريبية.", "err");
-      return;
-    }
-    const v = await window.UI.formModal({
-      title: "إعادة التهيئة واختيار نموذج تجريبي",
-      desc: "هذه عملية إعادة تهيئة للبيئة التجريبية: تستبدل البيانات الحالية محلياً وفي Firebase، مع حفظ الإعدادات والصلاحيات ونسخة احتياطية محلية. لا تستخدمها مع بيانات حقيقية.",
-      ok: "حذف السابق وتحميل النموذج",
-      wide: true,
-      fields: [
-        { id: "model", label: "النموذج المطلوب", type: "select", required: true, value: "MODEL_1", options: Object.entries(models).map(([id, model]) => [id, `${model.label} — ${model.description}`]) },
-        { id: "confirm", label: "التأكيد", type: "checkbox", checkLabel: "أوافق على حذف النموذج السابق واستبداله بالنموذج المختار", value: false }
-      ]
-    });
-    if (!v?.confirm) return;
-    const modelId = v.model || "MODEL_1";
-    const model = models[modelId];
-    if (!model) return window.UI.toast("النموذج المطلوب غير صالح.", "err");
-
-    const previous = window.state;
-    const backup = S.saveLocalBackup ? S.saveLocalBackup(previous, "backup") : { ok: false, key: "" };
-    window.state = S.normalize({ ...window.AT_SEED.build(modelId), settings:previous.settings, permissions:previous.permissions });
-    window.state.meta = { ...window.state.meta, demoModel: true, demoModelId: modelId, demoModelLabel: model.label, backupKey: backup.key };
-    try { if (window.AT_SYNC?.clearCloudDemoData) await window.AT_SYNC.clearCloudDemoData(); } catch {}
-    if (window.state.settings) {
-      window.state.settings.firebaseProjectId = window.state.settings.firebaseProjectId || DEFAULT_FB_PROJECT_ID;
-      window.state.settings.firebaseDatabaseURL = window.state.settings.firebaseDatabaseURL || DEFAULT_FB_DB_URL;
-    }
-    S.markSessionDirty({ clubs:window.state.associations.map(a=>a.id), governance:true, files:true, archive:true, audit:true });
+    if (!confirm("سيتم استبدال كل البيانات بالبيانات التجريبية الأولية. متابعة؟")) return;
+    window.state = S.normalize(window.AT_SEED.build());
     S.persistLocal();
-    let synced = false;
-    try { synced = Boolean(await window.AT_SYNC?.flushSessionChanges(true)); } catch {}
-    const backupNote = backup.ok ? "" : " (تعذر حفظ نسخة احتياطية محلية لضيق مساحة المتصفح)";
-    window.UI.toast(synced ? `تم تحميل «${model.label}» وحذف النموذج السابق${backupNote}.` : `حُفظ النموذج محليًا؛ لم تتأكد المزامنة السحابية${backupNote}.`, synced ? "ok" : "warn");
+    await window.AT_SYNC.flushSessionChanges(true);
+    window.UI.toast("تمت إعادة تهيئة البيانات التجريبية.", "ok");
     if (window.currentUser) logout();
   }
 
@@ -325,7 +228,9 @@ window.App = (() => {
     const textColor = isDark ? "#d8ebe1" : "#0f291e";
 
     if (page === "overview" && U.$("c1") && U.$("c2")) {
-      const { useNational, A, D } = window.AT_PAGES.getOverviewDatasets();
+      const useNational = window.AT_PAGES.getOverviewScope() === "national";
+      const A = useNational ? window.state.associations : vis(window.state.associations);
+      const D = useNational ? window.state.dossiers : vis(window.state.dossiers);
       const st = ["نشطة", "متوقفة", "معاقبة"];
       const col = ["#0e9f5a", "#d97706", "#ce3543"];
       charts.push(new Chart(U.$("c1"), {
@@ -454,6 +359,7 @@ window.App = (() => {
       if (!window.currentUser) return;
       renderSidebar();
       if (evt?.source === "remote") {
+        // تجنّب إعادة الرسم الكامل أثناء الكتابة داخل حقول البحث أو النماذج
         const active = document.activeElement;
         const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
         if (!isTyping) {
@@ -476,24 +382,23 @@ window.App = (() => {
     bindStoreSubscriptions();
 
     window.addEventListener("online", () => {
-      if (window.AT_SYNC && (Number(window.state?.sessionDirty?.count || 0) > 0 || window.AT_SYNC.getDataSyncQueue().length > 0)) {
+      if (Number(window.state?.sessionDirty?.count || 0) > 0 || S.getSyncQueue().length > 0) {
         window.AT_SYNC.retrySyncQueue();
       }
     });
     window.addEventListener("pagehide", () => {
       if (Number(window.state?.sessionDirty?.count || 0) > 0) {
         S.persistLocal();
-        if (window.FB && window.AT_SYNC?.flushSessionChanges) window.AT_SYNC.flushSessionChanges(false);
+        if (window.FB) window.AT_SYNC.flushSessionChanges(false);
       }
     });
 
     window.state = S.loadLocal();
     populateWilayasDatalist();
-    lockEntry();
+    renderDemos();
 
-    const startSync = () => window.AT_SYNC?.startRealtime?.();
-    if (window.FB !== undefined) startSync();
-    else window.addEventListener("fb-ready", startSync);
+    if (window.FB !== undefined) window.AT_SYNC.startRealtime();
+    else window.addEventListener("fb-ready", window.AT_SYNC.startRealtime);
 
     try {
       const s = JSON.parse(sessionStorage.getItem(window.AT_CONFIG.sessionKey) || "null");
@@ -516,7 +421,7 @@ window.App = (() => {
 
   return {
     role, isNat, scopeLabel, vis, assocOptions,
-    toggleSidebar, checkEntryCode, unlockEntry, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
+    toggleSidebar, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout, resetDemo,
     render, go, populateWilayasDatalist
   };
 })();

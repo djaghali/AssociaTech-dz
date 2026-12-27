@@ -5,96 +5,11 @@ window.AT_ADMIN_PAGES = (() => {
   const S = window.AT_STATE;
   const M = window.AT_MAIL;
 
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
-
   let settingsTab = "general"; // general | permissions | bridge
   let logsSensitiveOnly = false;
 
-  function renderExecutiveVotePolicy(s) {
-    const labels = { AGO: "الجمعية العامة العادية (AGO)", AGEx: "الجمعية العامة الاستثنائية (AGEx)" };
-    return `<div class="panel" style="margin:16px 0">
-      <h3>تصويت أعضاء المكتب التنفيذي</h3>
-      <p class="small muted">هذه القاعدة تخص التصويت على البنود، ولا تغيّر احتساب النصاب. الاستثناء هو الافتراضي في النوعين؛ الجمعية الانتخابية لا تتأثر بهذا الإعداد.</p>
-      <div class="grid2">${Object.keys(labels).map(type => {
-        const entry = s.executiveVotePolicy?.[type] || {};
-        const lines = key => U.esc(Object.values(entry[key] || {}).join("\n"));
-        return `<div class="form-group">
-          <h4>${labels[type]}</h4>
-          <label class="form-label" for="exec_default_${type}">القاعدة الافتراضية</label>
-          <select class="form-input" id="exec_default_${type}">
-            <option value="exclude" ${entry.defaultAllowed !== true ? "selected" : ""}>استثناء أعضاء المكتب التنفيذي</option>
-            <option value="allow" ${entry.defaultAllowed === true ? "selected" : ""}>السماح بمشاركة أعضاء المكتب التنفيذي</option>
-          </select>
-          <label class="form-label" for="exec_allow_${type}">بنود يُسمح لهم بالتصويت عليها استثناءً</label>
-          <textarea class="form-input" dir="rtl" id="exec_allow_${type}" rows="3" placeholder="اسم البند كما يرد في جدول الأعمال، كل بند في سطر">${lines("allowTitles")}</textarea>
-          <label class="form-label" for="exec_deny_${type}">بنود يُمنعون من التصويت عليها استثناءً</label>
-          <textarea class="form-input" dir="rtl" id="exec_deny_${type}" rows="3" placeholder="اسم البند كما يرد في جدول الأعمال، كل بند في سطر">${lines("denyTitles")}</textarea>
-        </div>`;
-      }).join("")}</div>
-      <p class="small muted">تطابق الاستثناءات عنوان البند في النوع المحدد، حتى عند إضافة وسم إلزامي من مكتب المديرية. لا يجوز إدراج العنوان نفسه في قائمتي السماح والمنع.</p>
-    </div>`;
-  }
-
-  function renderProxyPolicySettings(s) {
-    const voteTypes = Array.isArray(s.proxyVoteTypes) ? s.proxyVoteTypes : Object.values(s.proxyVoteTypes || {});
-    const typeLabels = [
-      ["AGO", "الجمعية العامة العادية (AGO)"],
-      ["AGEx", "الجمعية العامة الاستثنائية (AGEx)"],
-      ["AGE", "الجمعية العامة الانتخابية (AGE)"]
-    ];
-    return `<div class="panel" style="margin:16px 0">
-      <h3>إعدادات وضوابط الوكالات (Proxy Policy)</h3>
-      <p class="small muted">تُرسل هذه الضوابط ضمن حزمة الجلسة (<span class="ltr">proxyPolicy</span>) لتطبيق الممثل الميداني وتُعتمد في حسابات المحضر.</p>
-      <div class="grid2">
-        <label class="doc-check-item"><input type="checkbox" id="set_allowProxies" ${s.allowProxies === true ? "checked" : ""}><span>1. السماح باحتساب الوكالات في الحضور والنصاب</span></label>
-        <div class="form-group">
-          <label class="form-label" for="set_proxyLimit">الحد الأقصى للوكالات لكل عضو (الافتراضي: 1)</label>
-          <input class="form-input" type="number" min="1" max="10" id="set_proxyLimit" value="${U.esc(Math.max(1, Number(s.proxyLimit) || 1))}">
-        </div>
-      </div>
-      <div class="form-group" style="margin-top:8px">
-        <label class="form-label">2. السماح لحاملي الوكالات بالتصويت حسب نوع الجمعية</label>
-        <div class="doc-check-list">
-          ${typeLabels.map(([code, label]) => `<label class="doc-check-item"><input type="checkbox" class="set-proxy-vote-type" value="${code}" ${voteTypes.includes(code) ? "checked" : ""}><span>${label}</span></label>`).join("")}
-        </div>
-      </div>
-      <div class="doc-check-list" style="margin-top:8px">
-        <label class="doc-check-item"><input type="checkbox" id="set_allowExecProxyVote" ${s.allowExecutiveProxyVote === true ? "checked" : ""}><span>3. السماح لعضو المكتب بالتصويت بصفته وكيلاً في الحالات التي يُستثنى فيها من التصويت</span></label>
-      </div>
-    </div>`;
-  }
-
-  function readExecutiveVotePolicy() {
-    const policy = {};
-    for (const type of ["AGO", "AGEx"]) {
-      const read = key => [...new Set(U.$(`exec_${key}_${type}`).value.split(/\r?\n/).map(S.agendaPolicyKey).filter(Boolean))];
-      const allowTitles = read("allow"), denyTitles = read("deny");
-      if (allowTitles.some(title => denyTitles.includes(title))) throw new Error("لا يجوز السماح والمنع للبند نفسه في النوع نفسه.");
-      if (allowTitles.length > 100 || denyTitles.length > 100 || [...allowTitles,...denyTitles].some(title => title.length > 250)) throw new Error("الحد الأقصى 100 بند لكل قائمة و250 حرفًا لعنوان البند.");
-      policy[type] = {defaultAllowed: U.$(`exec_default_${type}`).value === "allow", allowTitles, denyTitles};
-    }
-    return policy;
-  }
-
   function renderGeneralSettingsTab(s) {
     return `
-      <div class="panel">
-        <h3>نماذج التجربة</h3>
-        <div class="alert alert-info">تحميل النموذج يستبدل البيانات المحلية وبيانات Firebase ويحفظ الإعدادات والصلاحيات.</div>
-        <div class="toolbar">
-          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()"><i class="fas fa-clipboard-check"></i> سجل نتائج التجربة</button>
-          ${window.state.meta?.demoModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة النسخة السابقة</button>` : ""}
-        </div>
-        <details style="margin-top:12px">
-          <summary>دليل الحالات والنطاق الجغرافي</summary>
-          <div class="table-wrap"><table><thead><tr><th>النموذج</th><th>الولايات</th><th>الحالات في أم البواقي</th></tr></thead><tbody>
-          ${Object.values(window.AT_SEED.DEMO_MODELS).map(m=>`<tr><td><b>${U.esc(m.label)}</b><div class="small muted">${U.esc(m.description)}</div></td><td>${m.wilayaLimit}</td><td>${m.cases.map(k=>U.esc(window.AT_SEED.CASES[k].title)).join(" • ")}</td></tr>`).join("")}
-          </tbody></table></div>
-        </details>
-      </div>
       <div class="panel">
         <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
         <form onsubmit="AT_ADMIN_PAGES.saveGeneralSettings(event)">
@@ -107,7 +22,6 @@ window.AT_ADMIN_PAGES = (() => {
               <label class="form-label" for="set_qDen">مقام النصاب القانوني (الافتراضي 2/3)</label>
               <input class="form-input" type="number" min="1" id="set_qDen" value="${U.esc(s.quorumDenominator)}">
             </div>
-            <label class="doc-check-item"><input id="set_unpaidAttendance" type="checkbox" ${s.allowUnpaidAttendance !== false ? "checked" : ""}>السماح للأعضاء غير المسددين بحضور أشغال الجمعية العامة</label>
             <div class="form-group">
               <label class="form-label" for="set_minVisa">الحد الأدنى لطول مرجع تأشيرة المفتشية</label>
               <input class="form-input" type="number" min="1" max="20" id="set_minVisa" value="${U.esc(s.minVisaLength)}">
@@ -117,9 +31,9 @@ window.AT_ADMIN_PAGES = (() => {
               <input class="form-input" type="number" min="50" max="5120" id="set_maxKB" value="${U.esc(s.maxFileKB)}">
             </div>
             <div class="form-group">
-              <label class="form-label" for="set_syncMode">نمط المزامنة مع Firebase Realtime DB</label>
+              <label class="form-label" for="set_syncMode">نمط المزامنة مع Firebase</label>
               <select class="form-input" id="set_syncMode">
-                <option value="realtime" ${s.syncMode === "realtime" ? "selected" : ""}>مزامنة لحظية فورية (onValue)</option>
+                <option value="realtime" ${s.syncMode === "realtime" ? "selected" : ""}>مزامنة لحظية فورية (onSnapshot)</option>
                 <option value="session" ${s.syncMode === "session" ? "selected" : ""}>تجميع الجلسة ومزامنة عند الطلب/الخروج</option>
               </select>
             </div>
@@ -134,32 +48,14 @@ window.AT_ADMIN_PAGES = (() => {
           <div class="doc-check-list">
             <label class="doc-check-item"><input type="checkbox" id="set_reason" ${s.enforceReasonRequired ? "checked" : ""}><span>إلزامية التعليل الكتابي (إضافة/شطب عضو، رفض، حذف)</span></label>
             <label class="doc-check-item"><input type="checkbox" id="set_ageLock" ${s.enforceAgeAppealLock ? "checked" : ""}><span>القفل التلقائي للانتخابية (AGE) عند وجود طعن معلق</span></label>
+            <label class="doc-check-item"><input type="checkbox" id="set_sixLock" ${s.enforceSixDocsLock ? "checked" : ""}><span>قفل اعتماد المفتشية حتى التأشير على الوثائق الست</span></label>
           </div>
-          ${renderExecutiveVotePolicy(s)}
-          ${renderProxyPolicySettings(s)}
           <div class="modal-actions">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ الإعدادات وتطبيقها</button>
           </div>
         </form>
       </div>
     `;
-  }
-
-  async function openTestReport(){
-    if(!P.hasPerm("settings.manage"))return window.UI.toast("غير مخوّل.", "err");
-    const models=window.AT_SEED.DEMO_MODELS, id=window.state.meta?.demoModelId||window.state.meta?.demoModel||"MODEL_13";
-    const model=models[id]||models.MODEL_13, cases=model.cases;
-    const key="ATDZ_Q3_TEST_REPORT_"+(models[id]?id:"MODEL_13");
-    let old={};try{old=JSON.parse(localStorage.getItem(key)||"{}")||{};}catch{}
-    const options=[["PENDING","لم يُختبر"],["PASS","نجح — تحقق يدوي"],["FAIL","تعثر — تحقق يدوي"],["NA","غير منطبق"]];
-    const queue=window.AT_SYNC?.getDataSyncQueue?.()||[], notices=window.AT_SYNC?.getNoticeQueue?.()||[];
-    const v=await window.UI.formModal({title:"سجل نتائج التجربة — "+model.label,wide:true,ok:"حفظ التقرير محليًا",desc:"لا يتم إعلان النجاح تلقائيًا. سجّل النتيجة بعد تنفيذ الحالة والتحقق منها فعليًا. لا يُرفع هذا التقرير إلى Firebase.",
-      alertHtml:`<div class="alert alert-info">لقطة حية لطابور العمليات: ${queue.length} عملية بيانات/ملف، ${notices.length} إشعار بريد غير مرسل. حالة الاتصال: ${U.esc(U.$("cloudStatus")?.textContent||"غير معروفة")}</div>`,
-      fields:[...cases.map(c=>({id:c,label:window.AT_SEED.CASES[c].title,type:"select",options,value:old.results?.[c]||"PENDING"})),{id:"notes",label:"ملاحظات وأسباب الأخطاء (دون بيانات شخصية)",type:"textarea",value:old.notes||""}]});
-    if(!v)return;
-    const results=Object.fromEntries(cases.map(c=>[c,v[c]||"PENDING"]));
-    try{localStorage.setItem(key,JSON.stringify({results,notes:v.notes,updatedAt:new Date().toISOString(),queueCount:queue.length,noticeCount:notices.length}));}catch{return window.UI.toast("تعذر حفظ سجل الاختبار.", "err");}
-    window.UI.toast("تم حفظ سجل الاختبار: "+Object.values(results).filter(x=>x==="PASS").length+" ناجح، "+Object.values(results).filter(x=>x==="FAIL").length+" متعثر، "+Object.values(results).filter(x=>x==="PENDING").length+" لم يُختبر.", "ok");
   }
 
   function renderPermissionsTab() {
@@ -179,10 +75,11 @@ window.AT_ADMIN_PAGES = (() => {
 
     return `
       <div class="panel">
-        <h3>صلاحيات الأدوار</h3>
+        <h3>مصفوفة الصلاحيات الديناميكية (Separation of Duties)</h3>
+        <div class="alert alert-info">يمكن للإدارة المركزية تعديل صلاحيات الأدوار هنا وحفظها في Firestore دون تعديل الكود البرمجي.</div>
         <div class="toolbar">
-          <button type="button" class="btn btn-primary" onclick="AT_ADMIN_PAGES.savePermissionsMatrix()"><i class="fas fa-save"></i> حفظ الصلاحيات</button>
-          <button type="button" class="btn btn-warn" onclick="AT_ADMIN_PAGES.resetPermissionsMatrix()"><i class="fas fa-rotate-left"></i> استعادة الصلاحيات الافتراضية</button>
+          <button type="button" class="btn btn-primary" onclick="AT_ADMIN_PAGES.savePermissionsMatrix()"><i class="fas fa-save"></i> حفظ مصفوفة الصلاحيات</button>
+          <button type="button" class="btn btn-warn" onclick="AT_ADMIN_PAGES.resetPermissionsMatrix()"><i class="fas fa-rotate-left"></i> استعادة الصلاحيات القانونية الافتراضية</button>
         </div>
         <div class="table-wrap">
           <table class="perm-matrix">
@@ -202,36 +99,32 @@ window.AT_ADMIN_PAGES = (() => {
   function renderBridgeTab(s) {
     const gh = /github\.io$/.test(location.hostname);
     const d = window.state.sessionDirty || S.emptyDirty();
-    const qCount = Number(d.count || 0) + window.AT_SYNC.getDataSyncQueue().length;
-    const projectId = s.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
-    const authDomain = s.firebaseAuthDomain || window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN;
-    const dbUrl = s.firebaseDatabaseURL || window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL;
-    const centralEmail = s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
-    const driveSyncUrl = s.driveSyncUrl || window.AT_CONFIG?.driveSyncUrl || "";
-
+    const qCount = Number(d.count || 0) + S.getSyncQueue().length;
     return `
       <div class="cards">
-        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Realtime Database (${U.esc(projectId)})</span></div>
+        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Firebase (${U.esc(s.firebaseProjectId)})</span></div>
         <div class="stat blue"><b>${gh ? "منشور" : "محلي"}</b><span>GitHub Pages (${U.esc(location.hostname || "localhost")})</span></div>
-        <div class="stat warn"><b style="font-size:15px" class="ltr">${U.esc(centralEmail)}</b><span>البريد المركزي</span></div>
+        <div class="stat warn"><b style="font-size:15px" class="ltr">${U.esc(s.centralEmail)}</b><span>البريد المركزي</span></div>
         <button type="button" class="stat clickable ${qCount ? "warn" : ""}" onclick="AT_SYNC.openSyncQueueModal()"><b>${qCount}</b><span>في الطابور • آخر مزامنة: ${U.esc(window.AT_SYNC.getLastSyncTime() || "عند الفتح")}</span></button>
       </div>
       <div class="panel">
-        <h3>إعدادات جسر البريد (Google Apps Script) وFirebase Realtime DB</h3>
+        <h3>إعدادات جسر البريد (Google Apps Script) وFirebase</h3>
         <form onsubmit="AT_ADMIN_PAGES.saveBridgeSettings(event)">
           <div class="grid2">
-            <p class="small muted grid-span-2">يُحفظ اعتماد كل حساب في Apps Script على شكل بصمة. استخدم زر «ربط البريد والملفات» لربط حسابك.</p>
-            <div class="form-group grid-span-2">
-              <label class="form-label" for="set_driveSyncUrl">رابط النسخ الاحتياطي المقيّد بحساب المالك (Apps Script)</label>
-              <input class="form-input ltr" id="set_driveSyncUrl" type="url" value="${U.esc(driveSyncUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
-              <div class="small muted">يُضبط بعد نشر مشروع DriveSync منفصلاً مع السماح لحساب المالك فقط.</div>
+            <div class="form-group">
+              <label class="form-label" for="set_bridgeUrl">رابط جسر البريد (Apps Script Web App URL)</label>
+              <input class="form-input ltr" id="set_bridgeUrl" value="${U.esc(s.bridgeUrl)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set_bridgeKey">مفتاح الأمان للجسر (Bridge Key)</label>
+              <input class="form-input ltr" id="set_bridgeKey" value="${U.esc(s.bridgeKey)}">
             </div>
             <div class="form-group">
               <label class="form-label" for="set_centralEmail">البريد الإلكتروني المركزي</label>
-              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(centralEmail)}">
+              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(s.centralEmail)}">
             </div>
             <div class="form-group">
-              <label class="form-label" for="set_mailMode">وجهة بريد الملفات</label>
+              <label class="form-label" for="set_mailMode">وضع توجيه البريد</label>
               <select class="form-input" id="set_mailMode">
                 <option value="central" ${s.mailMode === "central" ? "selected" : ""}>بريد مركزي موحّد (مرحلة التجربة)</option>
                 <option value="perEntity" ${s.mailMode === "perEntity" ? "selected" : ""}>بريد خاص بكل جهة + نسخة للمركزي</option>
@@ -239,23 +132,17 @@ window.AT_ADMIN_PAGES = (() => {
             </div>
             <div class="form-group">
               <label class="form-label" for="set_fbProject">معرّف مشروع Firebase (Project ID)</label>
-              <input class="form-input ltr" id="set_fbProject" value="${U.esc(projectId)}">
+              <input class="form-input ltr" id="set_fbProject" value="${U.esc(s.firebaseProjectId)}">
             </div>
             <div class="form-group">
               <label class="form-label" for="set_fbDomain">نطاق المصادقة (Auth Domain)</label>
-              <input class="form-input ltr" id="set_fbDomain" value="${U.esc(authDomain)}">
-            </div>
-            <div class="form-group grid-span-2">
-              <label class="form-label" for="set_fbDbUrl">عنوان قاعدة البيانات اللحظية (Database URL)</label>
-              <input class="form-input ltr" id="set_fbDbUrl" value="${U.esc(dbUrl)}">
+              <input class="form-input ltr" id="set_fbDomain" value="${U.esc(s.firebaseAuthDomain)}">
             </div>
           </div>
           <div class="toolbar">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
-            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.configureNoticeRouting()">توجيه الإشعارات حسب الدور</button>
             <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
-            <button class="btn btn-blue" type="button" onclick="AT_DRIVE_SYNC.pushBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-cloud-arrow-up"></i> نسخ احتياطي إلى Drive</button>
-            <button class="btn" type="button" onclick="AT_DRIVE_SYNC.downloadBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-download"></i> تنزيل نسخة Drive</button>
+            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.testMail()"><i class="fas fa-envelope"></i> إرسال بريد تجريبي</button>
             <button class="btn btn-blue" type="button" onclick="AT_SYNC.pullFromCloudOnStartup()"><i class="fas fa-cloud-arrow-down"></i> سحب من السحابة</button>
             <button class="btn" type="button" onclick="AT_SYNC.flushSessionChanges(true)"><i class="fas fa-cloud-arrow-up"></i> مزامنة شاملة</button>
             <button class="btn btn-warn" type="button" onclick="AT_SYNC.openSyncQueueModal()"><i class="fas fa-list-check"></i> طابور المزامنة</button>
@@ -277,7 +164,6 @@ window.AT_ADMIN_PAGES = (() => {
         <td>${canManage ? `<div class="row-actions">
           <button type="button" class="btn btn-sm" onclick="AT_FLOWS.toggleEntity('${U.esc(e.id)}')">${e.active === false ? "تفعيل" : "إيقاف"}</button>
           <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenEntity('${U.esc(e.id)}')">رمز جديد</button>
-          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('entity','${U.esc(e.id)}')">تعديل البريد</button>
         </div>` : ""}</td>
       </tr>`);
 
@@ -289,7 +175,7 @@ window.AT_ADMIN_PAGES = (() => {
 
       return window.UI.head(
         "المديريات والجهات المسجّلة",
-        "",
+        "تنشئ الإدارة المركزية المديريات الولائية ومكاتب الجمعيات والمفتشيات وتولّد رموز الدخول.",
         canManage ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.registerEntity()"><i class="fas fa-plus"></i> إنشاء جهة وحساب</button>` : ""
       )
       + `<div class="alert alert-info">البريد المعتمد للإرسال: <b class="ltr">${U.esc(M.effectiveMail({ email: "" }))}</b> (${P.getSettings().mailMode === "central" ? "بريد مركزي" : "بريد لكل جهة"})</div>`
@@ -300,8 +186,8 @@ window.AT_ADMIN_PAGES = (() => {
     conflicts() {
       const conflicts = S.detectNinConflicts();
       return window.UI.head(
-        "تعدد العهدات",
-        "",
+        "رصد تعدد العهدات (NIN Conflict Detection)",
+        "مراقبة حالات فوز أو تولي نفس رقم التعريف الوطني (NIN) لرئاسة أكثر من جمعية رياضية معتمدة.",
         `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
       )
       + (conflicts.length
@@ -343,7 +229,7 @@ window.AT_ADMIN_PAGES = (() => {
 
       return window.UI.head(
         "التقارير والمؤشرات",
-        "",
+        "متابعة نسب اكتمال النصاب القانوني، المحاضر المعتمدة، والطعون عبر الولايات.",
         `<button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة التقرير</button>`
       )
       + `<div class="panel"><h3>نسبة المحاضر المعتمدة حسب الولاية</h3><div class="chart-box"><canvas id="c3"></canvas></div></div>
@@ -367,8 +253,8 @@ window.AT_ADMIN_PAGES = (() => {
       });
 
       return window.UI.head(
-        "سجل العمليات",
-        "",
+        "السجل الرقمي للتدقيق (Audit Log)",
+        "توثيق غير قابل للتلاعب لجميع الإجراءات والتعليلات والعمليات الحساسة.",
         `${canFilterSensitive ? `<button type="button" class="btn ${logsSensitiveOnly ? "btn-danger" : ""}" aria-pressed="${logsSensitiveOnly}" onclick="AT_ADMIN_PAGES.toggleSensitiveLogs()"><i class="fas fa-shield-halved"></i> ${logsSensitiveOnly ? "عرض كل السجلات" : "العمليات الحساسة فقط"}</button>` : ""}
          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.exportLogs()"><i class="fas fa-download"></i> تصدير CSV</button>
          <button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة</button>`
@@ -394,19 +280,13 @@ window.AT_ADMIN_PAGES = (() => {
           ? renderPermissionsTab()
           : renderBridgeTab(s);
 
-      return window.UI.head("الإعدادات والصلاحيات والربط", "") + tabsHtml + contentHtml;
+      return window.UI.head("الإعدادات والصلاحيات والربط", "تخصيص الضوابط القانونية، مصفوفة الصلاحيات، وإعدادات Firebase وجسر البريد.") + tabsHtml + contentHtml;
     }
   };
 
   async function saveGeneralSettings(e) {
     e.preventDefault();
-    if (!P.hasPerm("settings.manage")) return window.UI.toast("غير مخوّل لتعديل الإعدادات.", "err");
-    let executiveVotePolicy;
-    try { executiveVotePolicy = readExecutiveVotePolicy(); }
-    catch (error) { return window.UI.toast(error.message, "err"); }
     const s = window.state.settings;
-    s.allowUnpaidAttendance = U.$("set_unpaidAttendance").checked;
-    s.executiveVotePolicy = executiveVotePolicy;
     s.quorumNumerator = Math.max(1, Number(U.$("set_qNum").value || 2));
     s.quorumDenominator = Math.max(1, Number(U.$("set_qDen").value || 3));
     s.minVisaLength = Math.max(1, Number(U.$("set_minVisa").value || 3));
@@ -415,16 +295,13 @@ window.AT_ADMIN_PAGES = (() => {
     s.enableExtendedWilayas = U.$("set_extW").value === "true";
     s.enforceReasonRequired = Boolean(U.$("set_reason").checked);
     s.enforceAgeAppealLock = Boolean(U.$("set_ageLock").checked);
-    s.allowProxies = Boolean(U.$("set_allowProxies")?.checked);
-    s.proxyLimit = Math.max(1, Math.floor(Number(U.$("set_proxyLimit")?.value || 1)));
-    s.proxyVoteTypes = Array.from(document.querySelectorAll(".set-proxy-vote-type:checked")).map(el => el.value);
-    s.allowExecutiveProxyVote = Boolean(U.$("set_allowExecProxyVote")?.checked);
+    s.enforceSixDocsLock = Boolean(U.$("set_sixLock").checked);
 
     window.App.populateWilayasDatalist();
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
     else window.AT_SYNC.stopListeners();
 
-    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`);
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB`);
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");
@@ -442,7 +319,7 @@ window.AT_ADMIN_PAGES = (() => {
     S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية");
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
-    window.UI.toast("تم حفظ الصلاحيات ومزامنتها.", "ok");
+    window.UI.toast("تم حفظ مصفوفة الصلاحيات ومزامنتها.", "ok");
   }
 
   async function resetPermissionsMatrix() {
@@ -458,33 +335,17 @@ window.AT_ADMIN_PAGES = (() => {
     e.preventDefault();
     const s = window.state.settings;
     const oldProj = s.firebaseProjectId;
-    const oldDbUrl = s.firebaseDatabaseURL;
-    s.driveSyncUrl = U.$("set_driveSyncUrl").value.trim();
-    s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
+    s.bridgeUrl = U.$("set_bridgeUrl").value.trim();
+    s.bridgeKey = U.$("set_bridgeKey").value.trim();
+    s.centralEmail = U.$("set_centralEmail").value.trim();
     s.mailMode = U.$("set_mailMode").value;
-    s.firebaseProjectId = U.$("set_fbProject").value.trim() || DEFAULT_FB_PROJECT_ID;
-    s.firebaseAuthDomain = U.$("set_fbDomain").value.trim() || `${s.firebaseProjectId}.firebaseapp.com`;
-    s.firebaseDatabaseURL = U.$("set_fbDbUrl").value.trim() || DEFAULT_FB_DB_URL;
+    s.firebaseProjectId = U.$("set_fbProject").value.trim();
+    s.firebaseAuthDomain = U.$("set_fbDomain").value.trim();
 
-    if (window.AT_CONFIG) {
-      window.AT_CONFIG.centralEmail = s.centralEmail;
-      window.AT_CONFIG.firebase = {
-        ...(window.AT_CONFIG.firebase || {}),
-        projectId: s.firebaseProjectId,
-        authDomain: s.firebaseAuthDomain,
-        databaseURL: s.firebaseDatabaseURL
-      };
+    if (s.firebaseProjectId && s.firebaseProjectId !== oldProj && window.initFirebaseClient) {
+      await window.initFirebaseClient({ projectId: s.firebaseProjectId, authDomain: s.firebaseAuthDomain });
     }
-
-    if ((s.firebaseProjectId !== oldProj || s.firebaseDatabaseURL !== oldDbUrl) && window.initFirebaseClient) {
-      await window.initFirebaseClient({
-        ...(window.AT_CONFIG?.firebase || {}),
-        projectId: s.firebaseProjectId,
-        authDomain: s.firebaseAuthDomain,
-        databaseURL: s.firebaseDatabaseURL
-      });
-    }
-    S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseDatabaseURL})`);
+    S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseProjectId})`);
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ إعدادات الربط.", "ok");
@@ -499,41 +360,18 @@ window.AT_ADMIN_PAGES = (() => {
     }
   }
 
-  async function configureNoticeRouting() {
-    if (!P.hasPerm("settings.manage")) return;
-    const response = await M.noticeSettings();
-    if (!response.ok) {
-      return window.UI.toast(`تعذّر فتح إعدادات توجيه البريد (${response.error}). اربط اعتماد البريد لحساب الإدارة المركزية.`, "err");
-    }
-    const labels = { members: "الأعضاء", association: "الجمعيات", inspection: "المفتشية", representative: "الممثلون", directorate: "المديريات ومكاتب الجمعيات", central: "الإدارة المركزية" };
-    const { mode, addresses } = response.routing;
-    const values = await window.UI.formModal({
-      title: "توجيه الإشعارات حسب الدور",
-      desc: "عناوين الأسفل تُستخدم في وضع التجريب. في الوضع الفعلي يستخدم الجسر البريد المسجل لكل مستلم.",
-      ok: "حفظ توجيه البريد",
-      fields: [
-        { id: "mode", label: "وضع الإرسال", type: "select", options: [["registered", "الإرسال إلى البريد المسجّل"]], value: mode },
-        ...Object.entries(labels).map(([id, label]) => ({ id, label: `بريد التجربة — ${label}`, type: "email", required: true, value: addresses[id] }))
-      ]
-    });
-    if (!values) return;
-    const result = await M.noticeSettings({
-      mode: values.mode,
-      addresses: Object.fromEntries(Object.keys(labels).map(key => [key, values[key].trim()]))
-    });
-    window.UI.toast(result.ok ? "تم حفظ توجيه الإشعارات." : `تعذّر حفظ التوجيه (${result.error}).`, result.ok ? "ok" : "err");
-  }
-
   async function testMail() {
-    const routing = await M.getNoticeRouting();
-    if (!routing.ok || routing.mode !== "demo") return window.UI.toast("اختبار التوجيه متاح في وضع التجريب.", "warn");
-    const values = await window.UI.formModal({
-      title: "إرسال رسالة اختبار",
-      fields: [{ id: "kind", label: "بريد الفئة التجريبي", type: "select", options: [["members", "الأعضاء"], ["association", "الجمعيات"], ["inspection", "المفتشية"], ["representative", "الممثلون"], ["directorate", "المديريات"], ["central", "الإدارة المركزية"]] }]
+    const s = P.getSettings();
+    const r = await M.bridgePost({
+      type: "TEST",
+      to: s.centralEmail,
+      subject: "[AssociaTech-DZ] رسالة اختبار الربط",
+      body: `أُرسلت من ${window.currentUser.name} — ${U.nowStr()}`
     });
-    if (!values) return;
-    const result = await M.sendMail("اختبار توجيه البريد", "رسالة آلية لاختبار الإرسال من AssociaTech-DZ.", { routeKind: values.kind }, "NOTICE", { mode: "demo" });
-    window.UI.toast(result.ok ? "أكّد الجسر إرسال رسالة الاختبار." : `تعذّر إرسال رسالة الاختبار (${result.error}).`, result.ok ? "ok" : "err");
+    window.UI.toast(
+      r.ok && r.confirmed ? "أُرسلت الرسالة التجريبية وتأكد استلامها من الجسر." : `فشل الإرسال عبر الجسر (${r.error || "غير مؤكد"}).`,
+      r.ok && r.confirmed ? "ok" : "err"
+    );
   }
 
   function exportLogs() {
@@ -552,14 +390,12 @@ window.AT_ADMIN_PAGES = (() => {
     PAGES,
     setSettingsTab: t => { settingsTab = t; window.App.render(); },
     toggleSensitiveLogs: () => { logsSensitiveOnly = !logsSensitiveOnly; window.App.render(); },
-    openTestReport,
     saveGeneralSettings,
     savePermissionsMatrix,
     resetPermissionsMatrix,
     saveBridgeSettings,
     pingBridge,
     testMail,
-    configureNoticeRouting,
     exportLogs
   };
 })();
