@@ -1020,14 +1020,15 @@ window.AT_FLOWS = (() => {
   }
 
   async function deliverMinutes(arc,subject,body,correctionId) {
-    const options={reportId:arc.id,correctionId};
+    const options={reportId:arc.id,correctionId,owner:window.currentUser?.username};
     const targets=[noticeTarget("association",findA(arc.assocId))];
     if(arc.repId && arc.documentKind!=="NO_QUORUM"){
       const rep=window.state.representatives.find(r=>r.id===arc.repId&&r.wilaya===arc.wilaya);
       targets.push(noticeTarget("representative",{id:arc.repId,wilaya:arc.wilaya,email:rep?.email},{assocId:arc.assocId}));
     }
     const outcomes=await Promise.allSettled(targets.map(t=>M.sendMail(subject,body,t,"PV_ACCREDITED",options)));
-    return {ok:outcomes.every(o=>o.status==="fulfilled"&&o.value?.ok),both:targets.length===2};
+    const results=outcomes.map((o,i)=>({label:i?"الممثل":"الجمعية",sent:o.status==="fulfilled" && o.value?.ok===true && o.value?.confirmed===true}));
+    return {ok:results.every(x=>x.sent),both:targets.length===2,summary:results.map(x=>x.label+" "+(x.sent?"تم الإرسال":"لم يتأكد الإرسال")).join("، ")};
   }
 
   async function sendRepSession(id) {
@@ -2266,7 +2267,7 @@ window.AT_FLOWS = (() => {
 
       window.UI.closeModal();
       window.App.render();
-      window.UI.toast(delivery?.ok ? `أُرشف المحضر بالتأشيرة ${visa} وأُرسل إلى ${delivery.both?"الجمعية والممثل":"الجمعية"}.` : `أُرشف المحضر بالتأشيرة ${visa} وتعذّر تأكيد الإرسال.`, delivery?.ok ? "ok" : "warn");
+      window.UI.toast(`أُرشف المحضر بالتأشيرة ${visa}. ${delivery?.summary || "لم يتأكد الإرسال"}`, delivery?.ok ? "ok" : "warn");
     });
   }
 

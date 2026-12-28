@@ -60,6 +60,7 @@ window.AT_MAIL = (() => {
   }
 
   let bridgeConnecting = null;
+  let authError="", authUser=null;
   let useGoogleIdentity = false;
   function bridgeConnected() {
     return Boolean(bridgeCredential && bridgeIdentity === window.currentUser);
@@ -72,6 +73,8 @@ window.AT_MAIL = (() => {
 
   async function authorizeBridge(user,interactive) {
     if(!user)return false;
+    authUser=user;
+    authError="";
     // Keep previously granted device credentials scoped to their owner. Never ask for a shared key.
     const storageKey="associatech_bridge_cred_v2:"+JSON.stringify([
       window.AT_CONFIG.staticBridgeUrl,user.role,user.username,user.wilaya,user.assocId
@@ -98,6 +101,7 @@ window.AT_MAIL = (() => {
     }
     if(user!==window.currentUser)return false;
     if(!result?.ok) {
+      authError=result?.error || "BRIDGE_SESSION_REQUIRED";
       if(interactive)window.UI.toast("تعذّر تفعيل خدمات هذا الحساب. "+(result?.error||""),"err");
       return false;
     }
@@ -106,6 +110,7 @@ window.AT_MAIL = (() => {
     bridgeIdentity=user;
     bridgeDriveOnly=result.driveOnly===true;
     bridgeCanMail=result.canMail??null;
+    if(user.role==="INSPECTION" && bridgeCanMail) window.AT_SYNC?.resumeMinutes?.();
     renderBridgeState();
     return true;
   }
@@ -253,7 +258,7 @@ window.AT_MAIL = (() => {
       return demoRequest({ action: "notice", ...request, recipient: payload.recipient,
         noticeType: payload.type, reportId: payload.reportId, correctionId: payload.correctionId });
     }
-    if (!await ensureBridge()) return { ok: false, error: "BRIDGE_SESSION_REQUIRED" };
+    if (!await ensureBridge()) return {ok:false,error:(authUser===sender && authError) || "BRIDGE_SESSION_REQUIRED"};
     if(sender!==window.currentUser)return {ok:false,error:"SESSION_CHANGED"};
     if (isDriveOnly()) return { ok: false, error: "MAIL_DISABLED" };
     if (bridgeConnected() && bridgeCanMail === false) return {ok:false,error:"اعتماد هذا الحساب لا يتضمن صلاحية إرسال البريد (mail)"};
@@ -264,7 +269,9 @@ window.AT_MAIL = (() => {
       return bridgeRequest({ action: "mail", to: payload.registeredEmail, subject: payload.subject, body: payload.body });
     }
     if (!payload.recipient) return { ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" };
-    return bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId, correctionId: payload.correctionId });
+    const result=await bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId, correctionId: payload.correctionId });
+    if(payload.reportId && result.ok && result.mailSent!==true) return {ok:false,error:"MAIL_UNCONFIRMED"};
+    return result;
   }
 
   async function clearDeliveredRecipient(payload) {
@@ -291,7 +298,7 @@ window.AT_MAIL = (() => {
       recipient: target?.recipient,
       registeredEmail: type === "APPEAL_DECISION" ? target?.email : undefined,
       mode: options.mode,
-      reportId: options.reportId, correctionId: options.correctionId
+      reportId: options.reportId, correctionId: options.correctionId, owner: options.owner
     };
     const noticeId = U.uid("MAIL-NOTICE");
     return postNotice(payload, noticeId, true).then(async res => {

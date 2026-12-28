@@ -345,6 +345,16 @@ function resolveOfficeGrant_(grants,auth,email,digest) {
   });
 }
 
+// Opt-in by project owner. Existing grants and mobile authorization stay separate.
+function inspectionMinutesGrant_(auth,email,props) {
+  if (!email || !auth.idToken || auth.role!=="INSPECTION" || auth.assocId ||
+      !/^(0[1-9]|[1-6][0-9])$/.test(auth.wilaya||"") ||
+      !/^INS-(?:MODEL_\d+-)?\d{2}$/.test(auth.username||"") ||
+      !auth.username.endsWith("-"+auth.wilaya) ||
+      props.getProperty("INSPECTION_MINUTES_OWNER_SHA256")!==bridgeDigest_(email)) return null;
+  return {role:"INSPECTION",username:auth.username,wilaya:auth.wilaya,allow:["minutesOnly"]};
+}
+
 function staticBridgeRequest_(request) {
   const auth = request.portalAuth;
   if (!auth || (!auth.idToken && (typeof auth.credential !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(auth.credential)))) {
@@ -361,7 +371,7 @@ function staticBridgeRequest_(request) {
 
   const email=auth.idToken ? bridgeGoogleEmail_(auth.idToken,props) : "";
   const digest=auth.idToken ? null : bridgeDigest_(auth.credential);
-  const grant = resolveOfficeGrant_(grants,auth,email,digest);
+  const grant = resolveOfficeGrant_(grants,auth,email,digest) || inspectionMinutesGrant_(auth,email,props);
   const national = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(grant.role) >= 0;
   const validRole = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(grant.role) >= 0;
   const identifier = /^[A-Za-z0-9_-]{1,180}$/;
@@ -373,6 +383,16 @@ function staticBridgeRequest_(request) {
   }
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
+  // This grant cannot call generic mail, Drive, inbox or settings.
+  if (grant.allow.includes("minutesOnly")) {
+    if (driveOnly || grant.role!=="INSPECTION" || !auth.idToken ||
+        !auth.username || grant.wilaya!==auth.wilaya) return {error:"BRIDGE_OPERATION_FORBIDDEN"};
+    if (action==="authorize") return {action,driveOnly:false,canMail:true};
+    if (action!=="registeredNotice" || request.mode!=="registered" ||
+        !identifier.test(request.reportId || "") || !["association","representative"].includes(request.recipient?.kind) ||
+        request.recipient.wilaya!==grant.wilaya) return {error:"BRIDGE_OPERATION_FORBIDDEN"};
+    return {action,request,grant};
+  }
   if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.indexOf("mail") >= 0 };
   if (["registeredNotice", "noticeSettings"].indexOf(action) >= 0) {
     if (driveOnly || grant.allow.indexOf("mail") < 0 ||
@@ -567,12 +587,15 @@ function sendNoticeMessage_(data, recipient, attachment) {
   return withScriptLock_(function() {
     const cache = CacheService.getScriptCache();
     const key = "test-notice:" + data.noticeId + (data.reportId&&data.recipient?.kind==="representative"?":rep":"");
-    const guard=repNoticeGuard_(data,recipient);
+    const guard=data.reportId && attachment ? {
+      key:"PV_SENT_"+bridgeDigest_(JSON.stringify([data.reportId,data.correctionId||"",data.recipient.kind,data.recipient.id])),
+      value:bridgeDigest_(recipient)
+    } : repNoticeGuard_(data,recipient);
     if(guard?.error)return jsonOut_({ok:false,error:guard.error});
     const props=guard?PropertiesService.getScriptProperties():null;
     if(guard && props.getProperty(guard.key)===guard.value)
       return jsonOut_({ok:true,mailSent:true,duplicate:true});
-    if (cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
+    if (!data.reportId && cache.get(key)) return jsonOut_({ ok: true, mailSent: true });
     try {
       if (attachment) MailApp.sendEmail(recipient, data.subject, data.body, { attachments: [attachment] });
       else MailApp.sendEmail(recipient, data.subject, data.body);
@@ -771,7 +794,7 @@ function sendRoutedNotice_(data, grant, publicDemo) {
       if (!report.inspectionVisa || !report.accreditedAt) return jsonOut_({ ok: false, error: "MAIL_REPORT_NOT_ACCREDITED" });
       if(ref.kind==="representative"){
         if(grant.role!=="INSPECTION" || !report.repId || ref.id!==report.repId || report.documentKind==="NO_QUORUM" ||
-            registeredTarget.status!=="APPROVED" || !repIdOk_(report.dossierId))return jsonOut_({ok:false,error:"BRIDGE_OPERATION_FORBIDDEN"});
+            registeredTarget.deleted || registeredTarget.status!=="APPROVED" || !repIdOk_(report.dossierId))return jsonOut_({ok:false,error:"BRIDGE_OPERATION_FORBIDDEN"});
         const doc=firebaseMailRecord_("associatech_dz_clubs/"+report.assocId);
         const d=repList_(doc?.dossiers).find(x=>x.id===report.dossierId);
         if(!doc?.club||doc.deleted||doc.wilaya!==report.wilaya||!d||d.repId!==ref.id||d.assocId!==report.assocId||
@@ -794,7 +817,14 @@ function sendRoutedNotice_(data, grant, publicDemo) {
           inspectionVisa: c.inspectionVisa, visaDate: c.visaDate, qrImage: c.qrImage
         });
       }
+      if (grant.allow?.includes("minutesOnly")) {
+        if(report.id!==data.reportId || !report.paperDocumentsConfirmed || report.deleted) return jsonOut_({ok:false,error:"MAIL_REPORT_NOT_ACCREDITED"});
+        const title=data.correctionId?"محضر تصحيحي":"اعتماد رسمي لمحضر الجمعية العامة";
+        data.subject="[AssociaTech-DZ] "+title+" — "+report.assocName+" ("+printable.inspectionVisa+")";
+        data.body="رقم المحضر: "+printable.inspectionVisa+"\nتاريخ الاعتماد: "+printable.visaDate;
+      }
       attachment = reportPdf_(printable, registeredTarget, data.correctionId || data.reportId);
+      if (!attachment) return jsonOut_({ok:false,error:"MAIL_REPORT_PDF_FAILED"});
     }
     return sendNoticeMessage_(data, recipient, attachment);
   } catch (error) {

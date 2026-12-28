@@ -861,11 +861,33 @@ window.AT_SYNC = (() => {
   }
 
   let retryingNotices = false;
+  function ownMinutes(op,user) {
+    const p=op.payload, r=p?.recipient;
+    return user?.role==="INSPECTION" && p?.type==="PV_ACCREDITED" && p.reportId &&
+      p.owner===user.username && r?.wilaya===user.wilaya &&
+      ["association","representative"].includes(r.kind);
+  }
 
-  async function retryEmailNotices(noticeId = "") {
+  let resumeTimer;
+  function resumeMinutes() {
+    const user=window.currentUser;
+    if(user?.role!=="INSPECTION")return;
+    clearTimeout(resumeTimer);
+    resumeTimer=setTimeout(async()=>{
+      if(user!==window.currentUser || !getNoticeQueue().some(op=>ownMinutes(op,user) && op.retries<5))return;
+      if(await window.AT_MAIL.ensureBridge() && user===window.currentUser)await retryEmailNotices("",true);
+    },1200);
+  }
+  window.addEventListener?.("online",resumeMinutes);
+  window.addEventListener?.("focus",resumeMinutes);
+
+  async function retryEmailNotices(noticeId = "", automatic=false) {
     if (retryingNotices || !window.AT_MAIL?.canRetryNotices()) return;
     const user = window.currentUser;
-    const noticeOps = getNoticeQueue().filter(op => op.payload && (!noticeId || noticeId === op.id));
+    const noticeOps=getNoticeQueue().filter(op=>op.payload && (!noticeId || noticeId===op.id) &&
+      (!op.payload.reportId || !op.payload.owner || ownMinutes(op,user)) &&
+      (!automatic || (ownMinutes(op,user) && op.retries<5 &&
+       /^(BRIDGE_SESSION_REQUIRED|BRIDGE_CREDENTIAL_REJECTED|BRIDGE_NETWORK_ERROR|BRIDGE_BUSY_LOCK_TIMEOUT|MAIL_REPORT_NOT_FOUND|HTTP_5\d\d)$/.test(op.lastError))));
     let noticesOk = 0;
     retryingNotices = true;
     try {
@@ -887,6 +909,10 @@ window.AT_SYNC = (() => {
       }
     } finally {
       retryingNotices = false;
+    }
+    if(automatic){
+      if(noticesOk) window.UI?.toast?.(`تأكد إرسال ${noticesOk} من إشعارات المحاضر المعلقة.`,"ok");
+      return;
     }
     openSyncQueueModal();
     window.UI?.toast?.(`تأكّد إرسال ${noticesOk} من ${noticeOps.length} إشعارًا بالبريد.`, noticesOk === noticeOps.length ? "ok" : "warn");
@@ -911,11 +937,15 @@ window.AT_SYNC = (() => {
       BRIDGE_CREDENTIAL_REJECTED: "لم يتم تأكيد هوية الحساب وصلاحياته",
       BRIDGE_MAIL_SEND_FAILED: "تعذّر إرسال البريد من خادم Apps Script",
       DRIVE_STORAGE_NOT_CONFIRMED: "لم يؤكد الجسر حفظ الملف في Drive",
-      MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
+    MAIL_UNCONFIRMED: "لم يؤكد الجسر إرسال البريد",
+      MAIL_REPORT_PDF_FAILED: "تعذر إنشاء ملف المحضر",
+            MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
     };
 
     const renderRow = q => `<tr>
-      <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div></td>
+      <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div>
+        ${q.payload?.reportId ? `<div>${q.payload.recipient?.kind==="representative"?"ممثل المديرية":"الجمعية"} · ${U.esc(q.payload.reportId)}</div>
+        <div class="small">تاريخ الإنشاء ${U.esc(q.createdAt?.replace("T"," ").slice(0,19)||"غير مسجل")}</div>`:""}</td>
       <td class="small">${U.esc(q.lastError === "BRIDGE_SESSION_REQUIRED" && q.kind === "FILE_UPLOAD" ? "تحقّق من جلسة Google وصلاحيات Drive. الملف لم يُرفع بعد" : mailErrors[q.lastError] || q.lastError || "—")}</td>
       <td>${Number(q.retries || 1)}</td>
       <td class="small">${U.esc((q.updatedAt || "").replace("T", " ").slice(0, 19))}
@@ -966,6 +996,7 @@ window.AT_SYNC = (() => {
     getDataSyncQueue,
     retrySyncQueue,
     retryEmailNotices,
+    resumeMinutes,
     replaceDemoModel,
     openSyncQueueModal
   };

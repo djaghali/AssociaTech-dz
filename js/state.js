@@ -476,6 +476,7 @@ window.AT_STATE = (() => {
       kind: op.kind || "GENERIC",
       targetId: op.targetId || "",
       label: op.label || op.id,
+      createdAt: idx >= 0 ? (q[idx].createdAt || q[idx].updatedAt) : new Date().toISOString(),
       retries: Number((idx >= 0 ? q[idx].retries : 0) || 0) + 1,
       lastError: op.lastError || "",
       updatedAt: new Date().toISOString(),
