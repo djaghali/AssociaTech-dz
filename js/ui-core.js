@@ -1,13 +1,14 @@
 /* ===================== مكونات واجهة المستخدم المشتركة، الثيم، والوصول ===================== */
 window.UI = (() => {
   const U = window.AT_UTILS;
+  const DEFAULT_THEME_KEY = "ATDZ_THEME_V2";
   let formResolve = null;
   let formFields = [];
   let lastFocusedEl = null;
   let focusTrapBound = false;
 
   function toast(msg, type = "info") {
-    const container = U.$("toastContainer");
+    const container = U?.$("toastContainer");
     if (!container) return;
     const el = document.createElement("div");
     el.className = `toast ${type}`;
@@ -21,7 +22,7 @@ window.UI = (() => {
   function applyTheme(theme) {
     const isDark = theme === "dark";
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
-    const btn = U.$("themeToggleBtn");
+    const btn = U?.$("themeToggleBtn");
     if (btn) {
       btn.setAttribute("aria-pressed", String(isDark));
       btn.title = isDark ? "التبديل إلى الوضع النهاري" : "التبديل إلى الوضع الليلي";
@@ -30,8 +31,9 @@ window.UI = (() => {
   }
 
   function initTheme() {
+    const themeKey = window.AT_CONFIG?.themeKey || DEFAULT_THEME_KEY;
     let saved = "";
-    try { saved = localStorage.getItem(window.AT_CONFIG.themeKey) || ""; } catch {}
+    try { saved = localStorage.getItem(themeKey) || ""; } catch {}
     if (!saved && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches) {
       saved = "dark";
     }
@@ -39,9 +41,10 @@ window.UI = (() => {
   }
 
   function toggleTheme() {
+    const themeKey = window.AT_CONFIG?.themeKey || DEFAULT_THEME_KEY;
     const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
     const next = current === "dark" ? "light" : "dark";
-    try { localStorage.setItem(window.AT_CONFIG.themeKey, next); } catch {}
+    try { localStorage.setItem(themeKey, next); } catch {}
     applyTheme(next);
     window.AT_STATE?.emit?.("theme:changed", next);
   }
@@ -58,11 +61,11 @@ window.UI = (() => {
     if (focusTrapBound) return;
     focusTrapBound = true;
     document.addEventListener("keydown", e => {
-      const modal = U.$("modal");
+      const modal = U?.$("modal");
       if (!modal || !modal.classList.contains("open")) return;
       if (e.key !== "Tab") return;
 
-      const box = U.$("modalBox");
+      const box = U?.$("modalBox");
       const focusables = getFocusableElements(box);
       if (!focusables.length) {
         e.preventDefault();
@@ -84,25 +87,34 @@ window.UI = (() => {
 
   function openModal(title, html, wide = false) {
     bindFocusTrap();
-    if (!U.$("modal").classList.contains("open")) {
+    const modal = U?.$("modal");
+    const box = U?.$("modalBox");
+    const titleEl = U?.$("modalTitle");
+    const bodyEl = U?.$("modalBody");
+    if (!modal || !box || !titleEl || !bodyEl) return;
+
+    if (!modal.classList.contains("open")) {
       lastFocusedEl = document.activeElement;
     }
-    U.$("modalTitle").textContent = title;
-    U.$("modalBody").innerHTML = html;
-    U.$("modalBox").className = "modal-content" + (wide ? " wide" : "");
-    const modal = U.$("modal");
+    titleEl.textContent = title;
+    bodyEl.innerHTML = html;
+    box.className = "modal-content" + (wide ? " wide" : "");
     modal.classList.add("open");
     modal.setAttribute("aria-hidden", "false");
 
     requestAnimationFrame(() => {
-      const focusables = getFocusableElements(U.$("modalBox"));
+      const focusables = getFocusableElements(box);
       if (focusables.length) focusables[0].focus();
     });
   }
 
   function closeModal() {
-    const modal = U.$("modal");
+    const modal = U?.$("modal");
     if (!modal) return;
+    for(const field of formFields || []){
+      const input=field.privateInput && U.$("f_"+field.id);
+      if(input)input.value="";
+    }
     modal.classList.remove("open");
     modal.setAttribute("aria-hidden", "true");
     if (formResolve) {
@@ -129,10 +141,11 @@ window.UI = (() => {
           return `<select class="form-input" id="f_${U.esc(f.id)}" ${f.required ? "required" : ""}>${(f.options || []).map(([v, l]) => `<option value="${U.esc(v)}" ${f.value === v ? "selected" : ""}>${U.esc(l)}</option>`).join("")}</select>`;
         }
         if (f.type === "checkbox") {
-          return `<label class="doc-check-item"><input type="checkbox" id="f_${U.esc(f.id)}" ${f.value ? "checked" : ""}><span>${U.esc(f.checkLabel || f.label)}</span></label>`;
+          return `<label class="doc-check-item"><input type="checkbox" ${f.disabled ? "disabled" : ""} id="f_${U.esc(f.id)}" ${f.value ? "checked" : ""}><span>${U.esc(f.checkLabel || f.label)}</span></label>`;
         }
+        const privacy=f.privateInput ? 'autocomplete="off"' : "";
         const fieldType = f.type || (/nin/i.test(f.id) ? "password" : "text");
-        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
+        return `<input class="form-input" id="f_${U.esc(f.id)}" type="${U.esc(fieldType)}" ${privacy} ${f.list ? `list="${U.esc(f.list)}"` : ""} ${f.accept ? `accept="${U.esc(f.accept)}"` : ""} ${f.capture ? `capture="${U.esc(f.capture)}"` : ""} ${f.minlength ? `minlength="${U.esc(f.minlength)}"` : ""} ${f.placeholder ? `placeholder="${U.esc(f.placeholder)}"` : ""} ${f.required ? "required" : ""} value="${U.esc(f.value || "")}">`;
       };
 
       const bodyHtml = `
@@ -152,6 +165,7 @@ window.UI = (() => {
         </form>
       `;
       openModal(o.title, bodyHtml, Boolean(o.wide));
+      o.onOpen?.(U.$("modalBody").querySelector("form"));
     });
   }
 
@@ -159,7 +173,7 @@ window.UI = (() => {
     e.preventDefault();
     const v = {};
     formFields.forEach(f => {
-      const el = U.$("f_" + f.id);
+      const el = U?.$("f_" + f.id);
       if (!el) return;
       if (f.type === "file") v[f.id] = el.files[0] || null;
       else if (f.type === "checkbox") v[f.id] = Boolean(el.checked);
@@ -172,7 +186,7 @@ window.UI = (() => {
   }
 
   async function askReason(title, desc, label = "التعليل الكتابي (إجباري)") {
-    const enforce = window.AT_PERMS.getSettings().enforceReasonRequired !== false;
+    const enforce = window.AT_PERMS?.getSettings ? (window.AT_PERMS.getSettings().enforceReasonRequired !== false) : true;
     const v = await formModal({
       title,
       desc,
@@ -183,7 +197,7 @@ window.UI = (() => {
   }
 
   const head = (t, d = "", actions = "") =>
-    `<div class="page-h"><div><h1>${U.esc(t)}</h1><p>${U.esc(d)}</p></div><div class="toolbar no-print">${actions}</div></div>`;
+    `<div class="page-h"><div><h1>${U.esc(t)}</h1>${d ? `<p>${U.esc(d)}</p>` : ""}</div><div class="toolbar no-print">${actions}</div></div>`;
 
   const table = (ths, rows, empty = "لا توجد بيانات.") =>
     rows.length
@@ -191,7 +205,7 @@ window.UI = (() => {
       : `<div class="empty">${U.esc(empty)}</div>`;
 
   function setRegion(id, html) {
-    const el = U.$(id);
+    const el = U?.$(id);
     if (!el) return false;
     el.innerHTML = html;
     return true;
@@ -215,8 +229,8 @@ window.UI = (() => {
   }
 
   const rk = id => {
-    window.App.render();
-    const e = U.$(id);
+    window.App?.render?.();
+    const e = U?.$(id);
     if (e) {
       e.focus();
       if (typeof e.setSelectionRange === "function") e.setSelectionRange(e.value.length, e.value.length);

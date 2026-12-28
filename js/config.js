@@ -1,20 +1,24 @@
 /* ===================== الإعدادات والثوابت الأساسية ===================== */
 window.AT_CONFIG = {
+  // Public demo identifier only; never put a private Google/Drive credential here.
+  demoBridgeKey: "ATDZ-PAGES-DEMO-V1",
+  staticBridgeUrl: "https://script.google.com/macros/s/AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK/exec",
   firebase: {
-    projectId: "associatech-web",
-    authDomain: "associatech-web.firebaseapp.com"
+    apiKey: "AIzaSyAOvA_cAHJmiML7rlhJCBOcLBisiFRtK9A",
+    projectId: "associatech-dz-djf",
+    authDomain: "associatech-dz-djf.firebaseapp.com",
+    databaseURL: "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/"
   },
-  bridgeUrl: "https://script.google.com/macros/s/AKfycbzS58QUlL4boVFNPj9B6np9FaaB9G6P7CCPW5_gX6xDlA-V2hJ18pmjdS1PV90Zo38/exec",
-  bridgeKey: "ATDZ-2026-SECRET",
-  centralEmail: "billallouaar81@gmail.com",
+  driveSyncUrl: "https://script.google.com/macros/s/AKfycbyFbMNaiQDbCSaRtghlB-6mIYcSHxMGorUpJgnGZUnT0DimN4pTjh1l7xyT-FRQmhcVCA/exec",
+  centralEmail: "djaghalifateh@gmail.com",
   testMailRouting: {
-    enabled: true,
-    central: "billallouaar81@gmail.com",
-    representative: "djaghalifateh@gmail.com",
+    enabled: false,
+    central: "djaghalifateh@gmail.com",
+    representative: "billallouaar81@gmail.com",
     association: "champdetirainmlila@gmail.com",
     members: "popip0001000@gmail.com"
   },
-  stateDoc: ["associatech_dz", "portal_state"],
+  statePath: "associatech_dz/portal_state",
   collections: {
     clubs: "associatech_dz_clubs",
     dossiers: "associatech_dz_dossiers",
@@ -27,12 +31,12 @@ window.AT_CONFIG = {
   branding: {
     appName: "AssociaTech-DZ",
     headerSubtitle: "البوابة الرقمية الموحدة للتسيير والرقابة",
-    loginTagline: "منصة تجريبية محلية لرقمنة وتسيير الجمعيات الرياضية — نسخة اختبار وبحث",
+    loginTagline: "تسيير الجمعيات الرياضية — نسخة تجريبية",
     footerText: "البوابة الرقمية الموحدة AssociaTech-DZ — إدارة الجمعيات الرياضية"
   },
   schemaVersion: 2,
-  localKey: "associatech_dz_v20_modular",
-  sessionKey: "associatech_session_v20",
+  localKey: "associatech_dz_v20_modular_djf",
+  sessionKey: "associatech_session_v20_djf",
   deviceKey: "associatech_device_id",
   themeKey: "associatech_theme"
 };
@@ -44,7 +48,9 @@ window.AT_CONST = {
     "MJS-ADMIN": { label: "الإدارة المركزية لوزارة الرياضة", scope: "NATIONAL", readOnly: false },
     "DJS-DIRECTOR": { label: "مدير الشباب والرياضة", scope: "WILAYA", readOnly: false },
     "DJS-BUREAU": { label: "مكتب الجمعيات", scope: "WILAYA", readOnly: false },
-    "INSPECTION": { label: "المفتشية", scope: "WILAYA", readOnly: false }
+    "INSPECTION": { label: "المفتشية", scope: "WILAYA", readOnly: false },
+    "CLUB": { label: "الجمعية الرياضية", scope: "CLUB", readOnly: false },
+    "REP": { label: "ممثل المديرية", scope: "WILAYA", readOnly: false }
   },
   ENTITY_TYPES: {
     DIRECTORATE: { label: "مدير الشباب والرياضة", role: "DJS-DIRECTOR", prefix: "DIR" },
@@ -79,13 +85,10 @@ window.AT_CONST = {
   },
   NON_VOTING_TITLES: ["مدرب", "طبيب", "ممثل الأنصار", "مدير فني", "حاضر دون تصويت"],
   FILE_CATS: ["طلب جمعية عامة", "محضر", "ملف ترشح", "طعن", "وثيقة إدارية", "صورة", "أخرى"],
-  MANDATORY_SIX_DOCS: [
-    { key: "authorization", label: "1. ترخيص انعقاد الجمعية العامة" },
-    { key: "financialReport", label: "2. التقرير المالي لمحافظ الحسابات" },
-    { key: "moralReport", label: "3. التقرير الأدبي" },
-    { key: "subscriptionReceipt", label: "4. وصل تسديد الاشتراكات" },
-    { key: "announcement", label: "5. الإعلان الرسمي للجمعية العامة" },
-    { key: "invitationsReceipt", label: "6. الاستدعاءات ومحضر استلامها" }
+  INSPECTION_ATTACHMENTS: [
+    "الترخيص بعقد الجمعية", "التقرير المالي", "التقرير الأدبي",
+    "تقرير محافظ الحسابات (الموازنة)", "وصل تسديد الاشتراكات",
+    "الإعلان والاستدعاء", "محضر استلام الاستدعاءات"
   ],
   MANDATORY_AGENDA_DEFAULTS: {
     AGO: ["المصادقة على التقرير الأدبي", "المصادقة على التقرير المالي لمحافظ الحسابات", "الميزانية التقديرية والبرنامج السنوي", "تحديد مبلغ الاشتراك السنوي"],
@@ -93,6 +96,7 @@ window.AT_CONST = {
     AGE: ["حصيلة العهدة المنتهية (التقرير الأدبي والمالي)", "تنصيب لجنة الترشيحات والطعون", "انتخاب رئيس وأعضاء المكتب التنفيذي للعهدة الجديدة"]
   },
   SENSITIVE_ACTIONS: [
+    "اعتماد محضر تصحيحي",
     "شطب عضو",
     "حذف جمعية",
     "رفض ترشح",

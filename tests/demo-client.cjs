@@ -23,7 +23,7 @@ vm.runInContext(fs.readFileSync('js/email-bridge.js','utf8'),ctx);
   window.currentUser={role:'ADMIN-ALL',username:'admin',wilaya:'04'};
   assert.equal((await M.sendMail('x','y',target)).error,'MAIL_DISABLED');
   window.currentUser=user;mode='registered';
-  assert.equal((await M.sendMail('x','y',target)).error,'BRIDGE_SESSION_REQUIRED');assert.equal(prompts,1);assert.equal(queued.length,1);
+  assert.equal((await M.sendMail('x','y',target)).error,'BRIDGE_SESSION_REQUIRED');assert.equal(prompts,0);assert.equal(queued.length,1);
   window.AT_CONST={NATIONAL_ROLES:['ADMIN-ALL','MJS-MINISTER','MJS-ADMIN']};
   window.state={files:[
     {id:'inspection-to-bureau',fromUser:'ins-user',fromEntityId:'inspection-04',fromRole:'INSPECTION',toKey:'ent:bureau-04',wilaya:'04'},

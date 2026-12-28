@@ -1,5 +1,10 @@
 /* ===================== محرك الصلاحيات والإعدادات القابل للتخصيص ===================== */
 window.AT_PERMS = (() => {
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+
   const PERMISSION_CATALOG = [
     { key: "assoc.create", group: "الجمعيات", label: "إنشاء حساب جمعية وتوليد الرمز" },
     { key: "assoc.status", group: "الجمعيات", label: "تغيير حالة الجمعية (تعليل إجباري)" },
@@ -26,9 +31,9 @@ window.AT_PERMS = (() => {
     { key: "appeal.register", group: "الترشحات والطعون", label: "تسجيل طعن وإحالته لمدير الشباب والرياضة" },
     { key: "appeal.decide", group: "الترشحات والطعون", label: "البت الحصري في الطعون (تعليل إجباري)" },
 
-    { key: "pv.accredit", group: "المفتشية والأرشيف", label: "تدقيق الوثائق الست والاعتماد النهائي للمحضر" },
-    { key: "archive.view", group: "المفتشية والأرشيف", label: "الاطلاع على الأرشيف الدائم وطباعة المحاضر" },
+    { key: "pv.accredit", group: "المفتشية والأرشيف", label: "تدقيق المحاضر واعتمادها" },
     { key: "archive.admin_file.view", group: "المفتشية والأرشيف", label: "الاطلاع على الملف الاداري للجمعيات" },
+    { key: "archive.view", group: "المفتشية والأرشيف", label: "الاطلاع على الأرشيف الدائم وطباعة المحاضر" },
 
     { key: "files.upload", group: "الملفات والبريد", label: "رفع ملف وإرساله عبر البريد" },
     { key: "files.sync_inbox", group: "الملفات والبريد", label: "مزامنة البريد الوارد ([CAND]/[APPEAL])" },
@@ -66,13 +71,13 @@ window.AT_PERMS = (() => {
 
     "cand.submit": ["ADMIN-ALL", "DJS-BUREAU"],
     "cand.decide": ["ADMIN-ALL", "DJS-BUREAU"],
-    "cand.refer_appeal": ["ADMIN-ALL", "DJS-BUREAU"],
-    "appeal.register": ["ADMIN-ALL", "DJS-BUREAU"],
+    "cand.refer_appeal": ["ADMIN-ALL", "DJS-BUREAU", "CLUB"],
+    "appeal.register": ["ADMIN-ALL", "DJS-BUREAU", "CLUB"],
     "appeal.decide": ["ADMIN-ALL", "DJS-DIRECTOR"],
 
     "pv.accredit": ["ADMIN-ALL", "INSPECTION"],
-    "archive.view": ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"],
     "archive.admin_file.view": ["ADMIN-ALL", "DJS-BUREAU", "INSPECTION"],
+    "archive.view": ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"],
 
     "files.upload": ["ADMIN-ALL", "MJS-ADMIN", "DJS-BUREAU"],
     "files.sync_inbox": ["ADMIN-ALL", "MJS-ADMIN", "DJS-BUREAU"],
@@ -91,23 +96,44 @@ window.AT_PERMS = (() => {
   const DEFAULT_SETTINGS = {
     mailMode: "central",           // central | perEntity
     syncMode: "realtime",          // realtime | session
+    executiveVotePolicy: { AGO: { defaultAllowed: false, allowTitles: [], denyTitles: [] }, AGEx: { defaultAllowed: false, allowTitles: [], denyTitles: [] } },
+    allowProxies: false,
+    proxyLimit: 1,
+    proxyVoteTypes: [],
+    allowExecutiveProxyVote: false,
+    allowUnpaidAttendance: true,
     quorumNumerator: 2,
     quorumDenominator: 3,
     minVisaLength: 3,
     maxFileKB: 700,
     enforceReasonRequired: true,
     enforceAgeAppealLock: true,
-    enforceSixDocsLock: true,
     enableExtendedWilayas: true,
-    bridgeUrl: window.AT_CONFIG.bridgeUrl,
-    bridgeKey: window.AT_CONFIG.bridgeKey,
-    centralEmail: window.AT_CONFIG.centralEmail,
-    firebaseProjectId: window.AT_CONFIG.firebase.projectId,
-    firebaseAuthDomain: window.AT_CONFIG.firebase.authDomain
+    driveSyncUrl: window.AT_CONFIG?.driveSyncUrl || "",
+    centralEmail: window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL,
+    firebaseProjectId: window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID,
+    firebaseAuthDomain: window.AT_CONFIG?.firebase?.authDomain || DEFAULT_FB_AUTH_DOMAIN,
+    firebaseDatabaseURL: window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL
   };
 
-  function getSettings() {
-    return { ...DEFAULT_SETTINGS, ...(window.state?.settings || {}) };
+  function withoutBridgeSecrets(saved = {}) {
+    const copy = { ...saved };
+    delete copy.bridgeUrl;
+    delete copy.bridgeKey;
+    return copy;
+  }
+
+  function getSettings(saved = window.state?.settings || {}) {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      ...withoutBridgeSecrets(saved),
+      centralEmail: saved.centralEmail || DEFAULT_SETTINGS.centralEmail,
+      firebaseProjectId: DEFAULT_SETTINGS.firebaseProjectId,
+      firebaseAuthDomain: DEFAULT_SETTINGS.firebaseAuthDomain,
+      firebaseDatabaseURL: DEFAULT_SETTINGS.firebaseDatabaseURL
+    };
+    if(!settings.driveSyncUrl)settings.driveSyncUrl=DEFAULT_SETTINGS.driveSyncUrl;
+    return settings;
   }
 
   function getPermissionsMatrix() {
@@ -126,7 +152,7 @@ window.AT_PERMS = (() => {
   function hasPerm(permKey, roleOverride) {
     const r = roleOverride || window.App?.role?.() || "";
     if (!r) return false;
-    const roleMeta = window.AT_CONST.ROLES[r];
+    const roleMeta = window.AT_CONST?.ROLES?.[r];
     // الوزير صلاحيته رقابية بحتة للقراءة فقط — حماية بنيوية
     if (roleMeta?.readOnly && !permKey.endsWith(".view") && permKey !== "logs.sensitive" && !(r === "MJS-MINISTER" && permKey === "notices.send")) {
       return false;
@@ -148,6 +174,7 @@ window.AT_PERMS = (() => {
     DEFAULT_PERMISSIONS,
     DEFAULT_SETTINGS,
     getSettings,
+    withoutBridgeSecrets,
     getPermissionsMatrix,
     hasPerm,
     cloneDefaults

@@ -3,6 +3,11 @@ window.state = null;
 window.currentUser = null;
 
 window.AT_UTILS = (() => {
+  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
+  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
+  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_DEVICE_KEY = "ATDZ_DEVICE_ID_V2";
+
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const maskNin = value => {
@@ -15,46 +20,33 @@ window.AT_UTILS = (() => {
   const wCode = raw => { const m = String(raw || "").match(/^(\d{2})/); return m ? m[1] : String(raw || "").trim(); };
 
   function getWilayasList() {
-    const ext = window.AT_PERMS.getSettings().enableExtendedWilayas !== false;
-    return ext
-      ? [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED]
-      : [...window.AT_CONST.DZ_WILAYAS_58];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const ext = window.AT_PERMS?.getSettings ? window.AT_PERMS.getSettings().enableExtendedWilayas !== false : true;
+    return ext ? [...w58, ...wExt] : [...w58];
   }
 
   const wName = c => {
     const padded = String(c || "").padStart(2, "0");
-    const all = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const all = [...w58, ...wExt];
     return all.find(w => w.startsWith(padded)) || c || "—";
   };
 
   const roleLabel = (role, wilaya) => {
-    const base = window.AT_CONST.ROLES[role]?.label || role || "";
+    const base = window.AT_CONST?.ROLES?.[role]?.label || role || "";
     return ["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"].includes(role) && wilaya && wilaya !== "00"
       ? `${base} لولاية ${wName(wilaya)}`
       : base;
   };
-  const entityLabel = (type, wilaya) => roleLabel(window.AT_CONST.ENTITY_TYPES[type]?.role, wilaya)
-    || window.AT_CONST.ENTITY_TYPES[type]?.label
+  const entityLabel = (type, wilaya) => roleLabel(window.AT_CONST?.ENTITY_TYPES?.[type]?.role, wilaya)
+    || window.AT_CONST?.ENTITY_TYPES?.[type]?.label
     || type
     || "";
 
   const today = () => new Date().toISOString().slice(0, 10);
   const nowStr = () => new Date().toLocaleString("fr-DZ");
-  const formatArabicDate = raw => {
-    const str = String(raw || "").trim();
-    if (!str || str === "—") return "—";
-    let y, m, d;
-    let mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-    let mDmy = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (mIso) { y = Number(mIso[1]); m = Number(mIso[2]); d = Number(mIso[3]); }
-    else if (mDmy) { d = Number(mDmy[1]); m = Number(mDmy[2]); y = Number(mDmy[3]); }
-    else return str;
-    const dt = new Date(y, m - 1, d);
-    if (Number.isNaN(dt.getTime())) return str;
-    const days = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
-    const months = ["يناير", "فبراير", "مارس", "أبريل", "ماي", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
-    return `${days[dt.getDay()]} ${d} ${months[m - 1] || m} ${y}`;
-  };
   const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b || 0) / 1024)) + " KB";
   const badge = (txt, cls) => `<span class="badge b-${cls}">${esc(txt)}</span>`;
   const gaType = t => t === "AGE" ? "انتخابية (AGE)" : t === "AGEx" ? "استثنائية (AGEx)" : "عادية (AGO)";
@@ -72,32 +64,153 @@ window.AT_UTILS = (() => {
   const assocStatus = s => s === "متوقفة" ? ["متوقفة", "warn"] : s === "معاقبة" ? ["معاقبة", "danger"] : ["نشطة", "ok"];
 
   function getDeviceId() {
-    let id = localStorage.getItem(window.AT_CONFIG.deviceKey);
+    const key = window.AT_CONFIG?.deviceKey || DEFAULT_DEVICE_KEY;
+    let id = "";
+    try { id = localStorage.getItem(key) || ""; } catch {}
     if (!id) {
       id = uid("DEV");
-      try { localStorage.setItem(window.AT_CONFIG.deviceKey, id); } catch {}
+      try { localStorage.setItem(key, id); } catch {}
     }
     return id;
   }
 
-  function generateAutoVisa(wilaya, accreditation, dateStr) {
-    const w = String(wilaya || "00").padStart(2, "0");
-    const year = String(dateStr || today()).slice(0, 4) || new Date().getFullYear();
-    const accMatch = String(accreditation || "").match(/(\d+)\s*$/);
-    const accNum = accMatch ? Number(accMatch[1]) : 0;
-    const baseNum = accNum > 0
-      ? accNum
-      : ((window.state?.archive || []).filter(a => a.wilaya === w).length + (window.state?.results || []).filter(r => r.wilaya === w && r.accredited).length + 1);
-    let candidate = `INS-${w}-${year}-${baseNum}`;
-    const used = new Set([
-      ...(window.state?.results || []).map(r => r.inspectionVisa),
-      ...(window.state?.archive || []).map(a => a.inspectionVisa)
-    ].filter(Boolean));
-    let suffix = 2;
-    while (used.has(candidate)) {
-      candidate = `INS-${w}-${year}-${baseNum}-${suffix++}`;
+// Minutes formatting shared with the PDF renderer. Only the public report fields are used.
+function periodText(r) {
+  const year = String(r.fiscalYear || String(r.heldAt || r.submittedAt || "").slice(0,4));
+  const label = r.fiscalPeriod==="H1" ? "للسداسي الأول" : r.fiscalPeriod==="H2" ? "للسداسي الثاني" : "";
+  return (label ? label + " " : "") + "لسنة " + year;
+}
+function feeItem(title) {
+  return /(?:مبلغ|قيمة|تحديد|تعديل|تثبيت|رفع|تخفيض|تسعيرة).{0,25}الاشتراك|^الاشتراك السنوي/u.test(String(title||""));
+}
+function feeValue(value) {
+  const amount = String(value ?? "").trim().replace(",",".");
+  return /^\d{1,9}(?:\.\d{1,2})?$/.test(amount) ? amount : "";
+}
+function sharedExclusion(r) {
+  const votes=Object.values(r.voteItems||{}).concat(Object.values(r.electionResults||{}));
+  const excluded=votes.filter(v=>v.executiveAllowed===false);
+  if(r.documentKind==="NO_QUORUM" || !Number(r.execPresentCount) || !excluded.length)return "";
+  const scope=excluded.length===votes.length ? "جميع البنود" : excluded.map(v=>"«"+v.title+"»").join("، ");
+  const cap=excluded[0].eligibleVoterCount;
+  return "استُثني " + r.execPresentCount + " من أعضاء المكتب التنفيذي الحاضرين المسددين من التصويت على " + scope +
+    (Number.isInteger(cap)&&excluded.every(v=>v.eligibleVoterCount===cap) ? "، وبلغ عدد المخوّلين بالتصويت " + cap : "") + ".";
+}
+function voteSentence(v,r) {
+  const y=Number(v.yes||0), n=Number(v.no||0), a=Number(v.abstain||0);
+  const cap=Number(v.eligibleVoterCount ?? y+n+a);
+  const unanimous=y>0 && n===0 && !a && y===cap;
+  const outcome=unanimous ? "تمت المصادقة بالإجماع" : y>n ? "تمت المصادقة بالأغلبية"
+    : n>y ? "رُفض المقترح بالأغلبية" : "لم تتحقق الأغلبية المطلوبة";
+  const amount=feeItem(v.title) && feeValue(v.proposedFee || r.subscriptionFee);
+  const subject = "«" + String(v.title||"").replace(/^المصادقة على\s+/u,"") + "»" + (amount ? " بمبلغ مقترح قدره " + amount + " دج" : "");
+  if (unanimous) return "تمت المصادقة بالإجماع على " + subject + " (موافقون " + y + ").";
+  return "بعد مناقشة " + subject + "، " + outcome + " (" + y + " نعم، " + n + " لا، " + a + " امتناع).";
+}
+function meetingDay(date) {
+  const value=String(date||"").slice(0,10);
+  const day=new Date(value+"T00:00:00Z");
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0,10)!==value) return String(date||"—");
+  const weekday=["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][day.getUTCDay()];
+  return weekday+" الموافق "+value.split("-").reverse().join("/");
+}
+function proxyBreakdown(r = {}) {
+  const proxies = Array.isArray(r.proxies) ? r.proxies : Object.values(r.proxies || {});
+  const activeProxies = proxies.filter(p => p && p.status === "ACTIVE");
+  const cancelledProxies = proxies.filter(p => p && p.status === "CANCELLED_PERSONAL");
+  const presentPaid = Number(r.presentCount ?? r.openingPresentCount) || 0;
+  const represented = r.representedCount != null ? Number(r.representedCount) || 0 : activeProxies.length;
+  const personal = Math.max(0, presentPaid - represented);
+  const cancelled = r.cancelledProxyCount != null ? Number(r.cancelledProxyCount) || 0 : cancelledProxies.length;
+  return { proxies, activeProxies, cancelledProxies, presentPaid, personal, represented, cancelled };
+}
+function memberAttendance(r) {
+  const members=Object.values(r.attendanceSheet||{}).filter(m=>m.category && m.category!=="NON_VOTING");
+  const paid=Number(r.totalVotingCount ?? members.filter(m=>m.paid===true).length);
+  const unpaid=members.filter(m=>m.paid===false).length;
+  const total=Number(r.totalMemberCount ?? (members.length && members.length===paid+unpaid ? members.length : 0));
+  const { presentPaid, personal, represented, cancelled } = proxyBreakdown(r);
+  const proxyDetail = (represented > 0 || cancelled > 0)
+    ? ` (منهم ${personal} حضورًا شخصيًا و${represented} بالوكالة${cancelled > 0 ? `، كما أُلغيت ${cancelled} وكالة لحضور الموكِّل شخصيًا` : ""})`
+    : "";
+  if (!total || total<paid || presentPaid>total) return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail}.`;
+  return `وذلك بحضور ${presentPaid} عضوًا مسددًا${proxyDetail} من أصل ${paid} مسددًا (${total} إجمالًا في الجمعية العامة` +
+    (total>paid ? `، منهم ${total-paid} غير مسددين لا يُحتسبون في النصاب).` : "، جميعهم مسددون للاشتراك السنوي).");
+}
+function quorumSentence(r) {
+  const present=Number(r.presentCount ?? r.openingPresentCount) || 0;
+  const paid=Number(r.totalVotingCount ?? Object.values(r.attendanceSheet||{}).filter(m=>m.paid && m.category!=="NON_VOTING").length);
+  const ratio=paid || r.totalVotingCount===0 ? " ("+present+" من أصل "+paid+" عضوًا مسددًا)" : "";
+  if(r.documentKind==="NO_QUORUM" || r.quorumMet===false)
+    return "لم يكتمل النصاب"+ratio+(r.quorumRequired ? "، إذ يتطلب انعقاد الجلسة حضور "+r.quorumRequired+" أعضاء على الأقل." : ".");
+  const by=String(r.openedBy||"").trim();
+  const legacy=String(r.openingNote||"").trim();
+  const phrase=by ? "افتُتحت الجلسة من طرف "+by+"." : (/^افت[ُ]?تحت/.test(legacy)?legacy:"افتُتحت الجلسة.");
+  return "وعند اكتمال النصاب"+ratio+"، "+phrase;
+}
+function eligibleGuest(m,d) {
+  if (m.category!=="NON_VOTING") return true;
+  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^عضو\//.test(m.name)) return true;
+  return !!(m.name && m.nin && m.nin!=="—" && m.position && m.position!=="عضو جمعية عامة" &&
+    m.position!=="حاضر دون تصويت" && m.proofFileId &&
+    Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
+}
+function canAttend(m,d,settings) {
+  if (m.category==="NON_VOTING") return eligibleGuest(m,d);
+  return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
+}
+// End shared minutes formatting.
+
+  const algeriaDate = () => new Intl.DateTimeFormat("sv-SE", {
+    year:"numeric", month:"2-digit", day:"2-digit", timeZone:"Africa/Algiers"
+  }).format(new Date());
+
+  function nextSerial(kind, w, year) {
+    const rows = kind === "pv" ? [...(window.state?.results || []), ...(window.state?.archive || [])] : window.state?.dossiers || [];
+    let max = 0;
+    for (const row of rows) {
+      const parts = String(kind === "pv" ? row.inspectionVisa : row.assemblyNumber).split("/");
+      const number = kind === "pv"
+        ? (parts.length === 4 && parts[0] === "INS" && parts[1] === w && parts[2] === year
+          ? parts[3] : parts.slice(1).join("/") === [year,w,"INS"].join("/") && parts[0])
+        : (parts[0] === "AG" && parts[1] === w && parts[3] === year && parts[4]);
+      if (/^\d{1,9}$/.test(number)) max = Math.max(max, Number(number));
     }
-    return candidate;
+    return max + 1;
+  }
+  function generateAutoVisa(wilaya, accreditation, dateStr) {
+    const w = String(wilaya || "00").padStart(2,"0"), year = (dateStr || algeriaDate()).slice(0,4);
+    return ["INS",w,year,String(nextSerial("pv",w,year)).padStart(4,"0")].join("/");
+  }
+
+  // Independent counters, outside the existing snapshots. One reservation per request/report.
+  async function reserveNumber(kind, row, club, date = algeriaDate()) {
+    const w = String(row.wilaya).padStart(2,"0"), year = date.slice(0,4);
+    const min = nextSerial(kind,w,year);
+    const fb = window.FB;
+    let serial = min;
+    if (fb?.runTransaction) {
+      const key = "R_" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(row.id))),
+        b=>b.toString(16).padStart(2,"0")).join("");
+      const ref = fb.ref(fb.db, ["associatech_dz/serials",kind,w,year].join("/"));
+      const reservation = fb.runTransaction(ref, data => {
+        const counter = data || {};
+        if (counter[key]) return counter;
+        const next = Math.max(Number(counter.last || 0)+1,min);
+        return {...counter,last:next,[key]:next};
+      }, {applyLocally:false});
+      let timer;
+      try {
+        const result = await Promise.race([reservation, new Promise((_,reject)=>{
+          timer=setTimeout(()=>reject(Error("SERIAL_TIMEOUT")),12000);
+        })]);
+        serial = result.snapshot.val()?.[key];
+        if (!result.committed || !Number.isSafeInteger(serial) || serial < 1) throw Error("SERIAL_UNAVAILABLE");
+      } finally { clearTimeout(timer); }
+    }
+    const n = String(serial).padStart(kind === "pv" ? 4 : 3,"0");
+    const acc = String(club?.accreditation || "").match(/(\d+)\s*$/)?.[1] || row.assocId;
+    return kind === "pv" ? ["INS",w,year,n].join("/") : ["AG",w,String(acc).padStart(4,"0"),year,n].join("/");
   }
 
   function buildPvQrText(r) {
@@ -106,7 +219,7 @@ window.AT_UTILS = (() => {
     const heldDate = r.heldAt || r.submittedAt || "—";
     const visaDate = r.visaDate || r.accreditedAt || "—";
     return [
-      `AssociaTech-DZ`,
+      "AssociaTech-DZ",
       `الجمعية: ${r.assocName || "—"}`,
       `الولاية: ${wilayaLabel}`,
       `نوع الجمعية: ${typeLabel}`,
@@ -115,6 +228,17 @@ window.AT_UTILS = (() => {
       `تاريخ التأشير: ${visaDate}`,
       `جهة اعتماد المحضر: ${roleLabel("INSPECTION", r.wilaya)}`
     ].join("\n");
+  }
+
+  function pvQrDataUrl(r) {
+    if (!r?.inspectionVisa || typeof window.qrcode !== "function") return "";
+    try {
+      window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs["UTF-8"];
+      const qr = window.qrcode(0, "M");
+      qr.addData(buildPvQrText(r), "Byte");
+      qr.make();
+      return qr.createDataURL(4, 16);
+    } catch (error) { return ""; }
   }
 
   function renderQrHtml(r) {
@@ -126,26 +250,31 @@ window.AT_UTILS = (() => {
         const qr = window.qrcode(0, "M");
         qr.addData(text, "Byte");
         qr.make();
-        const svgTag = qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
-        return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span>${esc(r.inspectionVisa)}</span></div>`;
+        const svgTag = qr.createSvgTag({ cellSize: 3, margin: 12, scalable: true });
+        return `<div class="pv-qr-box" title="${esc(text)}">${svgTag}<span dir="ltr">${esc(r.inspectionVisa)}</span></div>`;
       }
     } catch (e) {
       console.warn("QR fallback:", e);
     }
-    return `<div class="pv-qr-box" title="${esc(text)}"><div style="padding:18px 8px;border:2px dashed var(--primary);font-size:11px;font-weight:700">QR<br>${esc(r.inspectionVisa)}</div><span>${esc(r.inspectionVisa)}</span></div>`;
+    const archived = /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+=*$/.test(r.qrImage || "");
+    return `<div class="pv-qr-box" title="${esc(text)}">${archived ? `<img src="${r.qrImage}" alt="QR">`:"تعذر عرض الرمز"}<span dir="ltr">${esc(r.inspectionVisa)}</span></div>`;
   }
 
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
-    today, nowStr, formatArabicDate, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
-    getDeviceId, generateAutoVisa, buildPvQrText, renderQrHtml
+    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, proxyBreakdown, memberAttendance, quorumSentence, eligibleGuest, canAttend,
+    today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
+    getDeviceId, generateAutoVisa, reserveNumber, algeriaDate, buildPvQrText, renderQrHtml, pvQrDataUrl,
+    DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
   };
 })();
 
 window.AT_STATE = (() => {
   const U = window.AT_UTILS;
-  const SCHEMA_VERSION = Number(window.AT_CONFIG.schemaVersion || 2);
+  const SCHEMA_VERSION = Number(window.AT_CONFIG?.schemaVersion || 2);
+  const LOCAL_KEY = window.AT_CONFIG?.localKey || "ATDZ_STATE_RTDB_V2";
   const listeners = new Map();
+  let saveQueue = Promise.resolve();
 
   /* ------------ Pub/Sub Store ------------ */
   function subscribe(topic, fn) {
@@ -183,18 +312,31 @@ window.AT_STATE = (() => {
       dossiers: [],
       wilayas: [],
       files: false,
+      deletedFiles: [],
       archive: false,
+      archiveIds: [],
+      correctionIds: [],
       audit: false,
       governance: false,
       count: 0
     };
   }
 
+  // Older demo seeds used booleans instead of the ID arrays in the dirty queue.
+  function normalizeDirty(raw) {
+    const d = { ...emptyDirty(), ...(raw && typeof raw === "object" ? raw : {}) };
+    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas", "deletedFiles", "archiveIds", "correctionIds"]) {
+      const list = Array.isArray(d[key]) ? d[key] : (d[key] && typeof d[key] === "object" ? Object.values(d[key]) : []);
+      d[key] = [...new Set(list.filter(id => typeof id === "string" && id))];
+    }
+    d.count = Math.max(0, Number(d.count) || 0);
+    return d;
+  }
+
   /* ------------ الترحيل الآمن بين إصدارات البيانات ------------ */
   function migrate(s) {
     const ver = Number(s.meta?.schemaVersion || 1);
     if (ver < 2) {
-      // فصل المرفقات الثقيلة: إزالة dataBase64 عن الملفات المرفوعة مسبقاً إلى Drive
       if (Array.isArray(s.files)) {
         s.files = s.files.map(f => {
           if (!f) return f;
@@ -222,16 +364,26 @@ window.AT_STATE = (() => {
     Object.keys(base).forEach(k => {
       if (s[k] === undefined || (Array.isArray(base[k]) && !Array.isArray(s[k]))) s[k] = base[k];
     });
-    s.settings = { ...window.AT_PERMS.DEFAULT_SETTINGS, ...(s.settings || {}) };
-    s.permissions = { ...window.AT_PERMS.cloneDefaults(), ...(s.permissions || {}) };
+    const defSettings = window.AT_PERMS?.DEFAULT_SETTINGS || base.settings || {};
+    const defPerms = window.AT_PERMS?.cloneDefaults ? window.AT_PERMS.cloneDefaults() : (base.permissions || {});
+    s.settings = {
+      ...defSettings,
+      ...(s.settings || {}),
+      firebaseProjectId: s.settings?.firebaseProjectId || U.DEFAULT_FB_PROJECT_ID,
+      firebaseAuthDomain: s.settings?.firebaseAuthDomain || U.DEFAULT_FB_AUTH_DOMAIN,
+      firebaseDatabaseURL: s.settings?.firebaseDatabaseURL || U.DEFAULT_FB_DB_URL
+    };
+    s.settings = window.AT_PERMS.getSettings(s.settings);
+    s.permissions = { ...defPerms, ...(s.permissions || {}) };
     s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
-    s.sessionDirty = { ...emptyDirty(), ...(s.sessionDirty || {}) };
+    s.sessionDirty = normalizeDirty(s.sessionDirty);
     s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
 
     migrate(s);
 
-    // ضمان وجود مفتشية مستقلة لكل ولاية
-    const allW = [...window.AT_CONST.DZ_WILAYAS_58, ...window.AT_CONST.DZ_WILAYAS_EXTENDED];
+    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
+    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
+    const allW = [...w58, ...wExt];
     allW.forEach(label => {
       const code = label.slice(0, 2);
       const name = label.slice(3);
@@ -249,14 +401,69 @@ window.AT_STATE = (() => {
 
   function loadLocal() {
     try {
-      const r = JSON.parse(localStorage.getItem(window.AT_CONFIG.localKey) || "null");
-      if (r && Array.isArray(r.associations)) return normalize(r);
+      // Keep the other project's database and queue intact, even on a full device.
+      const raw=localStorage.getItem(LOCAL_KEY);
+      const r=JSON.parse(raw || localStorage.getItem("associatech_dz_v20_modular") || "null");
+      const project=window.AT_CONFIG.firebase.projectId;
+      if (r && Array.isArray(r.associations) && r.meta?.projectId===project &&
+          r.settings?.firebaseProjectId===project &&
+          !r.pendingQueue?.some?.(op=>op.kind==="FIRESTORE_BATCH")) return normalize(r);
     } catch {}
-    return normalize(window.AT_SEED.build());
+    const initial=normalize(window.AT_SEED.build());
+    initial.meta.fallbackSeed=true;
+    return initial;
+  }
+
+  function clearLocalBackups(keepKey = "") {
+    try {
+      const prefixes = [`${LOCAL_KEY}_backup_`, `${LOCAL_KEY}_demo_backup_`];
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k !== keepKey && prefixes.some(p => k.startsWith(p))) toRemove.push(k);
+      }
+      toRemove.forEach(k => { try { localStorage.removeItem(k); } catch {} });
+    } catch {}
+  }
+
+  function serializeStateForLocal(stateObj) {
+    const src = stateObj || window.state;
+    const settings = window.AT_PERMS?.withoutBridgeSecrets ? window.AT_PERMS.withoutBridgeSecrets(src?.settings) : src?.settings;
+    return JSON.stringify({ ...src, settings }, function(k, v) { return k === "name" && this.labelBox ? "عضو" : v; });
+  }
+
+  function saveLocalBackup(stateObj, prefix = "backup") {
+    const key = `${LOCAL_KEY}_${prefix}_${Date.now()}`;
+    let json = "";
+    try { json = serializeStateForLocal(stateObj); } catch { return { ok: false, key: "" }; }
+    clearLocalBackups();
+    try {
+      localStorage.setItem(key, json);
+      return { ok: true, key };
+    } catch {
+      if (prefix === "backup") {
+        let prevLocal = null;
+        try { prevLocal = localStorage.getItem(LOCAL_KEY); localStorage.removeItem(LOCAL_KEY); } catch {}
+        try {
+          localStorage.setItem(key, json);
+          return { ok: true, key };
+        } catch {
+          if (prevLocal !== null) { try { localStorage.setItem(LOCAL_KEY, prevLocal); } catch {} }
+        }
+      }
+      return { ok: false, key: "" };
+    }
   }
 
   function persistLocal() {
-    try { localStorage.setItem(window.AT_CONFIG.localKey, JSON.stringify(window.state)); } catch {}
+    let json = "";
+    try { json = serializeStateForLocal(window.state); } catch { return; }
+    try {
+      localStorage.setItem(LOCAL_KEY, json);
+    } catch {
+      clearLocalBackups();
+      try { localStorage.setItem(LOCAL_KEY, json); } catch {}
+    }
   }
 
   /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */
@@ -276,7 +483,8 @@ window.AT_STATE = (() => {
     };
     if (idx >= 0) q[idx] = nextItem;
     else q.unshift(nextItem);
-    window.state.pendingQueue = q.slice(0, 60);
+    let otherCount = 0;
+    window.state.pendingQueue = q.filter(item => item.kind === "EMAIL_NOTICE" || ++otherCount <= 60);
     persistLocal();
     emit("sync:queue", window.state.pendingQueue);
     window.AT_SYNC?.setCloud?.(Boolean(window.FB));
@@ -298,7 +506,8 @@ window.AT_STATE = (() => {
   }
 
   function markSessionDirty(opts = {}) {
-    const d = window.state.sessionDirty || emptyDirty();
+    if(window.state.meta)delete window.state.meta.fallbackSeed;
+    const d = normalizeDirty(window.state.sessionDirty);
     const nowIso = new Date().toISOString();
     if (opts.clubId) {
       if (!d.clubs.includes(opts.clubId)) d.clubs.push(opts.clubId);
@@ -316,9 +525,12 @@ window.AT_STATE = (() => {
     if (opts.dossierId && !d.dossiers.includes(opts.dossierId)) d.dossiers.push(opts.dossierId);
     if (opts.wilaya && !d.wilayas.includes(opts.wilaya)) d.wilayas.push(opts.wilaya);
     if (opts.files) d.files = true;
+    if (opts.deletedFileId && !d.deletedFiles.includes(opts.deletedFileId)) d.deletedFiles.push(opts.deletedFileId);
     if (opts.archive) d.archive = true;
+    if (opts.archiveId && !d.archiveIds.includes(opts.archiveId)) d.archiveIds.push(opts.archiveId);
+    if (opts.correctionId && !d.correctionIds.includes(opts.correctionId)) d.correctionIds.push(opts.correctionId);
     if (opts.audit) d.audit = true;
-    if (opts.governance || (!opts.clubId && !opts.clubs?.length && !opts.deletedClubId && !opts.dossierId && !opts.files && !opts.archive)) {
+    if (opts.governance || (!opts.clubId && !opts.clubs?.length && !opts.deletedClubId && !opts.dossierId && !opts.files && !opts.archive && !opts.archiveId && !opts.correctionId)) {
       d.governance = true;
     }
     d.count = Number(d.count || 0) + 1;
@@ -330,22 +542,27 @@ window.AT_STATE = (() => {
       ? { clubId: clubIdOrOpts, audit: true }
       : (clubIdOrOpts || { governance: true, audit: true });
 
-    markSessionDirty(opts);
-    persistLocal();
-    emit("state:changed", { source: "local", opts });
+    const runSave = async () => {
+      markSessionDirty(opts);
+      persistLocal();
+      emit("state:changed", { source: "local", opts });
 
-    const syncMode = window.AT_PERMS.getSettings().syncMode || "realtime";
-    if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
-      await window.AT_SYNC.flushSessionChanges(false);
-    } else if (window.AT_SYNC) {
-      window.AT_SYNC.setCloud(Boolean(window.FB));
-    }
+      const syncMode = window.AT_PERMS?.getSettings ? (window.AT_PERMS.getSettings().syncMode || "realtime") : "realtime";
+      if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
+        await window.AT_SYNC.flushSessionChanges(false);
+      } else if (window.AT_SYNC) {
+        window.AT_SYNC.setCloud(Boolean(window.FB));
+      }
+    };
+
+    saveQueue = saveQueue.then(runSave, runSave);
+    return saveQueue;
   }
 
   /* حساب النصاب القانوني: استثناء الحاضرين دون تصويت وحساب ⌈2/3⌉ من المصوتين المسددين */
   function calculateQuorum(dossierOrMembers) {
     const members = Array.isArray(dossierOrMembers) ? dossierOrMembers : (dossierOrMembers?.members || []);
-    const settings = window.AT_PERMS.getSettings();
+    const settings = window.AT_PERMS?.getSettings ? window.AT_PERMS.getSettings() : {};
     const num = Math.max(1, Number(settings.quorumNumerator || 2));
     const den = Math.max(1, Number(settings.quorumDenominator || 3));
 
@@ -354,8 +571,8 @@ window.AT_STATE = (() => {
     const paidVotingMembers = votingMembers.filter(m => m.paid);
     const unpaidVotingMembers = votingMembers.filter(m => !m.paid);
     const quorumRequired = dossierOrMembers && !Array.isArray(dossierOrMembers) && Number(dossierOrMembers.convocationRound || 1) >= 2
-      ? 0
-      : paidVotingMembers.length > 0 ? Math.ceil((paidVotingMembers.length * num) / den) : 0;
+      ? 1
+      : Math.max(1, Math.ceil((paidVotingMembers.length * num) / den));
 
     return {
       total: members.length,
@@ -364,13 +581,110 @@ window.AT_STATE = (() => {
       paidVotingCount: paidVotingMembers.length,
       unpaidVotingCount: unpaidVotingMembers.length,
       quorumRequired,
-      ratioLabel: Number(dossierOrMembers?.convocationRound || 1) >= 2 ? "الدعوة الثانية — دون حد أدنى للحضور" : `${num}/${den}`
+      ratioLabel: Number(dossierOrMembers?.convocationRound || 1) >= 2 ? "الدعوة الثانية — مصوّت مسدّد واحد على الأقل" : `${num}/${den}`
     };
+  }
+
+  // Per-type default and explicit title overrides. Quorum is deliberately independent.
+  function agendaPolicyKey(value) {
+    return String(value ?? "").normalize("NFKC").trim().replace(/^\[إلزامي\]\s*/u, "").replace(/\s+/gu, " ").trim();
+  }
+
+  function executiveVoteAllowed(type, title, settings = window.AT_PERMS?.getSettings?.() || {}) {
+    if (!["AGO", "AGEx"].includes(type)) return true;
+    const entry = settings.executiveVotePolicy?.[type] || {};
+    const key = agendaPolicyKey(title);
+    const keys = values => Object.values(values || {}).map(agendaPolicyKey).filter(Boolean);
+    // Denial wins on malformed/contradictory imported or legacy settings.
+    if (key && keys(entry.denyTitles).includes(key)) return false;
+    if (key && keys(entry.allowTitles).includes(key)) return true;
+    return entry.defaultAllowed === true;
+  }
+
+  function eligibleAgendaVoters(attendance, type, title, settings) {
+    const allowExecutive = executiveVoteAllowed(type, title, settings);
+    return attendance.filter(m => m.signed === true && m.paid === true && m.category !== "NON_VOTING" &&
+      (allowExecutive || m.category !== "EXECUTIVE")).length;
+  }
+
+  // Shared ballot rules (mirrored verbatim in the Apps Script bridge).
+  function candidateGroup(c) {
+    if (["PRESIDENT","EXECUTIVE"].includes(c.candidateGroup)) return c.candidateGroup;
+    const p = String(c.position || "").trim();
+    if (["رئيس الجمعية","رئيس","رئاسة الجمعية"].includes(p)) return "PRESIDENT";
+    if (["عضو المكتب التنفيذي","المكتب التنفيذي","عضو تنفيذي","نائب الرئيس","الأمين العام","أمين المال","نائب الأمين العام"].includes(p)) return "EXECUTIVE";
+    return "";
+  }
+  function auditorNames(value) {
+    const input = typeof value === "string" ? value.split(/\r?\n/) : Object.values(value || {});
+    return [...new Set(input.map(x => String(x || "").normalize("NFKC").trim().replace(/\s+/gu," ")).filter(Boolean))];
+  }
+  function ballotPlan(d, candidates, allowExecutive) {
+    const agenda = Object.values(d.agenda || {}).map(String);
+    const auditorTitle = "انتخاب محافظ الحسابات";
+    const isAuditor = x => /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(x);
+    const isElection = x => /انتخاب.*(?:رئيس|رئاسة|المكتب التنفيذي)/u.test(x);
+    const names = auditorNames(d.auditorCandidates);
+    const items = [];
+    const add = (title,kind,options=[],seats=1) => items.push({id:"A-"+(items.length+1),title,kind,executiveAllowed:allowExecutive(d.type,title),candidates:options,seats});
+    let auditorAdded=false;
+    for (const title of agenda) {
+      if (d.type==="AGE" && isElection(title)) continue;
+      if (isAuditor(title)) {
+        if (!auditorAdded) {
+          if(names.length<3||names.length>100||names.some(n=>n.length>180))throw Error("REP_AUDITOR_CANDIDATES_REQUIRED");
+          add(title,"AUDITOR",names.map((name,i)=>({id:"AUD-"+(i+1),name})));auditorAdded=true;
+        }
+      } else add(title,"YES_NO_ABSTAIN");
+    }
+    if(names.length && !auditorAdded) {
+      if(names.length<3||names.length>100||names.some(n=>n.length>180))throw Error("REP_AUDITOR_CANDIDATES_REQUIRED");
+      add(auditorTitle,"AUDITOR",names.map((name,i)=>({id:"AUD-"+(i+1),name})));
+    }
+    if(d.type==="AGE"){
+      const seats=Number(d.executiveSeats);
+      if(!Number.isInteger(seats)||seats<1||seats>100)throw Error("REP_EXECUTIVE_SEATS_REQUIRED");
+      const approved=Object.values(candidates||{}).filter(c=>c&&c.status==="APPROVED"&&c.dossierId===d.id);
+      const options=group=>approved.filter(c=>candidateGroup(c)===group).map(c=>({id:String(c.id),name:String(c.name||"")}));
+      const presidents=options("PRESIDENT"), executives=options("EXECUTIVE");
+      if(!presidents.length||executives.length<seats||
+          [...presidents,...executives].some(c=>!/^[A-Za-z0-9_-]{1,180}$/.test(c.id)||!c.name)||
+          new Set([...presidents,...executives].map(c=>c.id)).size!==presidents.length+executives.length)throw Error("REP_ELECTION_CANDIDATES_REQUIRED");
+      add("انتخاب رئيس الجمعية","PRESIDENT",presidents);
+      add("انتخاب أعضاء المكتب التنفيذي","EXECUTIVE",executives,seats);
+    }
+    return items;
+  }
+  // Each runoff is limited to the tied/remaining candidates and remaining seats.
+  function evaluateBallot(item, rounds, cap) {
+    let pool=item.candidates.slice(), remaining=item.seats, elected=[], history=[];
+    const validInt=x=>Number.isInteger(x)&&x>=0;
+    if (!Array.isArray(rounds)||rounds.length<1||rounds.length>20) throw Error("REP_BALLOT_INVALID");
+    for(const [index,r] of rounds.entries()){
+      if(!remaining||!pool.length||!r||!validInt(r.ballotsCast)||!validInt(r.blank)||r.ballotsCast>cap||r.blank>r.ballotsCast)throw Error("REP_BALLOT_INVALID");
+      const expressed=r.ballotsCast-r.blank, votes=Array.isArray(r.candidateVotes)?r.candidateVotes:[];
+      if(votes.length!==pool.length||new Set(votes.map(v=>v.candidateId)).size!==pool.length||
+        votes.some(v=>!pool.some(c=>c.id===v.candidateId)||!validInt(v.votes)||v.votes>expressed))throw Error("REP_BALLOT_INVALID");
+      const sum=votes.reduce((n,v)=>n+v.votes,0);
+      if(sum<expressed||sum>expressed*remaining)throw Error("REP_BALLOT_INVALID");
+      const ranked=pool.map(c=>({...c,votes:votes.find(v=>v.candidateId===c.id).votes})).sort((a,b)=>b.votes-a.votes);
+      const positive=ranked.filter(c=>c.votes>0);
+      const cutoff=positive.length>=remaining?positive[remaining-1].votes:0;
+      const secure=positive.filter(c=>c.votes>cutoff);
+      const tied=ranked.filter(c=>c.votes===cutoff);
+      const slots=remaining-secure.length;
+      const winners=tied.length<=slots&&cutoff>0?[...secure,...tied]:secure;
+      elected.push(...winners.map(({id,name})=>({id,name})));
+      remaining-=winners.length;
+      pool=remaining?(cutoff>0?tied.filter(c=>!winners.some(w=>w.id===c.id)):ranked.filter(c=>!winners.some(w=>w.id===c.id))):[];
+      history.push({round:index+1,ballotsCast:r.ballotsCast,blank:r.blank,candidateVotes:ranked.map(c=>({candidateId:c.id,name:c.name,votes:c.votes})),elected:winners.map(c=>c.id),remainingSeats:remaining});
+    }
+    return {ballotId:item.id,title:item.title,kind:item.kind,seats:item.seats,executiveAllowed:item.executiveAllowed,eligibleVoterCount:cap,rounds:history,elected,remainingSeats:remaining,nextCandidates:pool.map(({id,name})=>({id,name})),resolved:remaining===0};
   }
 
   /* القفل التلقائي للجمعية الانتخابية عند وجود طعن قيد الانتظار */
   function hasPendingAgeAppeal(assocId, dossierId) {
-    if (!window.AT_PERMS.getSettings().enforceAgeAppealLock) return false;
+    if (window.AT_PERMS?.getSettings && window.AT_PERMS.getSettings().enforceAgeAppealLock === false) return false;
     const d = dossierId
       ? window.state.dossiers.find(x => x.id === dossierId)
       : window.state.dossiers.filter(x => x.assocId === assocId).slice(-1)[0];
@@ -381,35 +695,53 @@ window.AT_STATE = (() => {
   }
 
   /* كشف تعدد العهدات عبر رقم التعريف الوطني (NIN) */
+  // Match legacy presidents against protected records without merging identical masks.
+  const legacyTags=new Map();
+  async function prepareLegacyTags(){
+    const state=window.state;
+    if(!state||!window.crypto?.subtle)return;
+    const presidents=(state.dossiers||[]).map(d=>Object.values(d.members||{}).find(m=>m.position==="رئيس الجمعية"));
+    const historical=[...(state.archive||[]),...(state.results||[])];
+    if(!presidents.some(p=>p?.ninTag)&&!historical.some(a=>a.presidentTag))return;
+    const pending=new Set([...presidents.map(p=>p?.nin),...historical.map(a=>a.presidentNin)]
+      .filter(n=>/^[0-9]{15,18}$/.test(n)&&!legacyTags.has(n)));
+    await Promise.all([...pending].map(async n=>{
+      const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("ATDZ-NIN2|"+n));
+      legacyTags.set(n,Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join(""));
+    }));
+    if(pending.size&&window.state===state)emit("state:changed",{source:"remote"});
+  }
   function detectNinConflicts() {
     const byNin = new Map();
-    const addEntry = (nin, assocId, assocName, wilaya, source, name) => {
+    const addEntry = (nin, assocId, assocName, wilaya, source, name,tag) => {
       const cleanNin = String(nin || "").trim();
       if (!cleanNin || cleanNin.length < 5) return;
-      if (!byNin.has(cleanNin)) byNin.set(cleanNin, []);
-      const list = byNin.get(cleanNin);
+      if(!tag && /x/.test(cleanNin))return;
+      const group=tag||legacyTags.get(cleanNin)||cleanNin;
+      if (!byNin.has(group)) byNin.set(group, []);
+      const list = byNin.get(group);
       if (!list.some(x => x.assocId === assocId)) {
         list.push({ nin: cleanNin, assocId, assocName, wilaya, source, name });
       }
     };
 
     (window.state.archive || []).forEach(arc => {
-      if (arc.presidentNin) addEntry(arc.presidentNin, arc.assocId, arc.assocName, arc.wilaya, "أرشيف معتمد", arc.presidentName);
+      if (arc.presidentNin) addEntry(arc.presidentNin, arc.assocId, arc.assocName, arc.wilaya, "أرشيف معتمد", arc.presidentName,arc.presidentTag);
     });
     (window.state.results || []).filter(r => r.accredited && r.presidentNin).forEach(r => {
-      addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName);
+      addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName,r.presidentTag);
     });
     (window.state.associations || []).filter(a => a.status === "نشطة").forEach(a => {
       const lastDossier = window.state.dossiers.filter(d => d.assocId === a.id).slice(-1)[0];
       const pres = lastDossier?.members?.find(m => m.position === "رئيس الجمعية");
-      if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name);
+      if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name,pres.ninTag);
     });
 
     const conflicts = [];
     byNin.forEach((entries, nin) => {
       if (entries.length > 1) {
         conflicts.push({
-          nin,
+          nin:entries[0].nin,
           personName: entries[0].name || "غير محدد",
           count: entries.length,
           entries
@@ -420,7 +752,8 @@ window.AT_STATE = (() => {
   }
 
   function logAudit(action, details, wilaya, reason) {
-    const isSensitive = window.AT_CONST.SENSITIVE_ACTIONS.includes(action);
+    const sensitiveList = Array.isArray(window.AT_CONST?.SENSITIVE_ACTIONS) ? window.AT_CONST.SENSITIVE_ACTIONS : [];
+    const isSensitive = sensitiveList.includes(action);
     window.state.auditLogs.unshift({
       id: U.uid("AUD"),
       timestamp: U.nowStr(),
@@ -450,24 +783,239 @@ window.AT_STATE = (() => {
     }
   }
 
+  function normalizeMemberName(name) {
+    return String(name ?? "")
+      .normalize("NFKC")
+      .replace(/[\u0640\u064B-\u065F\u0670]/gu, "")
+      .replace(/[أإآ]/gu, "ا")
+      .replace(/ى/gu, "ي")
+      .replace(/ة/gu, "ه")
+      .replace(/\s+/gu, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function parseResignationTitle(title) {
+    const clean = agendaPolicyKey(title);
+    if (!clean || clean === "قبول الاستقالات") return "";
+    const m = clean.match(/^قبول استقالة\s*[:：\-]?\s*(.+)$/u);
+    return m ? m[1].trim() : "";
+  }
+
+  function parseMembershipRequestTitle(title) {
+    const clean = agendaPolicyKey(title);
+    if (!clean || clean === "قبول انخراط أعضاء جدد" || clean === "قبول الانخراطات") return "";
+    const m = clean.match(/^قبول انخراط\s*[:：\-]?\s*(.+)$/u);
+    return m ? m[1].trim() : "";
+  }
+
+  function matchApprovedApplicant(assoc, name, ninTag = "") {
+    if (!assoc) return null;
+    const cleanTag = String(ninTag || "").trim();
+    const list = Array.isArray(assoc.approvedApplicants)
+      ? assoc.approvedApplicants
+      : Object.values(assoc.approvedApplicants || {});
+    const pending = list.filter(x => x && x.status === "PENDING");
+    if (cleanTag) {
+      const byNin = pending.find(x => x.ninTag && x.ninTag === cleanTag);
+      if (byNin) return byNin;
+    }
+    const target = normalizeMemberName(name);
+    if (!target) return null;
+    return pending.find(x => !x.ninTag && normalizeMemberName(x.normalizedName || x.name) === target) || null;
+  }
+
+  function applyAccreditedMemberDecisions(assoc, dossier, report, visaDate = U.today(), visa = "") {
+    const resigned = [];
+    const approvedApplicants = [];
+    const autoRegistered = [];
+    const rejectedApplicants = [];
+    if (!report || report.documentKind === "NO_QUORUM") {
+      return { resigned, approvedApplicants, autoRegistered, rejectedApplicants };
+    }
+    const votes = Object.values(report.voteItems || dossier?.voteItems || {});
+    const resReqs = Object.values(dossier?.resignationRequests || {});
+    const appReqs = Object.values(dossier?.membershipApplicants || {});
+    if (assoc && !Array.isArray(assoc.membershipApplications)) {
+      assoc.membershipApplications = Object.values(assoc.membershipApplications || {});
+    }
+    const pendingApps = assoc ? assoc.membershipApplications : [];
+
+    const removeMatchingMember = (list, targetReq, normName) => {
+      if (!Array.isArray(list)) return null;
+      const idx = list.findIndex(m => {
+        if (!m) return false;
+        if (targetReq?.ninTag && m.ninTag && m.ninTag === targetReq.ninTag) return true;
+        if (targetReq?.mailId && m.mailId && m.mailId === targetReq.mailId) return true;
+        return !targetReq?.ninTag && Boolean(normName) && normalizeMemberName(m.name) === normName;
+      });
+      if (idx === -1) return null;
+      return list.splice(idx, 1)[0];
+    };
+
+    const addMemberIfMissing = (list, newMember) => {
+      if (!Array.isArray(list)) return false;
+      const exists = list.some(m => m && (
+        (newMember.ninTag && m.ninTag === newMember.ninTag) ||
+        (newMember.mailId && m.mailId === newMember.mailId)
+      ));
+      if (!exists) {
+        list.push({ ...newMember });
+        return true;
+      }
+      return false;
+    };
+
+    votes.forEach(vote => {
+      if (!vote) return;
+      const yes = Number(vote.yes || 0);
+      const no = Number(vote.no || 0);
+      const cast = yes + no;
+      const approved = yes > 0 && yes * 2 > cast;
+
+      const resName = parseResignationTitle(vote.title);
+      if (resName) {
+        if (!approved) return;
+        const normRes = normalizeMemberName(resName);
+        const req = resReqs.find(r => r && (normalizeMemberName(r.name) === normRes)) || null;
+        let removed = null;
+        if (dossier && Array.isArray(dossier.members)) {
+          removed = removeMatchingMember(dossier.members, req, normRes) || removed;
+        }
+        if (assoc && Array.isArray(assoc.members)) {
+          removed = removeMatchingMember(assoc.members, req, normRes) || removed;
+        }
+        const assocId = assoc?.id || report.assocId || dossier?.assocId;
+        if (assocId && Array.isArray(window.state?.dossiers)) {
+          window.state.dossiers.forEach(d => {
+            if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+              removed = removeMatchingMember(d.members, req, normRes) || removed;
+            }
+          });
+        }
+        if (removed || req) {
+          resigned.push({
+            name: removed?.name || req?.name || resName,
+            ninTag: removed?.ninTag || req?.ninTag || "",
+            mailId: removed?.mailId || req?.mailId || ""
+          });
+        }
+        return;
+      }
+
+      const appName = parseMembershipRequestTitle(vote.title);
+      if (appName && assoc) {
+        const normApp = normalizeMemberName(appName);
+        const req = appReqs.find(r => r && normalizeMemberName(r.name) === normApp) || null;
+        const matchedApp = pendingApps.find(a => a && (
+          (req?.applicationId && a.id === req.applicationId) ||
+          (req?.ninTag && a.ninTag && a.ninTag === req.ninTag) ||
+          (!req?.ninTag && normalizeMemberName(a.name) === normApp)
+        )) || null;
+
+        if (matchedApp && matchedApp.status === "REGISTERED") return;
+
+        if (!approved) {
+          if (matchedApp && matchedApp.status === "PENDING_GA") {
+            matchedApp.status = "REJECTED";
+            matchedApp.pvId = report.id;
+            matchedApp.visa = visa || report.inspectionVisa || "";
+            matchedApp.decidedAt = visaDate;
+            rejectedApplicants.push(matchedApp);
+          }
+          return;
+        }
+
+        if (matchedApp && matchedApp.status === "PENDING_GA" && matchedApp.identityBox && matchedApp.ninTag) {
+          const newMember = {
+            mailId: U.uid("MEM"),
+            name: matchedApp.name,
+            nin: matchedApp.nin,
+            ninTag: matchedApp.ninTag,
+            identityBox: matchedApp.identityBox,
+            labelBox: matchedApp.labelBox,
+            email: matchedApp.email || "",
+            category: "GENERAL",
+            position: "عضو جمعية عامة",
+            paid: false,
+            requestFileId: matchedApp.requestFileId || "",
+            applicationId: matchedApp.id,
+            membershipApprovedByGA: true,
+            joinedAt: visaDate
+          };
+          if (dossier && Array.isArray(dossier.members)) addMemberIfMissing(dossier.members, newMember);
+          if (Array.isArray(assoc.members)) addMemberIfMissing(assoc.members, newMember);
+          const assocId = assoc?.id || report.assocId || dossier?.assocId;
+          if (assocId && Array.isArray(window.state?.dossiers)) {
+            window.state.dossiers.forEach(d => {
+              if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+                addMemberIfMissing(d.members, newMember);
+              }
+            });
+          }
+          matchedApp.status = "REGISTERED";
+          matchedApp.pvId = report.id;
+          matchedApp.visa = visa || report.inspectionVisa || "";
+          matchedApp.approvedAt = visaDate;
+          matchedApp.registeredAt = visaDate;
+          matchedApp.registeredMemberMailId = newMember.mailId;
+          autoRegistered.push(matchedApp);
+          return;
+        }
+
+        const displayName = (req?.name || appName).trim();
+        if (!Array.isArray(assoc.approvedApplicants)) {
+          assoc.approvedApplicants = Object.values(assoc.approvedApplicants || {});
+        }
+        const exists = assoc.approvedApplicants.some(x =>
+          x && x.pvId === report.id && (
+            (req?.ninTag && x.ninTag === req.ninTag) ||
+            normalizeMemberName(x.normalizedName || x.name) === normApp
+          )
+        );
+        if (!exists) {
+          const entry = {
+            id: U.uid("APP"),
+            name: displayName,
+            normalizedName: normApp,
+            ninTag: req?.ninTag || "",
+            dossierId: dossier?.id || report.dossierId || "",
+            pvId: report.id,
+            visa: visa || report.inspectionVisa || "",
+            approvedAt: visaDate,
+            status: "PENDING"
+          };
+          assoc.approvedApplicants.push(entry);
+          approvedApplicants.push(entry);
+        }
+      }
+    });
+
+    return { resigned, approvedApplicants, autoRegistered, rejectedApplicants };
+  }
+
   return {
     SCHEMA_VERSION,
     subscribe,
     emit,
     isNewerRecord,
-    emptyDirty,
+    emptyDirty, normalizeDirty,
     migrate,
     normalize,
     loadLocal,
     persistLocal,
+    saveLocalBackup, serializeStateForLocal,
+    clearLocalBackups,
     enqueueSyncOp,
     dequeueSyncOp,
     getSyncQueue,
     markSessionDirty,
     saveState,
     calculateQuorum,
+    agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
+    normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
     hasPendingAgeAppeal,
-    detectNinConflicts,
+    prepareLegacyTags,detectNinConflicts,
     logAudit,
     notify
   };

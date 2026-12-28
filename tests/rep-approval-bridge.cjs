@@ -58,7 +58,7 @@ records["associatech_dz_governance/national_summary/representatives"] = [
   { id: "REP-1", wilaya: "04", status: "PENDING", email: "old@example.invalid" }
 ];
 records["associatech_dz_governance/wilaya_04/representatives"] = [
-  { id: "REP-1", wilaya: "04", status: "APPROVED", email: "new@example.invalid", mailUpdatedAt: "2026-12-26T10:00:00.000Z" }
+  { id: "REP-1", wilaya: "04", status: "APPROVED", accessCode: "REP-04-ABC123", email: "new@example.invalid", mailUpdatedAt: "2026-12-26T10:00:00.000Z" }
 ];
 
 const forbiddenNotice = send({
@@ -88,16 +88,36 @@ assert.equal(okNotice.ok, true);
 assert.equal(okNotice.mailSent, true);
 assert.equal(mail.at(-1)[0], "new@example.invalid");
 
+const retry = (id,body) => send({
+  action:"registeredNotice",mode:"registered",noticeId:"MAIL-NOTICE-"+id,
+  routeKind:"representative",recipient:{kind:"representative",id:"REP-1",wilaya:"04"},
+  subject:"[AssociaTech-DZ] رمز تطبيق الممثل",body,
+  portalAuth:{credential:mailCred,role:"DJS-BUREAU",username:"DJS-MODEL_2-04",wilaya:"04"}
+});
+const count=mail.length;
+assert.equal(retry("OLD","رمز الدخول: REP-04-111111").error,"CODE_SUPERSEDED");
+assert.equal(retry("REPEAT","رمز الدخول: REP-04-ABC123").duplicate,true);
+assert.equal(mail.length,count);
+const grant={role:"DJS-BUREAU",wilaya:"04",allow:["file","upload","mail"],loginEmail:"test@example.invalid"};
+for(let i=1;i<=13;i++){
+  const auth={idToken:true,role:grant.role,wilaya:"04",username:"DJS-MODEL_"+i+"-04"};
+  const can=a=>gsCtx.resolveOfficeGrant_([grant],a,grant.loginEmail,null);
+  assert.equal(can(auth),grant);
+  assert.equal(can({...auth,wilaya:"16"}),undefined);
+  assert.equal(can({...auth,role:"ADMIN-ALL"}),undefined);
+  assert.equal(gsCtx.resolveOfficeGrant_([grant],auth,"",null),undefined);
+}
 // 2. Verify email-bridge.js registered mode + canMail handling
 (async () => {
   const user = { role: "DJS-DIRECTOR", wilaya: "04", username: "DIR-04" };
   const window = {
     currentUser: user,
-    AT_CONFIG: { staticBridgeUrl: "https://example.invalid/exec", demoBridgeKey: "ATDZ-PAGES-DEMO-V1" },
+    getPortalBridgeToken: async interactive => interactive ? "mock.google.session" : null,
+    AT_CONFIG: { firebase: {apiKey:"mock"}, staticBridgeUrl: "https://example.invalid/exec", demoBridgeKey: "ATDZ-PAGES-DEMO-V1" },
     AT_UTILS: { uid: () => "MAIL-NOTICE-TEST", roleLabel: () => "role" },
     AT_PERMS: { getSettings: () => ({}) },
     AT_STATE: { enqueueSyncOp: () => {}, dequeueSyncOp: () => {} },
-    UI: { formModal: async () => ({ bridgeCredential: driveCred }), toast: () => {} },
+    UI: { formModal: async () => assert.fail("manual credential prompt"), toast: () => {} },
     App: { render: () => {} }
   };
   const mailCtx = vm.createContext({
@@ -106,6 +126,7 @@ assert.equal(mail.at(-1)[0], "new@example.invalid");
     fetch: async (url, opt) => {
       const req = JSON.parse(opt.body);
       if (req.action === "noticeRouting") return { ok: true, json: async () => ({ ok: true, mode: "registered" }) };
+      if (req.action === "authorize") assert.equal(req.portalAuth.idToken,"mock.google.session");
       if (req.action === "authorize") return { ok: true, json: async () => ({ ok: true, driveOnly: false, canMail: false }) };
       return { ok: true, json: async () => ({ ok: false, error: "BRIDGE_OPERATION_FORBIDDEN" }) };
     }
@@ -148,7 +169,7 @@ assert.equal(mail.at(-1)[0], "new@example.invalid");
   );
   const wSnap = {
     exists: () => true,
-    key: "wilaya_04",
+    key: "wilaya_04", forEach(){assert.fail("Do not treat a wilaya document as a collection");},
     val: () => ({
       scope: "wilaya_04",
       updatedAt: "2026-12-26T09:00:00.000Z",
