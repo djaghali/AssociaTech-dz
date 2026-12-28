@@ -19,12 +19,59 @@ const first=start("A");assert.equal(first.ok,true,first.error);
 assert.equal(start("A").grant,first.grant);
 assert.equal(start("B").error,"REP_DEVICE_BOUND");
 assert.equal(call("listMyAssignments",{nin:rep.nin}).assignments.length,1);
-assert.equal(call("confirmSessionEnd",{grant:first.grant,deviceId:"B"}).ok,false);
-assert.equal(call("confirmSessionEnd",{grant:first.grant,deviceId:"A"}).ok,true);
-ctx.repReport_=()=>({ok:false});
-const submit=()=>call("submitFieldReport",{grant:first.grant,deviceId:"A"});
-assert.equal(submit().ok,false);assert.equal(start("B").error,"REP_DEVICE_BOUND");
-ctx.repReport_=()=>({ok:true});assert.equal(submit().ok,true);
+const opts={grant:first.grant,deviceId:"A"};
+const sessionId=first.bundle.sessionId, reportId="PV-"+sessionId,report={sessionId,documentKind:"PV",assistedEntry:true};
+const submit=()=>call("submitFieldReport",{...opts,report});
+assert.equal(call("confirmSessionEnd",{...opts,deviceId:"B"}).ok,false);
+assert.equal(call("confirmSessionEnd",{...opts,repCode:"wrong"}).ok,false);
+assert.equal(submit().error,"REP_CLOSURE_REQUIRED");
+assert.equal(call("confirmSessionEnd",opts).ok,true);
+const realReport=ctx.repReport_;
+ctx.repReport_=()=>({ok:true,reportId,reportStatus:"RECEIVED"});
+assert.equal(submit().error,"REP_DELIVERY_PENDING");
+const path="associatech_dz_field_reports/"+reportId;
+const saved={id:reportId,sessionId,wilaya:"04",assocId:"A",dossierId:"D",repId:"R1",source:"APP",documentKind:"PV",dossierStatus:"HELD",convocationRound:1,contentDigest:ctx.bridgeDigest_(JSON.stringify(report))};
+for(const key of Object.keys(saved)){
+  db[path]={...saved,[key]:"wrong"};
+  assert.equal(submit().error,"REP_DELIVERY_PENDING");
+  assert.equal(ctx.repControl_({assocId:"A",dossierId:"D",round:1}).deviceId,"A");
+}
+db[path]=saved;
+const ack=submit();
+assert.equal(ack.inspectionReceived,true);
+assert.equal(ack.sessionId,sessionId);
 assert.equal(start("B").error,"REP_SESSION_CLOSED");
 assert.equal(ctx.repControl_({assocId:"A",dossierId:"D",round:1}).deviceId,undefined);
 console.log("PASS: code, identity, list, start, retry, competing installation, failed sync, successful sync, closed session");
+
+ctx.repReport_=realReport;
+ctx.repCreate_=(k,v)=>{if(db[k])return false;db[k]=v;return true;};
+delete db[path];
+const noQuorum={sessionId,documentKind:"NO_QUORUM",rulesVersion:first.bundle.rulesVersion,convocationRound:1,reason:"Test",assistedEntry:true,attendanceSheet:[],voteItems:[],electionResults:[]};
+const replay=()=>call("submitFieldReport",{...opts,report:noQuorum});
+const result=replay();
+assert.equal(result.inspectionReceived,true,result.error);
+assert.equal(db[path].attendanceMode,"ASSISTED");
+assert.equal(db[path].dossierStatus,"POSTPONED");
+assert.equal(replay().duplicate,true);
+console.log("PASS: assisted no quorum, actual report creation and idempotent read-back");
+const candidates=[['P1','رئيس الجمعية'],['P2','رئيس الجمعية'],['E1','الأمين العام'],['E2','عضو المكتب التنفيذي'],['E3','أمين المال']].map(([id,position])=>({id,name:id,position,dossierId:'D',status:'APPROVED'}));
+const round=(cast,blank,ids,counts)=>({ballotsCast:cast,blank,candidateVotes:ids.map((candidateId,i)=>({candidateId,votes:counts[i]}))});
+const election={...d,type:"AGE",agenda:["انتخاب رئيس وأعضاء المكتب التنفيذي للعهدة الجديدة"],executiveSeats:2};
+const agenda=ctx.ballotPlan(election,candidates,()=>true);
+const members=[1,2,3].map(i=>({id:"M"+i,name:"M"+i,paid:true,category:"GENERAL"}));
+const bundle={...first.bundle,agenda,members,type:"AGE"};
+const scope={sessionId,wilaya:"04",assocId:"A",dossierId:"D",repId:"R1",deviceId:"A"};
+const assignment={bundle,d:election};
+const pv={...report,rulesVersion:bundle.rulesVersion,convocationRound:1,votingClosed:true,sessionConfirmed:true,
+ attendanceSheet:members.map(m=>({memberId:m.id,signed:true})),voteItems:[],
+ electionResults:agenda.map(x=>({ballotId:x.id,rounds:[x.kind==="PRESIDENT"?round(3,0,["P1","P2"],[3,0]):round(3,0,["E1","E2","E3"],[3,3,0])]})),
+ voteCodesSheet:members.map((m,i)=>({voteCode:"AGE-1G"+i,choices:Object.fromEntries(agenda.map(x=>[x.id+"-R1",x.kind==="PRESIDENT"?["P1"]:["E1","E2"]]))}))};
+delete db[path];
+const request={report:pv};
+const received=ctx.repDeliveryAck_(ctx.repReport_(request,scope,assignment),scope,assignment,request);
+assert.equal(received.inspectionReceived,true);
+assert.equal(db[path].dossierStatus,"HELD");
+assert.equal(db[path].electionResults.length,2);
+assert.equal(db[path].voteCodesSheet.length,3);
+console.log("PASS: 04 synthetic election, president, board, vote sheet and inspection receipt");

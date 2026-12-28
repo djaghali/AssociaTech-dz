@@ -1431,6 +1431,19 @@ function repProxies_(report, bundle, attendance, refs) {
   if(records.some(record=>!personal.has(record.agentId)))repFail_("REP_PROXY_INVALID");
   return records;
 }
+function repDeliveryAck_(result,g,a,p){
+  const id='PV-'+g.sessionId;
+  const stored=firebaseMailRecord_('associatech_dz_field_reports/'+id);
+  const expected=p.report.documentKind==='NO_QUORUM'?'POSTPONED':'HELD';
+  if(!result.ok||result.reportId!==id||result.reportStatus!=='RECEIVED'||!stored||stored.deleted||stored.id!==id||
+     stored.sessionId!==g.sessionId||stored.wilaya!==g.wilaya||stored.assocId!==g.assocId||stored.dossierId!==g.dossierId||
+     stored.repId!==g.repId||stored.source!=='APP'||stored.documentKind!==p.report.documentKind||stored.dossierStatus!==expected||
+     Number(stored.convocationRound)!==Number(a.bundle.convocationRound)||stored.contentDigest!==bridgeDigest_(JSON.stringify(p.report))||
+     !['APPROVED',expected].includes(a.d.status))repFail_('REP_DELIVERY_PENDING');
+  result.inspectionReceived=true;
+  result.sessionId=g.sessionId;
+  return result;
+}
 function repReport_(p,g,a) {
   const b=a.bundle,r=p.report||{}, reportId="PV-"+g.sessionId;
   if(r.rulesVersion!==REP_RULES_VERSION || r.sessionId!==g.sessionId || Number(r.convocationRound)!==b.convocationRound ||
@@ -1512,6 +1525,7 @@ function repReport_(p,g,a) {
   const secondDate=new Date(b.heldAt+"T12:00:00Z");secondDate.setUTCDate(secondDate.getUTCDate()+8);
   const report={id:reportId,sessionId:g.sessionId,dossierId:g.dossierId,assocId:g.assocId,wilaya:g.wilaya,assocName:b.assocName,repId:g.repId,repName:b.repName,type:b.type,
     ...(g.adminUser?{attendanceMode:"ADMIN_MANUAL",adminOperator:g.adminUser}:{}),
+    ...(r.assistedEntry===true?{attendanceMode:'ASSISTED',confirmedByRep:true}:{}),
     documentKind:r.documentKind,convocationRound:b.convocationRound,rulesVersion:REP_RULES_VERSION,source:"APP",accredited:false,approvalStatus:"PENDING",dossierStatus:met?"HELD":"POSTPONED",
     heldAt:b.heldAt,place:b.place,startTime:String(r.startTime||b.time||"").slice(0,5),endTime:String(r.endTime||"").slice(0,5),fiscalYear:b.fiscalYear,
     fiscalPeriod:b.fiscalPeriod,assemblyNumber:b.assemblyNumber,reportCode:b.reportCode,
@@ -1797,6 +1811,7 @@ function repMobile_(p) {
         }else repClaimDevice_(g,a.bundle.convocationRound);
         if(action==="confirmSessionEnd"){
           if(g.adminUser || !p.repCode || p.repCode!==a.rep.accessCode)repFail_("REP_ACCOUNT_INVALID");
+          if(a.rep.deleted || a.rep.active===false)repFail_('REP_ACCOUNT_INVALID');
           g.closureConfirmed=true;
           PropertiesService.getScriptProperties().setProperty("REP_GRANT_"+bridgeDigest_(p.grant),JSON.stringify(g));
           return jsonOut_({ok:true});
@@ -1804,7 +1819,8 @@ function repMobile_(p) {
         if(action==="sendVoteReceipt")return jsonOut_(repReceipt_(p,g,a,routing));
         if(action==="uploadRepAttachment")return jsonOut_(repUpload_(p,g,a));
         if(action==="submitFieldReport"){
-          const result=repReport_(p,g,a);
+          if(g.closureConfirmed!==true)repFail_('REP_CLOSURE_REQUIRED');
+          const result=repDeliveryAck_(repReport_(p,g,a),g,a,p);
           if(result.ok){
             const state=repControl_(control);
             if(!state.deviceId || state.deviceId===g.deviceId){

@@ -1,0 +1,12 @@
+--- a/Trace.java
++++ b/Trace.java
+@@ -47,0 +48,6 @@
++  JSONObject sent=new JSONObject(request);
++  if("submitFieldReport".equals(sent.optString("operation"))){
++   if(result.getStatusCode()!=200)throw new java.io.IOException("REP_NETWORK");
++   JSONObject reply=new JSONObject(result.getBody());
++   if(reply.optBoolean("ok"))Finish.verify(sent,reply);
++  }
+@@ -54 +60 @@
+-     else if(e.equals("REP_ACCOUNT_INVALID"))display("تعذرت مطابقة رمز الممثل مع البطاقة. أعد الدخول برمز حسابك واقرأ البطاقة مجددًا.");
++     else if(e.equals("REP_ACCOUNT_INVALID")&&!sent.optString("operation").equals("confirmSessionEnd"))display("تعذرت مطابقة رمز الممثل مع البطاقة. أعد الدخول برمز حسابك واقرأ البطاقة مجددًا.");
