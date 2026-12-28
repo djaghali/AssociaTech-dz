@@ -1622,10 +1622,12 @@ function consumeRepBudget_(action) {
     counters[kind]=Number(counters[kind]||0)+1;props.setProperty(key,JSON.stringify(counters));return true;
   }finally{lock.releaseLock();}
 }
-function repAccountForAssignments_(p) {
-  if (!repIdOk_(p.deviceId) || !/^\d{2}$/.test(p.wilaya) ||
-      typeof p.repCode !== "string" || !p.repCode || typeof p.nin !== "string" || !p.nin)
-    repFail_("REP_ACCOUNT_INVALID");
+function repCodeAccount_(p) {
+  const code=typeof p.repCode==="string"?p.repCode.trim():"";
+  const match=/^REP-(\d{2})-/i.exec(code);
+  const wilaya=match?match[1]:p.wilaya;
+  if(!code || !/^\d{2}$/.test(wilaya) || (p.wilaya && p.wilaya!==wilaya))repFail_("REP_ACCOUNT_INVALID");
+  p=Object.assign({},p,{wilaya});
   const local = firebaseMailRecord_("associatech_dz_governance/wilaya_" + p.wilaya);
   const national = firebaseMailRecord_("associatech_dz_governance/national_summary");
   const accounts = new Map();
@@ -1633,9 +1635,15 @@ function repAccountForAssignments_(p) {
     if (r.wilaya === p.wilaya && !accounts.has(r.id)) accounts.set(r.id,r);
   }
   const matches = Array.from(accounts.values()).filter(r =>
-    r.status === "APPROVED" && r.accessCode === p.repCode && String(r.nin || "") === p.nin);
+    r.status === "APPROVED" && !r.deleted && r.active!==false && r.accessCode === code);
   if (matches.length !== 1) repFail_("REP_ACCOUNT_INVALID");
   return matches[0];
+}
+
+function repAccountForAssignments_(p) {
+  const r=repCodeAccount_(p), nin=idNin_(p.nin);
+  if(!nin || nin!==idNin_(r.nin))repFail_("REP_ACCOUNT_INVALID");
+  return r;
 }
 
 function repMyAssignments_(p, rep) {
@@ -1667,6 +1675,7 @@ function repControl_(r) {
 function repClaimDevice_(g,round) {
   const ref={assocId:g.assocId,dossierId:g.dossierId,round};
   const state=repControl_(ref), props=PropertiesService.getScriptProperties();
+  if(state.closedSession===g.sessionId)repFail_("REP_SESSION_CLOSED");
   if(state.paused)repFail_("REP_SESSION_PAUSED");
   if(!state.deviceId){
     const prior=props.getProperty("REP_DEVICE_"+g.sessionId);
@@ -1716,7 +1725,7 @@ function repAdminSessions_(p) {
 function repMobile_(p) {
   try{
     const routing=noticeRouting_(), action=p.operation;
-    if(!["reportNotHeld","confirmSessionEnd","openAdminSession","adminSessions","setSessionPaused","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
+    if(!["reportNotHeld","confirmSessionEnd","openAdminSession","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
     if(!consumeRepBudget_(action))repFail_("DEMO_DAILY_LIMIT");
     return withScriptLock_(function(){
       try{
@@ -1736,11 +1745,16 @@ function repMobile_(p) {
             heldAt:a.bundle.heldAt,reason:p.reason.trim().slice(0,2000),documentKind:"NOT_HELD",approvalStatus:"PENDING",source:"APP",updatedAt:new Date().toISOString()});
           return jsonOut_({ok:true});
         }
+        if(action==="checkRepCode"){
+          const r=repCodeAccount_(p);
+          return jsonOut_({ok:true,wilaya:r.wilaya,id:r.id});
+        }
         const accountStart = action === "startMyAssignment";
         if (action === "listMyAssignments" || accountStart) {
           const account = repAccountForAssignments_(p);
           if (!accountStart) return repMyAssignments_(p,account);
-          p = Object.assign({},p,{repId:account.id});
+          if(!repIdOk_(p.deviceId))repFail_("REP_BAD_SCOPE");
+          p = Object.assign({},p,{repId:account.id,wilaya:account.wilaya,repCode:account.accessCode});
         }
         const adminStart = action === "openAdminSession";
         let adminUser;
@@ -1753,14 +1767,13 @@ function repMobile_(p) {
           if(a.d.deleted || (a.d.repSession.issuedAt || "")!==p.issuedAt || (adminStart ? a.bundle.convocationRound!==p.round : a.rep.accessCode!==p.repCode))repFail_("REP_SESSION_CHANGED");
           const props=PropertiesService.getScriptProperties();
           const key=(adminStart ? "REP_DEVICE_ADMIN_"+adminUser+"_" : "REP_DEVICE_ACCOUNT_")+bridgeDigest_(JSON.stringify([p.deviceId,p.assocId,p.dossierId,a.bundle.sessionId,p.repId]));
-          if(firebaseMailRecord_("associatech_dz_field_reports/NH-"+a.bundle.sessionId))repFail_("REP_SESSION_CLOSED");
+          if(firebaseMailRecord_("associatech_dz_field_reports/NH-"+a.bundle.sessionId) || firebaseMailRecord_("associatech_dz_field_reports/PV-"+a.bundle.sessionId))repFail_("REP_SESSION_CLOSED");
           const previous=JSON.parse(props.getProperty(key)||"null");
           const scheduled=Date.parse(a.bundle.heldAt+"T"+a.bundle.time.slice(0,5)+":00+01:00");
           if(!previous && (!Number.isFinite(scheduled)||Date.now()<scheduled-3600000))repFail_("REP_SESSION_TOO_EARLY");
           const token=previous?.token || bridgeDigest_(Utilities.getUuid()+Utilities.getUuid());
           const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
           if(adminStart){
-            if(firebaseMailRecord_("associatech_dz_field_reports/PV-"+g.sessionId))repFail_("REP_SESSION_CLOSED");
             g.adminUser=adminUser;
             a.bundle.adminOperator=adminUser;
           }
@@ -1775,7 +1788,10 @@ function repMobile_(p) {
         }
         const {g,a}=repGrant_(p,["submitFieldReport","retrieveRepAttachment","sendVoteReceipt"].includes(action));
         if((g.mode||"demo")!==routing.mode)repFail_("REP_RECEIPT_SCOPE");
-        repClaimDevice_(g,a.bundle.convocationRound);
+        const control={assocId:g.assocId,dossierId:g.dossierId,round:a.bundle.convocationRound};
+        if(repControl_(control).closedSession===g.sessionId){
+          if(action==="uploadRepAttachment")repFail_("REP_SESSION_CLOSED");
+        }else repClaimDevice_(g,a.bundle.convocationRound);
         if(action==="confirmSessionEnd"){
           if(g.adminUser || !p.repCode || p.repCode!==a.rep.accessCode)repFail_("REP_ACCOUNT_INVALID");
           g.closureConfirmed=true;
@@ -1784,7 +1800,18 @@ function repMobile_(p) {
         }
         if(action==="sendVoteReceipt")return jsonOut_(repReceipt_(p,g,a,routing));
         if(action==="uploadRepAttachment")return jsonOut_(repUpload_(p,g,a));
-        if(action==="submitFieldReport")return jsonOut_(repReport_(p,g,a));
+        if(action==="submitFieldReport"){
+          const result=repReport_(p,g,a);
+          if(result.ok){
+            const state=repControl_(control);
+            if(!state.deviceId || state.deviceId===g.deviceId){
+              delete state.deviceId;
+              state.closedSession=g.sessionId;
+              PropertiesService.getScriptProperties().setProperty(repControlKey_(control),JSON.stringify(state));
+            }
+          }
+          return jsonOut_(result);
+        }
         if(action==="retrieveRepAttachment"){
           if(!repIdOk_(p.fileId)||!p.fileId.startsWith(g.sessionId+"-"))repFail_("REP_FILE_FORBIDDEN");
           const rec=firebaseMailRecord_("associatech_dz_files/"+p.fileId);

@@ -1,0 +1,67 @@
+--- a/Trace.java
++++ b/Trace.java
+@@ -18,29 +18,44 @@
+  }
+  public static void busy(){display("لم يخرج الطلب من الهاتف. توجد عملية قيد التنفيذ. انتظر انتهاءها ثم اضغط تحديث القائمة.");}
+  public static void face(){display("لم يخرج الطلب من الهاتف. لم يكتمل التحقق من الوجه في هذه الجلسة.");}
+- static String describe(String w,int status,String body){
+-  String label="الولاية "+(w.matches("[0-9]{2}")?w:"غير محددة")+"  ·  HTTP "+status+"\n";
+-  if(status!=200)return label+"لم يتلق التطبيق استجابة ناجحة من الجسر.";
+-  try{
+-   JSONObject result=new JSONObject(body);
+-   if(!result.optBoolean("ok")){
+-    String e=result.optString("error");
+-    return label+(e.matches("(REP_|BRIDGE_|DEMO_)[A-Z_]{2,60}")?e:"رفض الجسر الطلب");
+-   }
+-   JSONArray a=result.optJSONArray("assignments"),h=result.optJSONArray("archive");
+-   if(a==null)return label+"ردّ الجسر دون قائمة التكليفات.";
+-   return label+"عدد التكليفات الواردة من الجسر "+a.length()+"\nعدد الجلسات المؤرشفة "+(h==null?0:h.length())+"\n"+(a.length()==0?"أعاد الجسر قائمة فارغة.":"اضغط متابعة لمقارنة العدد بالقائمة المعروضة.");
+-  }catch(Exception e){return label+"تعذّر قراءة صيغة رد الجسر.";}
++
++ public static JSONArray check(String code,String nin,String hint)throws Exception{
++  return verify(new UrlConnectionBridgeTransport(),"__SAME_PLATFORM_BRIDGE_URL__",code,nin,hint);
++ }
++ static JSONArray verify(BridgeTransport transport,String url,String input,String nin,String hint)throws Exception{
++  String code=input.trim();
++  if(code.matches("(?i)REP-[0-9]{2}-[a-f0-9]{6}"))code=code.toUpperCase(java.util.Locale.ROOT);
++  if(code.isEmpty())return new JSONArray();
++  JSONObject q=new JSONObject().put("action","repMobile").put("operation","checkRepCode").put("repCode",code);
++  if(!code.matches("(?i)REP-[0-9]{2}-.+") && hint!=null)q.put("wilaya",hint);
++  BridgeHttpResponse http=transport.post(url,q.toString());
++  if(http.getStatusCode()!=200)throw new java.io.IOException("REP_NETWORK");
++  JSONObject result=new JSONObject(http.getBody());
++  if(!result.optBoolean("ok"))return new JSONArray();
++  String w=result.getString("wilaya"),id=result.getString("id");
++  if(!w.matches("[0-9]{2}")||id.isEmpty())throw new java.io.IOException("REP_SCOPE");
++  return new JSONArray().put(new JSONObject().put("wilaya",w).put("id",id).put("status","APPROVED").put("accessCode",code));
++ }
++ static String prepare(String body)throws Exception{
++  JSONObject q=new JSONObject(body);
++  String op=q.optString("operation");
++  if(op.equals("listMyAssignments")||op.equals("reportNotHeld"))q.remove("deviceId");
++  return q.toString();
+  }
+  public static BridgeHttpResponse send(BridgeTransport transport,String url,String body)throws Exception{
+-  boolean trace=false;String w="";
+-  try{JSONObject q=new JSONObject(body);trace="listMyAssignments".equals(q.optString("operation"));w=q.optString("wilaya");}catch(Exception ignored){}
+-  BridgeHttpResponse result;
+-  try{result=transport.post(url,body);}catch(Exception e){
+-   if(trace)display("لم يصل رد من الجسر. "+e.getClass().getSimpleName());
+-   throw e;
++  String request=prepare(body);
++  BridgeHttpResponse result=transport.post(url,request);
++  if(result.getStatusCode()==200){
++   try{
++    JSONObject r=new JSONObject(result.getBody());
++    if(!r.optBoolean("ok")) {
++     String e=r.optString("error");
++     if(e.equals("REP_DEVICE_BOUND"))display("بدأت هذه الجلسة على جهاز آخر. يمكن الاطلاع على التكليف من هنا فقط.");
++     else if(e.equals("REP_ACCOUNT_INVALID"))display("تعذرت مطابقة رمز الممثل مع البطاقة. أعد الدخول برمز حسابك واقرأ البطاقة مجددًا.");
++     else if(e.equals("REP_SESSION_CLOSED"))display("تم إغلاق هذه الجلسة ومزامنة محضرها.");
++    }
++   }catch(JSONException ignored){}
+   }
+-  if(trace)display(describe(w,result.getStatusCode(),result.getBody()));
+   return result;
+  }
+ }

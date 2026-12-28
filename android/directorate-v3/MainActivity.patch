@@ -1,0 +1,27 @@
+--- a/MainActivity.smali
++++ b/MainActivity.smali
+@@ -97609,7 +97609,7 @@
+ 
+     check-cast v2, Ljava/lang/String;
+ 
+-    invoke-direct {p0, v2}, Lcom/example/associatechDirectorate/MainActivity;->fetchRepresentativesFromGovernance(Ljava/lang/String;)Lorg/json/JSONArray;
++    invoke-static {p1, p2, v2}, Ldz/pilot/Trace;->check(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONArray;
+ 
+     move-result-object v2
+     :try_end_1
+@@ -117513,6 +117513,7 @@
+ 
+     invoke-interface {v0, v2}, Landroidx/compose/runtime/MutableState;->setValue(Ljava/lang/Object;)V
+ 
++    if-eqz p1, :keep_validated_rep
+     .line 3440
+     iget-object v0, p0, Lcom/example/associatechDirectorate/MainActivity;->approvedRepCodeState:Landroidx/compose/runtime/MutableState;
+ 
+@@ -117525,6 +117526,7 @@
+ 
+     invoke-interface {v0, v1}, Landroidx/compose/runtime/MutableState;->setValue(Ljava/lang/Object;)V
+ 
++    :keep_validated_rep
+     .line 3442
+     iget-object v0, p0, Lcom/example/associatechDirectorate/MainActivity;->cameraPurposeState:Landroidx/compose/runtime/MutableState;
+ 
