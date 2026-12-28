@@ -229,14 +229,11 @@ window.AT_ADMIN_PAGES = (() => {
             </div>
             <div class="form-group">
               <label class="form-label" for="set_centralEmail">البريد الإلكتروني المركزي</label>
-              <input class="form-input ltr" type="email" id="set_centralEmail" value="${U.esc(centralEmail)}">
+              <input class="form-input ltr" type="email" readonly id="set_centralEmail" value="${U.esc(centralEmail)}">
             </div>
             <div class="form-group">
               <label class="form-label" for="set_mailMode">وجهة بريد الملفات</label>
-              <select class="form-input" id="set_mailMode">
-                <option value="central" ${s.mailMode === "central" ? "selected" : ""}>بريد مركزي موحّد (مرحلة التجربة)</option>
-                <option value="perEntity" ${s.mailMode === "perEntity" ? "selected" : ""}>بريد خاص بكل جهة + نسخة للمركزي</option>
-              </select>
+              <select class="form-input" id="set_mailMode" disabled><option value="central">مركزي للمصالح • مسجّل للجمعيات والأعضاء والممثلين</option></select>
             </div>
             <div class="form-group">
               <label class="form-label" for="set_fbProject">معرّف مشروع Firebase (Project ID)</label>
@@ -253,7 +250,7 @@ window.AT_ADMIN_PAGES = (() => {
           </div>
           <div class="toolbar">
             <button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> حفظ إعدادات الربط</button>
-            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.configureNoticeRouting()">توجيه الإشعارات حسب الدور</button>
+            <button class="btn" type="button" onclick="AT_ADMIN_PAGES.configureNoticeRouting()">إدارة بريد إشعارات المصالح</button>
             <button class="btn btn-blue" type="button" onclick="AT_ADMIN_PAGES.pingBridge()"><i class="fas fa-plug"></i> اختبار الجسر (Ping)</button>
             <button class="btn btn-blue" type="button" onclick="AT_DRIVE_SYNC.pushBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-cloud-arrow-up"></i> نسخ احتياطي إلى Drive</button>
             <button class="btn" type="button" onclick="AT_DRIVE_SYNC.downloadBackup()" ${driveSyncUrl ? "" : "disabled"}><i class="fas fa-download"></i> تنزيل نسخة Drive</button>
@@ -272,13 +269,13 @@ window.AT_ADMIN_PAGES = (() => {
       const hideCodes = true;
       const rows = window.App.vis(window.state.entities).map(e => `<tr>
         <td><b>${U.esc(U.entityLabel(e.type, e.wilaya))}</b></td>
-        <td class="ltr small">${U.esc(e.email)}</td>
+        <td class="ltr small">${U.esc(e.notificationEmail || DEFAULT_CENTRAL_EMAIL)}<div dir="rtl">${e.notificationEmail?"مخصّص":"مركزي"}</div></td>
         ${hideCodes ? `<td>${U.badge("مخفي", "gray")}</td>` : `<td class="ltr"><code>${U.esc(e.code)}</code></td>`}
         <td>${U.badge(e.active === false ? "موقوف" : "نشط", e.active === false ? "danger" : "ok")}</td>
         <td>${canManage ? `<div class="row-actions">
           <button type="button" class="btn btn-sm" onclick="AT_FLOWS.toggleEntity('${U.esc(e.id)}')">${e.active === false ? "تفعيل" : "إيقاف"}</button>
           <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenEntity('${U.esc(e.id)}')">رمز جديد</button>
-          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('entity','${U.esc(e.id)}')">تعديل البريد</button>
+          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('entity','${U.esc(e.id)}')">بريد الإشعارات</button>
         </div>` : ""}</td>
       </tr>`);
 
@@ -294,7 +291,7 @@ window.AT_ADMIN_PAGES = (() => {
         canManage ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.registerEntity()"><i class="fas fa-plus"></i> إنشاء جهة وحساب</button>` : ""
       )
       + `<div class="alert alert-info">البريد المعتمد للإرسال: <b class="ltr">${U.esc(M.effectiveMail({ email: "" }))}</b> (${P.getSettings().mailMode === "central" ? "بريد مركزي" : "بريد لكل جهة"})</div>`
-      + `<div class="panel">${window.UI.table(["الجهة", "البريد", "رمز الدخول", "الحالة", "إجراءات"], rows)}</div>`
+      + `<div class="panel">${window.UI.table(["الجهة", "بريد الإشعارات", "رمز الدخول", "الحالة", "إجراءات"], rows)}</div>`
       + `<div class="panel"><h3>التغطية الوطنية للمديريات</h3>${window.UI.table(["الولاية", "الجمعيات", "محاضر مؤرشفة", "نسبة الإنجاز"], dirRows)}</div>`;
     },
 
@@ -479,29 +476,8 @@ window.AT_ADMIN_PAGES = (() => {
     }
   }
 
-  async function configureNoticeRouting() {
-    if (!P.hasPerm("settings.manage")) return;
-    const response = await M.noticeSettings();
-    if (!response.ok) {
-      return window.UI.toast(`تعذّر فتح إعدادات توجيه البريد (${response.error}). تحقّق من جلسة Google وصلاحيات الإدارة المركزية.`, "err");
-    }
-    const labels = { members: "الأعضاء", association: "الجمعيات", inspection: "المفتشية", representative: "الممثلون", directorate: "المديريات ومكاتب الجمعيات", central: "الإدارة المركزية" };
-    const { mode, addresses } = response.routing;
-    const values = await window.UI.formModal({
-      title: "توجيه الإشعارات حسب الدور",
-      desc: "عناوين الأسفل تُستخدم في وضع التجريب. في الوضع الفعلي يستخدم الجسر البريد المسجل لكل مستلم.",
-      ok: "حفظ توجيه البريد",
-      fields: [
-        { id: "mode", label: "وضع الإرسال", type: "select", options: [["registered", "الإرسال إلى البريد المسجّل"]], value: mode },
-        ...Object.entries(labels).map(([id, label]) => ({ id, label: `بريد التجربة — ${label}`, type: "email", required: true, value: addresses[id] }))
-      ]
-    });
-    if (!values) return;
-    const result = await M.noticeSettings({
-      mode: values.mode,
-      addresses: Object.fromEntries(Object.keys(labels).map(key => [key, values[key].trim()]))
-    });
-    window.UI.toast(result.ok ? "تم حفظ توجيه الإشعارات." : `تعذّر حفظ التوجيه (${result.error}).`, result.ok ? "ok" : "err");
+  function configureNoticeRouting() {
+    if (P.hasPerm("settings.manage")) window.App.go("entities");
   }
 
   async function testMail() {

@@ -3,13 +3,7 @@ window.AT_MAIL = (() => {
   const U = window.AT_UTILS;
 
   const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
-  const DEFAULT_TEST_ROUTING = {
-    enabled: true,
-    central: "djaghalifateh@gmail.com",
-    representative: "billallouaar81@gmail.com",
-    association: "champdetirainmlila@gmail.com",
-    members: "popip0001000@gmail.com"
-  };
+  const DEFAULT_TEST_ROUTING = {enabled:false};
 
   function settings() {
     return window.AT_PERMS?.getSettings?.() || {};
@@ -20,16 +14,9 @@ window.AT_MAIL = (() => {
   }
 
   function effectiveMail(target) {
-    const s = settings();
-    if (target?.forceEmail && target?.email) return target.email;
-    const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
-    if (test?.enabled) {
-      const kind = routeKindFor(target);
-      if (kind && test[kind]) return test[kind];
-    }
-    return (s.mailMode === "perEntity" && target?.email)
-      ? target.email
-      : (s.centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL);
+    const kind=target?.recipient?.kind || routeKindFor(target);
+    if(["inspection","bureau","directorate"].includes(kind))return target.notificationEmail || DEFAULT_CENTRAL_EMAIL;
+    return kind && kind!=="central" ? target?.email || "" : DEFAULT_CENTRAL_EMAIL;
   }
 
   let bridgeCredential = "";
@@ -269,7 +256,7 @@ window.AT_MAIL = (() => {
       return bridgeRequest({ action: "mail", to: payload.registeredEmail, subject: payload.subject, body: payload.body });
     }
     if (!payload.recipient) return { ok: false, error: "MAIL_RECIPIENT_NOT_FOUND" };
-    const result=await bridgeRequest({ action: "registeredNotice", ...request, recipient: payload.recipient, reportId: payload.reportId, correctionId: payload.correctionId });
+    const result=await bridgeRequest({ action: "registeredNotice", noticeType:payload.type, ...request, recipient: payload.recipient, reportId: payload.reportId, correctionId: payload.correctionId });
     if(payload.reportId && result.ok && result.mailSent!==true) return {ok:false,error:"MAIL_UNCONFIRMED"};
     return result;
   }
@@ -392,11 +379,11 @@ window.AT_MAIL = (() => {
   }
 
   function resolveRecipient(key) {
-    const fallbackEmail = settings().centralEmail || window.AT_CONFIG?.centralEmail || DEFAULT_CENTRAL_EMAIL;
+    const fallbackEmail = DEFAULT_CENTRAL_EMAIL;
     const [k, id] = String(key || "").split(":");
     if (k === "ent") {
       const e = window.state.entities.find(x => x.id === id);
-      return e && { label: window.AT_UTILS.entityLabel(e.type, e.wilaya), email: e.email || "", wilaya: e.wilaya, assocId: "", routeKind: ({ INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" })[e.type], recipient: { kind: ({ INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" })[e.type], id: e.id, wilaya: e.wilaya } };
+      return e && { label: window.AT_UTILS.entityLabel(e.type, e.wilaya), email: DEFAULT_CENTRAL_EMAIL, wilaya: e.wilaya, assocId: "", routeKind: ({ INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" })[e.type], recipient: { kind: ({ INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" })[e.type], id: e.id, wilaya: e.wilaya } };
     }
     if (k === "assoc") {
       const a = window.state.associations.find(x => x.id === id);
@@ -938,6 +925,7 @@ window.AT_MAIL = (() => {
     noticeSettings,
     disconnectBridge,
     bridgePost,
+    previewMinutes: (reportId,recipient)=>bridgeRequest({action:"previewMinutes",mode:"registered",previewOnly:true,reportId,recipient}),
     postNotice,
     clearDeliveredRecipient,
     bridgeGet,

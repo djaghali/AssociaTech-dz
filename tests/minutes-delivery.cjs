@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const read=p=>fs.readFileSync(p,'utf8');
-const sent=[], props=new Map(), queue=new Map();
+const stored=[],sent=[], props=new Map(), queue=new Map();
 const user={role:'INSPECTION',username:'INS-MODEL_3-04',wilaya:'04'};
 const grant={role:user.role,wilaya:'04',loginEmail:'owner@example.org',allow:['minutesOnly']};
 const arc={id:'ARC-1',assocId:'A',assocName:'Club',repId:'R',dossierId:'D',wilaya:'04',inspectionVisa:'INS/04/1',visaDate:'2026-12-28',accreditedAt:'2026-12-28',paperDocumentsConfirmed:true};
@@ -10,7 +10,7 @@ const records={'associatech_dz_archive/ARC-1':arc,'associatech_dz_clubs/A':{club
 const srv=vm.createContext({console,PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
   CacheService:{getScriptCache:()=>({get:()=>null,put(){}})},MailApp:{sendEmail:(...args)=>sent.push(args)}});
 vm.runInContext(read('apps-script/Code.gs'),srv);
-Object.assign(srv,{jsonOut_:x=>x,withScriptLock_:fn=>fn(),bridgeGoogleEmail_:()=>grant.loginEmail,bridgeDigest_:v=>v,firebaseMailRecord_:k=>records[k],reportPdf_:()=>({pdf:true})});
+Object.assign(srv,{jsonOut_:x=>x,withScriptLock_:fn=>fn(),bridgeGoogleEmail_:()=>grant.loginEmail,bridgeDigest_:v=>v,firebaseMailRecord_:k=>records[k],reportPdf_:()=>({pdf:true,getName:()=>"test.pdf"}),getOrCreateFolder_:()=>({createFile:b=>stored.push(b)}),storeScope_:()=>{},existingUpload_:()=>stored[0]});
 const call=d=>srv.doPost({postData:{contents:JSON.stringify(d)}});
 const auth={...user,idToken:'fake.token'};
 let seq=0;
@@ -26,6 +26,19 @@ client.findA=()=>club;
   assert.equal(queue.size,2);
   assert.ok([...queue.values()].every(o=>o.lastError==='BRIDGE_CREDENTIAL_REJECTED'));
   props.set('INSPECTION_MINUTES_OWNER_SHA256',grant.loginEmail);
+  for (const kind of ['inspection','bureau','directorate']) {
+    const t={email:'old@example.org',notificationEmail:'office@example.org'};
+    assert.equal(srv.officialAddress_({kind},t,false),'djaghalifateh@gmail.com');
+    assert.equal(srv.officialAddress_({kind},t,true),t.notificationEmail);
+    assert.equal(srv.officialAddress_({kind},{email:t.email},true),'djaghalifateh@gmail.com');
+  }
+  for (const kind of ['representative','association','members']) {
+    assert.equal(srv.officialAddress_({kind},{email:'own@example.org'},true),'own@example.org');
+    assert.equal(srv.officialAddress_({kind},{email:'missing@example.invalid'},true),'');
+  }
+  const preview=()=>call({action:"previewMinutes",mode:"registered",portalAuth:auth,reportId:arc.id,recipient:{kind:"association",id:"A",wilaya:"04"},previewOnly:true});
+  assert.equal(preview().sent,false);
+  assert.equal(sent.length,0);
   for(let i=1;i<=69;i++){
     const wilaya=String(i).padStart(2,'0');
     assert.equal(call({action:'authorize',portalAuth:{...auth,wilaya,username:'INS-MODEL_2-'+wilaya}}).ok,true);
@@ -38,6 +51,8 @@ client.findA=()=>club;
   assert.equal(await w.AT_MAIL.restoreBridge(),true);
   await new Promise(done=>setTimeout(done,1500));
   assert.equal(queue.size,0);
+  assert.equal(preview().sent,true);
+  assert.equal(stored.length,1);
   assert.deepEqual(sent.map(a=>a[0]).sort(),[club.email,rep.email]);
   assert.ok(sent.every(a=>a[3].attachments[0].pdf && a[1].includes(arc.inspectionVisa)));
   assert.equal((await client.deliverMinutes(arc,'subject','body')).ok,true);

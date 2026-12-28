@@ -11,13 +11,7 @@ window.AT_CONFIG = {
   },
   driveSyncUrl: "https://script.google.com/macros/s/AKfycbyFbMNaiQDbCSaRtghlB-6mIYcSHxMGorUpJgnGZUnT0DimN4pTjh1l7xyT-FRQmhcVCA/exec",
   centralEmail: "djaghalifateh@gmail.com",
-  testMailRouting: {
-    enabled: false,
-    central: "djaghalifateh@gmail.com",
-    representative: "billallouaar81@gmail.com",
-    association: "champdetirainmlila@gmail.com",
-    members: "popip0001000@gmail.com"
-  },
+  testMailRouting: {enabled:false},
   statePath: "associatech_dz/portal_state",
   collections: {
     clubs: "associatech_dz_clubs",

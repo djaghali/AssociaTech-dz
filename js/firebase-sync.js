@@ -517,7 +517,11 @@ window.AT_SYNC = (() => {
         window.state.directorates=Array.from(byId.values());
       }
       if (Array.isArray(g.entities)) g.entities.forEach(e => {
-        if (e?.id && shouldReplace(entMap.get(e.id), e, docStamp)) entMap.set(e.id, { ...e, updatedAt: e.updatedAt || docStamp });
+        if (!e?.id)return;
+        const old=entMap.get(e.id);
+        const base=shouldReplace(old,e,docStamp)?{...e,updatedAt:e.updatedAt||docStamp}:old;
+        const route=(old?.notificationUpdatedAt||"")>(e.notificationUpdatedAt||"")?old:e;
+        if(base) entMap.set(e.id,route.notificationUpdatedAt?{...base,notificationEmail:route.notificationEmail||"",notificationUpdatedAt:route.notificationUpdatedAt}:base);
       });
       if(g.representatives) Object.values(g.representatives).forEach(r => {
         if(repMap.get(r?.id)?.status==="DELETED" && r?.status!=="DELETED")return;

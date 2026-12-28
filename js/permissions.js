@@ -127,7 +127,7 @@ window.AT_PERMS = (() => {
     const settings = {
       ...DEFAULT_SETTINGS,
       ...withoutBridgeSecrets(saved),
-      centralEmail: saved.centralEmail || DEFAULT_SETTINGS.centralEmail,
+      centralEmail: DEFAULT_SETTINGS.centralEmail, mailMode:"central",
       firebaseProjectId: DEFAULT_SETTINGS.firebaseProjectId,
       firebaseAuthDomain: DEFAULT_SETTINGS.firebaseAuthDomain,
       firebaseDatabaseURL: DEFAULT_SETTINGS.firebaseDatabaseURL

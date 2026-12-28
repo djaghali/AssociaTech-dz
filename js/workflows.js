@@ -20,7 +20,30 @@ window.AT_FLOWS = (() => {
   });
   const entityNoticeKind = { INSPECTION: "inspection", DIRECTORATE: "directorate", BUREAU: "bureau" };
 
+  async function editOfficeMail(id) {
+    const user=window.currentUser, office=window.state.entities.find(e=>e.id===id);
+    if(!user || !office || !entityNoticeKind[office.type])return;
+    const own=user.entityId===id && user.wilaya===office.wilaya &&
+      user.role===({BUREAU:"DJS-BUREAU",DIRECTORATE:"DJS-DIRECTOR",INSPECTION:"INSPECTION"})[office.type];
+    if(!own && !(user.role==="MJS-ADMIN" && P.hasPerm("entities.manage")))return;
+    const input=await window.UI.formModal({title:"بريد إشعارات "+office.name,
+      desc:"يخص الإشعارات فقط. اترك الحقل فارغًا لاستعادة البريد المركزي "+window.AT_CONFIG.centralEmail,
+      fields:[{type:"email",id:"email",label:"عنوان الاستقبال",value:office.notificationEmail||""},
+        {type:"checkbox",id:"reset",label:"استعادة البريد المركزي"}]});
+    if(!input || user!==window.currentUser || !window.state.entities.includes(office))return;
+    const email=input.reset?"":input.email.trim().toLowerCase();
+    if(email && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(email))return window.UI.toast("العنوان غير صالح","err");
+    office.notificationEmail=email===window.AT_CONFIG.centralEmail?"":email;
+    office.notificationUpdatedAt=office.updatedAt=new Date().toISOString();
+    S.logAudit("تعديل بريد إشعارات المصلحة",office.name,office.wilaya,office.notificationEmail?"عنوان مخصص":"البريد المركزي");
+    await S.saveState({wilaya:own?office.wilaya:"00",governance:true,audit:true});
+    window.App.render();
+    window.UI.toast("حُفظ اختيار بريد الإشعارات.","ok");
+  }
+
   async function editRegisteredEmail(kind, id) {
+    if(kind==="entity")return editOfficeMail(id);
+    if(!["association","representative"].includes(kind))return;
     const list = kind === "association" ? window.state.associations
       : kind === "representative" ? window.state.representatives : window.state.entities;
     const allowed = kind === "association" ? P.hasPerm("assoc.create")
@@ -1017,6 +1040,36 @@ window.AT_FLOWS = (() => {
     const expiresAt = new Date(Math.max(Date.now() + 86400000, Date.parse(d.submittedAt + "T23:59:59+01:00") + 2 * 86400000)).toISOString();
     d.repSession = { codeHash: Array.from(digest, b => b.toString(16).padStart(2, "0")).join(""),
       round: Number(d.convocationRound || 1), repId: d.repId, expiresAt, issuedAt: new Date().toISOString() };
+  }
+
+  async function reviewMinutesMail(id){
+    return runGuarded("minutes-mail:"+id, async()=>{
+      const user=window.currentUser, arc=window.state.archive.find(a=>a.id===id);
+      if(user?.role!=="INSPECTION" || !P.hasPerm("pv.accredit") || !arc?.accreditedAt || arc.wilaya!==user.wilaya)return;
+      const refs=[{kind:"association",id:arc.assocId,wilaya:arc.wilaya}];
+      if(arc.repId && arc.documentKind!=="NO_QUORUM")refs.push({kind:"representative",id:arc.repId,assocId:arc.assocId,wilaya:arc.wilaya});
+      const status=await Promise.all(refs.map(r=>M.previewMinutes(id,r)));
+      if(user!==window.currentUser)return;
+      const valid=(s)=>s.ok && s.preview && s.visa===arc.inspectionVisa;
+      const lines=status.map((s,i)=>(i?"الممثل":"الجمعية")+" — "+(valid(s)?s.recipient+(s.sent?" (مؤكد)":" (غير مؤكد)"):(s.error||"تعذر التحقق")));
+      const pending=status.map((s,i)=>valid(s)&&!s.sent?refs[i]:null).filter(Boolean);
+      const input=await window.UI.formModal({title:"إرسال المحضر "+arc.inspectionVisa,
+        desc:lines.join(" • "),fields:[],ok:pending.length?"إرسال النسخ غير المؤكدة فقط":"إغلاق"});
+      if(!input || !pending.length || user!==window.currentUser)return;
+      const results=await Promise.all(pending.map(async ref=>{
+        const previous=S.getSyncQueue().find(o=>o.kind==="EMAIL_NOTICE" && o.payload?.reportId===id && !o.payload.correctionId &&
+          o.payload.recipient?.kind===ref.kind && o.payload.recipient.id===ref.id && (!o.payload.owner || o.payload.owner===user.username));
+        if(previous) {
+          const r=await M.postNotice(previous.payload,previous.id);
+          if(r.ok && r.confirmed) S.dequeueSyncOp(previous.id);
+          else S.enqueueSyncOp({...previous,lastError:r.error||"MAIL_UNCONFIRMED"});
+          return r;
+        }
+        return M.sendMail("اعتماد رسمي لمحضر الجمعية العامة — "+arc.assocName+" ("+arc.inspectionVisa+")",
+          "رقم المحضر: "+arc.inspectionVisa,{recipient:ref,routeKind:ref.kind},"PV_ACCREDITED",{reportId:id,owner:user.username});
+      }));
+      window.UI.toast(results.map((r,i)=>(pending[i].kind==="association"?"الجمعية":"الممثل")+" — "+(r.ok&&r.confirmed?"تأكد الإرسال":r.error||"غير مؤكد")).join("، "),results.every(r=>r.ok)?"ok":"warn");
+    });
   }
 
   async function deliverMinutes(arc,subject,body,correctionId) {
@@ -2960,7 +3013,7 @@ window.AT_FLOWS = (() => {
     targetBox.innerHTML = `<label class="doc-check-item"><input type="checkbox" ${allChecked ? "checked" : ""} onchange="AT_FLOWS.selectAllNoticeRecipients(this.checked)"><span>تحديد كل النتائج (${filtered.length})</span></label>`
       + (filtered.length ? filtered.map(x => `<label class="doc-check-item"><input type="checkbox" value="${U.esc(x.id)}" ${noticeSelection.has(x.id) ? "checked" : ""} onchange="AT_FLOWS.toggleNoticeRecipient(this.value,this.checked)"><span><b>${U.esc(x.name || x.fullName)}</b> — ${U.esc(U.wName(x.wilaya))}</span></label>`).join("") : `<div class="small muted">لا توجد جهات مطابقة للبحث.</div>`);
     const selected = list.filter(x => noticeSelection.has(x.id));
-    const emails = selected.map(x => x.email).filter(Boolean);
+    const emails = selected.map(x => entityNoticeKind[x.type] ? x.notificationEmail || window.AT_CONFIG.centralEmail : x.email).filter(Boolean);
     if (U.$("noticeEmails")) U.$("noticeEmails").value = emails.join("; ");
     if (U.$("noticeSelectionCount")) U.$("noticeSelectionCount").textContent = `${selected.length} جهة محددة`;
   }
@@ -3171,7 +3224,7 @@ window.AT_FLOWS = (() => {
 
   return {
     createAssoc, setAssocStatus, regenCode, deleteAssoc, viewAssoc, approvedApplicantsPanelHtml,
-    editRegisteredEmail,
+    editRegisteredEmail, reviewMinutesMail,
     maskMemberNin, restoreMemberNames, submitMembershipApplication, addMember, editMemberEmail, removeMember, togglePaid, importMembers,
     viewArchiveFiles, requestGA, approveGA, confirmGAAppointment, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,

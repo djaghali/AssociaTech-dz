@@ -274,6 +274,7 @@ window.AT_PAGES = (() => {
       <button class="btn btn-sm" onclick="AT_FLOWS.viewArchiveFiles('${id}')">مرفقات المحضر</button>
       ${P.hasPerm("archive.admin_file.view") ? `<button class="btn btn-sm btn-blue" onclick="AT_FLOWS.viewAssocAdminFile('${U.esc(arc.assocId)}','${id}')">الملف الإداري</button>` : ""}
       ${versions.map(c => `<button class="btn btn-sm" onclick="AT_FLOWS.viewPV('${id}','${U.esc(c.id)}')">تصحيح <bdi>${U.esc(c.inspectionVisa)}</bdi></button>`).join("")}
+      ${window.App.role()==="INSPECTION" && P.hasPerm("pv.accredit") && arc.inspectionVisa && arc.accreditedAt ? `<button class="btn btn-sm no-print" onclick="AT_FLOWS.reviewMinutesMail('${id}')">حالة إرسال المحضر</button>`:""}
       ${flows.canCorrect(arc) ? `<button class="btn btn-sm btn-primary no-print" onclick="AT_FLOWS.openCorrection('${id}')">محضر تصحيحي</button>` : ""}
     </div>`;
   }
@@ -431,7 +432,10 @@ window.AT_PAGES = (() => {
     overview() {
       const { useNational, A, D, C, Ap, results, Arc } = getOverviewDatasets();
       if (["DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION"].includes(window.App.role())) {
-        return wilayaOverview(A, D, C, Ap, results, Arc.filter(r => r.inspectionVisa && r.accreditedAt));
+        const office=window.state.entities.find(e=>e.id===window.currentUser.entityId);
+        const mail=office ? `<div class="toolbar"><span>بريد إشعارات المصلحة <bdi>${U.esc(office.notificationEmail||window.AT_CONFIG.centralEmail)}</bdi></span>
+          <button class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('entity','${U.esc(office.id)}')">تغيير بريد الإشعارات</button></div>` : "";
+        return mail+wilayaOverview(A, D, C, Ap, results, Arc.filter(r => r.inspectionVisa && r.accreditedAt));
       }
       const pendPV = results.filter(r => !r.accredited).length;
       const conflicts = P.hasPerm("conflicts.view") ? S.detectNinConflicts() : [];
