@@ -1,0 +1,296 @@
+--- a/MainActivity.smali
++++ b/MainActivity.smali
+@@ -101041,279 +101041,9 @@
+ 
+     move-result-object v4
+ 
+-    check-cast v4, Ljava/lang/CharSequence;
+-
+-    const-string v5, "\u0627\u0633\u062a\u062b\u0646\u0627\u0626\u064a\u0629"
+-
+-    check-cast v5, Ljava/lang/CharSequence;
+-
+-    const/4 v6, 0x1
+-
+-    invoke-static {v4, v5, v6}, Lkotlin/text/StringsKt;->contains(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Z)Z
+-
+-    move-result v4
+-
+-    if-nez v4, :cond_2
+-
+-    iget-object v4, v0, Lcom/example/associatechDirectorate/MainActivity;->assemblyTypeState:Landroidx/compose/runtime/MutableState;
+-
+-    invoke-interface {v4}, Landroidx/compose/runtime/MutableState;->getValue()Ljava/lang/Object;
+-
+-    move-result-object v4
+-
+-    check-cast v4, Ljava/lang/CharSequence;
+-
+-    const-string v5, "EXTRA"
+-
+-    check-cast v5, Ljava/lang/CharSequence;
+-
+-    invoke-static {v4, v5, v6}, Lkotlin/text/StringsKt;->contains(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Z)Z
+-
+-    move-result v4
+-
+-    if-nez v4, :cond_2
+-
+-    .line 3905
+-    iget-object v4, v0, Lcom/example/associatechDirectorate/MainActivity;->assemblyTypeState:Landroidx/compose/runtime/MutableState;
+-
+-    invoke-interface {v4}, Landroidx/compose/runtime/MutableState;->getValue()Ljava/lang/Object;
+-
+-    move-result-object v4
+-
+-    check-cast v4, Ljava/lang/CharSequence;
+-
+-    const-string v5, "\u0627\u0646\u062a\u062e\u0627\u0628\u064a\u0629"
+-
+-    check-cast v5, Ljava/lang/CharSequence;
+-
+-    invoke-static {v4, v5, v6}, Lkotlin/text/StringsKt;->contains(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Z)Z
+-
+-    move-result v4
+-
+-    if-nez v4, :cond_1
+-
+-    iget-object v4, v0, Lcom/example/associatechDirectorate/MainActivity;->assemblyTypeState:Landroidx/compose/runtime/MutableState;
+-
+-    invoke-interface {v4}, Landroidx/compose/runtime/MutableState;->getValue()Ljava/lang/Object;
+-
+-    move-result-object v4
+-
+-    check-cast v4, Ljava/lang/CharSequence;
+-
+-    const-string v5, "ELEC"
+-
+-    check-cast v5, Ljava/lang/CharSequence;
+-
+-    invoke-static {v4, v5, v6}, Lkotlin/text/StringsKt;->contains(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Z)Z
+-
+-    move-result v4
+-
+-    if-nez v4, :cond_1
+-
+-    .line 3906
+-    const-string v4, "AGO"
+-
+-    goto :goto_0
+-
+-    .line 3905
+-    :cond_1
+-    const-string v4, "ELE"
+-
+-    goto :goto_0
+-
+-    .line 3904
+-    :cond_2
+-    const-string v4, "AGE"
+-
+-    .line 3903
+-    :goto_0
+-    nop
+-
+-    .line 3908
+-    .local v4, "typePrefix":Ljava/lang/String;
+-    const-string v5, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+-
+-    .line 3909
+-    .local v5, "chars":Ljava/lang/String;
+-    const/4 v7, 0x0
+-
+-    .line 3911
+-    .local v7, "code":Ljava/lang/String;
+-    :goto_1
+-    new-instance v8, Lkotlin/ranges/IntRange;
+-
+-    const/4 v9, 0x3
+-
+-    invoke-direct {v8, v6, v9}, Lkotlin/ranges/IntRange;-><init>(II)V
+-
+-    check-cast v8, Ljava/lang/Iterable;
+-
+-    .local v8, "$this$map\\2":Ljava/lang/Iterable;
+-    const/4 v9, 0x0
+-
+-    .line 5195
+-    .local v9, "$i$f$map\\2\\3911":I
+-    new-instance v10, Ljava/util/ArrayList;
+-
+-    const/16 v11, 0xa
+-
+-    invoke-static {v8, v11}, Lkotlin/collections/CollectionsKt;->collectionSizeOrDefault(Ljava/lang/Iterable;I)I
+-
+-    move-result v11
+-
+-    invoke-direct {v10, v11}, Ljava/util/ArrayList;-><init>(I)V
+-
+-    check-cast v10, Ljava/util/Collection;
+-
+-    .local v10, "destination\\3":Ljava/util/Collection;
+-    move-object v11, v8
+-
+-    .local v11, "$this$mapTo\\3":Ljava/lang/Iterable;
+-    const/4 v12, 0x0
+-
+-    .line 5196
+-    .local v12, "$i$f$mapTo\\3\\5195":I
+-    invoke-interface {v11}, Ljava/lang/Iterable;->iterator()Ljava/util/Iterator;
+-
+-    move-result-object v13
+-
+-    :goto_2
+-    invoke-interface {v13}, Ljava/util/Iterator;->hasNext()Z
+-
+-    move-result v14
+-
+-    if-eqz v14, :cond_3
+-
+-    move-object v14, v13
+-
+-    check-cast v14, Lkotlin/collections/IntIterator;
+-
+-    invoke-virtual {v14}, Lkotlin/collections/IntIterator;->nextInt()I
+-
+-    move-result v14
+-
+-    .line 5197
+-    .local v14, "item\\3":I
+-    move v15, v14
+-
+-    .local v15, "it\\4":I
+-    const/16 v16, 0x0
+-
+-    .line 3911
+-    .local v16, "$i$a$-map-MainActivity$getOrCreateVoterSecretCode$suffix$1\\4\\5197\\0":I
+-    iget-object v6, v0, Lcom/example/associatechDirectorate/MainActivity;->secureRandom:Ljava/security/SecureRandom;
+-
+-    move-object/from16 v17, v7
+-
+-    .end local v7    # "code":Ljava/lang/String;
+-    .local v17, "code":Ljava/lang/String;
+-    invoke-virtual {v5}, Ljava/lang/String;->length()I
+-
+-    move-result v7
+-
+-    invoke-virtual {v6, v7}, Ljava/security/SecureRandom;->nextInt(I)I
+-
+-    move-result v6
+-
+-    invoke-virtual {v5, v6}, Ljava/lang/String;->charAt(I)C
+-
+-    move-result v6
+-
+-    .end local v15    # "it\\4":I
+-    .end local v16    # "$i$a$-map-MainActivity$getOrCreateVoterSecretCode$suffix$1\\4\\5197\\0":I
+-    invoke-static {v6}, Ljava/lang/Character;->valueOf(C)Ljava/lang/Character;
+-
+-    move-result-object v6
+-
+-    .line 5197
+-    invoke-interface {v10, v6}, Ljava/util/Collection;->add(Ljava/lang/Object;)Z
+-
+-    move-object/from16 v7, v17
+-
+-    const/4 v6, 0x1
+-
+-    goto :goto_2
+-
+-    .line 5198
+-    .end local v14    # "item\\3":I
+-    .end local v17    # "code":Ljava/lang/String;
+-    .restart local v7    # "code":Ljava/lang/String;
+-    :cond_3
+-    move-object/from16 v17, v7
+-
+-    .end local v7    # "code":Ljava/lang/String;
+-    .end local v10    # "destination\\3":Ljava/util/Collection;
+-    .end local v11    # "$this$mapTo\\3":Ljava/lang/Iterable;
+-    .end local v12    # "$i$f$mapTo\\3\\5195":I
+-    .restart local v17    # "code":Ljava/lang/String;
+-    move-object v6, v10
+-
+-    check-cast v6, Ljava/util/List;
+-
+-    .line 5195
+-    nop
+-
+-    .end local v8    # "$this$map\\2":Ljava/lang/Iterable;
+-    .end local v9    # "$i$f$map\\2\\3911":I
+-    move-object/from16 v18, v6
+-
+-    check-cast v18, Ljava/lang/Iterable;
+-
+-    .line 3911
+-    const-string v6, ""
+-
+-    move-object/from16 v19, v6
+-
+-    check-cast v19, Ljava/lang/CharSequence;
+-
+-    const/16 v25, 0x3e
+-
+-    const/16 v26, 0x0
+-
+-    const/16 v20, 0x0
+-
+-    const/16 v21, 0x0
+-
+-    const/16 v22, 0x0
+-
+-    const/16 v23, 0x0
+-
+-    const/16 v24, 0x0
+-
+-    invoke-static/range {v18 .. v26}, Lkotlin/collections/CollectionsKt;->joinToString$default(Ljava/lang/Iterable;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ILjava/lang/CharSequence;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/String;
+-
+-    move-result-object v6
+-
+-    .line 3912
+-    .local v6, "suffix":Ljava/lang/String;
+-    new-instance v7, Ljava/lang/StringBuilder;
+-
+-    invoke-direct {v7}, Ljava/lang/StringBuilder;-><init>()V
+-
+-    invoke-virtual {v7, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+-
+-    move-result-object v7
+-
+-    invoke-virtual {v7, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+-
+-    move-result-object v7
+-
+-    invoke-virtual {v7}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+-
+-    move-result-object v7
+-
+-    .line 3913
+-    .end local v6    # "suffix":Ljava/lang/String;
+-    .end local v17    # "code":Ljava/lang/String;
+-    .restart local v7    # "code":Ljava/lang/String;
+-    invoke-static {}, Ldz/pilot/Receipt;->ticket()Ljava/lang/String;
++    check-cast v4, Ljava/lang/String;
++    invoke-static {v4, v3}, Ldz/pilot/Receipt;->ticket(Ljava/lang/String;Ljava/util/Set;)Ljava/lang/String;
+     move-result-object v7
+-    invoke-interface {v3, v7}, Ljava/util/Set;->contains(Ljava/lang/Object;)Z
+-
+-    move-result v6
+-
+-    if-nez v6, :cond_4
+-
+     .line 3914
+     iget-object v6, v0, Lcom/example/associatechDirectorate/MainActivity;->voterSecretCodesMapState:Landroidx/compose/runtime/MutableState;
+ 
+@@ -101330,11 +101060,6 @@
+     .line 3915
+     return-object v7
+ 
+-    .line 3913
+-    :cond_4
+-    const/4 v6, 0x1
+-
+-    goto/16 :goto_1
+ .end method
+ 
+ .method private final grantValid(Ljava/lang/String;Ljava/lang/String;)Z

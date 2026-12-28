@@ -1,0 +1,29 @@
+--- a/Receipt.java
++++ b/Receipt.java
+@@ -6,11 +6,21 @@
+ import java.io.IOException;
+ import org.json.*;
+ public final class Receipt{
+- public static String ticket(){
+-  byte[] bytes=new byte[8];new java.security.SecureRandom().nextBytes(bytes);
+-  StringBuilder s=new StringBuilder("VT");
+-  for(int i=0;i<8;i++){if(i%2==0)s.append('-');s.append(String.format(java.util.Locale.ROOT,"%02X",bytes[i]&255));}
+-  return s.toString();
++ private static final java.security.SecureRandom random = new java.security.SecureRandom();
++ public static String ticket(String type,java.util.Set<String> used){
++  String t=type.trim().toUpperCase(java.util.Locale.ROOT);
++  String prefix=t.contains("استثنائية")||t.contains("EXTRA")||t.equals("AGEX")||t.equals("AGX")?"AGX-":
++     t.contains("انتخابية")||t.contains("ELEC")||t.equals("AGE")||t.equals("ELE")?"AGE-":"AGO-";
++  final String alphabet="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
++  int start=random.nextInt(46656);
++  for(int i=0;i<46656+32;i++){
++   int n=i<32?random.nextInt(46656):(start+i-32)%46656;
++   int x=n/1296,y=n/36%36,z=n%36;
++   if(Math.min(x,Math.min(y,z))>=10||Math.max(x,Math.max(y,z))<10)continue;
++   String code=prefix+alphabet.charAt(x)+alphabet.charAt(y)+alphabet.charAt(z);
++   if(!used.contains(code))return code;
++  }
++  throw new IllegalStateException("VOTE_CODES_EXHAUSTED");
+  }
+  private static volatile SharedPreferences prefs;
+  public static void init(Context ctx){prefs=ctx.getSharedPreferences("receipt_v1",Context.MODE_PRIVATE);}

@@ -1300,13 +1300,16 @@ function repRouteDigest_(routing,a) {
   return bridgeDigest_(JSON.stringify(route));
 }
 // One ticket for a whole ballot. This operation never receives individual choices.
-function repCodeValid_(code) {
-  return typeof code === "string" && /^VT-(?:[A-F0-9]{4}-){3}[A-F0-9]{4}$/.test(code);
+function repCodeValid_(code,type) {
+  if(typeof code!=="string")return false;
+  if(/^VT-(?:[A-F0-9]{4}-){3}[A-F0-9]{4}$/.test(code))return true;
+  const match=/^(AGO|AGX|AGE)-([A-Z0-9]{3})$/.exec(code);
+  return !!match && match[1]===repSessionTypeCode_(type) && /[A-Z]/.test(match[2]) && /[0-9]/.test(match[2]);
 }
 function repReceipt_(p,g,a,routing) {
   if (p.mode !== routing.mode || p.sessionId !== g.sessionId || (g.receiptRoute && g.receiptRoute!==repRouteDigest_(routing,a))) repFail_("REP_RECEIPT_SCOPE");
   const allowed = ["action","operation","demoKey","portalAuth","grant","deviceId","mode","sessionId","memberId","voteCode"];
-  if (Object.keys(p).some(k=>!allowed.includes(k)) || !repCodeValid_(p.voteCode)) repFail_("REP_RECEIPT_INVALID");
+  if (Object.keys(p).some(k=>!allowed.includes(k)) || !repCodeValid_(p.voteCode,a.bundle.type)) repFail_("REP_RECEIPT_INVALID");
   const b=a.bundle, i=b.members.findIndex(m=>m.id===p.memberId), m=b.members[i];
   if (!m || !m.paid || m.category==="NON_VOTING" ||
       !b.agenda.some(x=>x.executiveAllowed || m.category!=="EXECUTIVE")) repFail_("REP_RECEIPT_INELIGIBLE");
@@ -1367,7 +1370,7 @@ function repVoteSheet_(r,b,attendance,votes,elections) {
     }
   }
   const result=sheet.map(row=>{
-    if(!row || !repCodeValid_(row.voteCode) || codeSet.has(row.voteCode) ||
+    if(!row || !repCodeValid_(row.voteCode,b.type) || codeSet.has(row.voteCode) ||
        Object.keys(row).some(k=>!["voteCode","choices"].includes(k)) ||
        !row.choices || typeof row.choices!=="object" || Array.isArray(row.choices)) invalid();
     codeSet.add(row.voteCode);
