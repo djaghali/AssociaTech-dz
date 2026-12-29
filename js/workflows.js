@@ -109,7 +109,7 @@ window.AT_FLOWS = (() => {
 
       const association = {
         id, wilaya: w, name: v.name, level: v.level, accreditation: v.acc,
-        accessCode: code, email: v.email, status: "نشطة", driveAttachments: []
+        accessCode: code, email: v.email, status: "نشطة", members: [], registerEstablished: true, driveAttachments: []
       };
       window.state.associations.push(association);
       window.state.accounts.push({
@@ -225,26 +225,24 @@ window.AT_FLOWS = (() => {
   }
 
   function viewAssoc(id) {
-    const a = findA(id);
+    const a = window.App.vis(window.state.associations).find(x=>x.id===id);
     if (!a) return;
-    const ds = window.state.dossiers.filter(x => x.assocId === id);
+    const ds = window.App.vis(window.state.dossiers).filter(x => x.assocId === id);
     const fs = M.visibleFiles().filter(f => f.assocId === id);
     const [sl, sc] = U.assocStatus(a.status);
-    const lastD = ds.slice(-1)[0];
-    const membersEditable = lastD && !["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(lastD.status);
-    const q = S.calculateQuorum(lastD);
-    const members = lastD?.members || [];
+    const members = S.registeredMembers(a);
+    const q = S.calculateQuorum(members);
     const memberRows = members.map((m, index) => {
       const category = window.AT_CONST.MEMBER_CATEGORIES[m.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
       const paid = m.category === "NON_VOTING"
         ? U.badge("مستثنى من التصويت", "gray")
-        : P.hasPerm("members.paid") && membersEditable
-          ? `<button type="button" class="paid-toggle-btn ${m.paid ? "is-paid" : "is-unpaid"}" onclick="AT_FLOWS.togglePaid('${U.esc(lastD.id)}',${index})">${m.paid ? "مسدد" : "غير مسدد"}</button>`
+        : P.hasPerm("members.paid") && canEditPayment(a)
+          ? `<button type="button" class="paid-toggle-btn ${m.paid ? "is-paid" : "is-unpaid"}" onclick="AT_FLOWS.togglePaid('${U.esc(a.id)}',${index})">${m.paid ? "مسدد" : "غير مسدد"}</button>`
           : U.badge(m.paid ? "مسدد" : "غير مسدد", m.paid ? "ok" : "danger");
       return `<tr>
-        <td>${P.hasPerm("members.remove") && membersEditable ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(lastD.id)}',${index})">شطب مسبب</button>` : "—"}</td>
+        <td>${P.hasPerm("members.remove") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(a.id)}',${index})">شطب مسبب</button>` : "—"}</td>
         <td><b>${U.esc(m.name)}</b>${m.email ? `<div class="small ltr">${U.esc(m.email)}</div>` : ""}
-          ${P.hasPerm("members.add") && membersEditable ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(lastD.id)}',${index})">تعديل بيانات العضو</button>` : ""}</td>
+          ${P.hasPerm("members.add") ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(a.id)}',${index})">تعديل بيانات العضو</button>` : ""}</td>
         <td class="ltr">${U.esc(maskMemberNin(m.nin))}</td>
         <td>${U.esc(m.position)} ${U.badge(category.label.split("(")[0].trim(), category.badgeClass)}</td>
         <td>${paid}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
@@ -267,16 +265,16 @@ window.AT_FLOWS = (() => {
           ${P.hasPerm("assoc.create") ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('association','${U.esc(a.id)}')">تعديل البريد</button>` : ""}</dd>
       </dl>
       <div class="quorum-box" style="margin-top:12px">
-        <b>ملخص النصاب (${q.ratioLabel}):</b> الأعضاء المسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب المطلوب: <b>${q.quorumRequired}</b> (حاضرون دون تصويت مستثنون: ${q.nonVotingCount})
+        <b>ملخص النصاب (${q.ratioLabel}):</b> الأعضاء المسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب المطلوب: <b>${q.quorumRequired}</b>
         <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>
       </div>
       <div class="panel" style="margin-top:12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3>الأعضاء وحساب النصاب (${members.length})</h3><div class="toolbar no-print">${memberActions}</div></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3>سجل المنخرطين (${members.length})</h3><div class="toolbar no-print">${memberActions}</div></div>
         ${window.UI.table(["العمليات", "العضو", "رقم التعريف الوطني", "الصفة والفئة", "الاشتراك والتصويت"], memberRows, "لا توجد قائمة أعضاء مرتبطة بهذه الجمعية بعد.")}
       </div>
       ${approvedApplicantsPanelHtml(a)}
       <h3 style="margin:14px 0 6px">الجمعيات العامة</h3>
-      ${window.UI.table(["النوع", "الحالة", "الموعد"], ds.map(x => { const [l, c] = U.gaStatus(x.status); return `<tr><td>${U.gaType(x.type)}</td><td>${U.badge(l, c)}</td><td>${U.esc(x.submittedAt)}</td></tr>`; }), "لا توجد جمعيات عامة.")}
+      ${window.UI.table(["النوع", "الحالة", "الموعد", "القوائم"], ds.map(x => { const [l, c] = U.gaStatus(x.status); return `<tr><td>${U.gaType(x.type)}</td><td>${U.badge(l, c)}</td><td>${U.esc(x.submittedAt)}</td><td><button class="btn btn-sm" data-id="${U.esc(x.id)}" onclick="AT_FLOWS.viewDossier(this.dataset.id)">المشاركون والحضور</button></td></tr>`; }), "لا توجد جمعيات عامة.")}
       <h3 style="margin:14px 0 6px">الملفات المرتبطة</h3>
       ${window.UI.table(["الملف", "التصنيف", ""], fs.map(f => `<tr><td>${U.esc(f.name)}</td><td>${U.esc(f.category)}</td><td><button class="btn btn-sm" onclick="AT_MAIL.openFile('${f.id}')">معاينة</button></td></tr>`), "لا توجد ملفات.")}`,
       true
@@ -284,22 +282,47 @@ window.AT_FLOWS = (() => {
   }
 
   /* ------------ 2. الأعضاء واستيراد القوائم والنصاب ------------ */
-  function ensureActiveDossier(aid) {
-    const a = findA(aid);
-    if (!a) return null;
-    let d = window.state.dossiers.filter(x => x.assocId === aid && !["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(x.status)).slice(-1)[0];
-    if (!d) {
-      d = {
-        id: `DOS-${aid}-${Date.now().toString(36)}`,
-        wilaya: a.wilaya, assocId: a.id, assocName: a.name,
-        type: "AGO", status: "PENDING", initialInviteSent: false,
-        submittedAt: U.today(), time: "09:30", place: `مقر ${a.name}`,
-        agenda: [...window.AT_CONST.MANDATORY_AGENDA_DEFAULTS.AGO],
-        members: []
-      };
-      window.state.dossiers.push(d);
+  // Register edits never create placeholder meetings or rewrite issued rosters.
+  function sameMember(a,b) {
+    return !!((a.mailId && a.mailId===b.mailId) || (a.ninTag && a.ninTag===b.ninTag) ||
+      (idNin_(a.nin) && idNin_(a.nin)===idNin_(b.nin)));
+  }
+  function canEditPayment(a){
+    return !window.state.dossiers.some(d=>d.assocId===a.id &&
+      (["APPROVED","PENDING"].includes(d.status) && (d.appointmentConfirmed || !S.canAmendMeeting(d)) ||
+       d.status==="POSTPONED" && d.outcome==="NO_QUORUM" ||
+       Number(d.convocationRound||1)>1 && ["PENDING","APPROVED"].includes(d.status)));
+  }
+  function registerDraft(aid) {
+    const a=window.App.vis(window.state.associations).find(x=>x.id===aid);
+    if(!a)return null;
+    const rows=S.registeredMembers(a);
+    const drafts=window.state.dossiers.filter(x=>x.assocId===aid && S.draftRoster(x));
+    return {id:drafts.at(-1)?.id,assocId:aid,assocName:a.name,wilaya:a.wilaya,
+      members:rows.map(m=>({...m})),rows,club:a,user:window.currentUser};
+  }
+  function draftCurrent(d){
+    if(!d || window.currentUser!==d.user || !window.App.vis(window.state.associations).includes(d.club))return false;
+    const now=S.registeredMembers(d.club);
+    return now.length===d.rows.length && now.every((m,i)=>m===d.rows[i]);
+  }
+  function commitRegister(d,replace=false){
+    if(!draftCurrent(d)){
+      window.UI.toast("تغيّر سجل الجمعية. أعد فتحه قبل الحفظ.","warn");return false;
     }
-    return d;
+    const rows=d.members.filter(m=>!S.isGuest(m));
+    const additions=rows.filter(m=>(m.mailId || m.ninTag || idNin_(m.nin)) && !d.rows.some(x=>sameMember(m,x)));
+    for(const meeting of window.state.dossiers.filter(x=>x.assocId===d.assocId && S.draftRoster(x))){
+      const {guests,members}=S.splitRoster(meeting);
+      const next=replace?rows:members.flatMap(m=>{
+        const row=rows.find(x=>sameMember(m,x));
+        return row?[row]:d.rows.some(x=>sameMember(m,x))?[]:[m];
+      }).concat(additions.filter(m=>!members.some(x=>sameMember(x,m))));
+      meeting.members=[...next.map(m=>({...m})),...guests.filter(m=>!next.some(x=>sameMember(x,m)))];
+    }
+    d.club.members=rows;
+    d.club.registerEstablished=true;
+    return true;
   }
 
   // Identity v2. Preserve leading zeroes. Never infer a numeric ID or a century.
@@ -443,7 +466,7 @@ window.AT_FLOWS = (() => {
       if (!v) return;
       const cleanNin = idNin_(v.nin);
       if (!cleanNin) return window.UI.toast("رقم التعريف الوطني غير صالح (15 إلى 18 رقماً).", "warn");
-      const currentMembers = Object.values(lastD?.members || assoc.members || {});
+      const currentMembers = S.registeredMembers(assoc);
       if (await previousMember_(currentMembers, cleanNin)) {
         return window.UI.toast("الشخص مسجل مسبقاً في قائمة أعضاء هذه الجمعية.", "warn");
       }
@@ -497,44 +520,37 @@ window.AT_FLOWS = (() => {
   async function addMember(aid, dossierId="", prefillName="") {
     return runGuarded(`addMember:${aid}`, async () => {
       if (!P.hasPerm("members.add")) return window.UI.toast("غير مخوّل لإضافة الأعضاء.", "err");
-      const d = dossierId ? window.App.vis(window.state.dossiers).find(x=>x.id===dossierId && x.assocId===aid && x.status==="PENDING") : ensureActiveDossier(aid);
-      if (!d) return;
-      const assoc = findA(aid);
-      const enforce = getSettingsSafe().enforceReasonRequired !== false;
-      const v = await window.UI.formModal({
-        title: "إضافة عضو",
-        onOpen:form=>{
-          const cat=form.querySelector("#f_cat"), proof=form.querySelector("#f_proof"), paid=form.querySelector("#f_paid");
-          function refresh(){
-            const guest=cat.value==="NON_VOTING";
-            proof.closest(".form-group").hidden=!guest;proof.required=guest;
-            paid.disabled=guest;
-            if(guest && U.$("f_p").value==="عضو جمعية عامة") U.$("f_p").value="";
-          }
-          cat.onchange=refresh;refresh();
-        },
-        fields: [
-          { id: "n", label: "الاسم الكامل", value: prefillName, required: true },
-          { id: "nin", privateInput:true, label: "رقم التعريف الوطني (NIN)", required: true },
+      if(dossierId)return addGuest(dossierId);
+      const d=registerDraft(aid);
+      if(!d)return;
+      const assoc=d.club;
+      const offices=[...new Set([...window.AT_CONST.EXEC_TITLES,"نائب الرئيس الأول","نائب الرئيس الثاني","نائب الرئيس الثالث","نائب أمين المال","عضو المكتب التنفيذي"])];
+      const v=await window.UI.formModal({
+        title:"إضافة منخرط إلى سجل الجمعية",
+        desc:"تُضاف الدعوات الخاصة باجتماع واحد من تفاصيل الجمعية العامة.",
+        fields:[
+          {id:"n",label:"الاسم الكامل",value:prefillName,required:true},
+          {id:"nin",privateInput:true,label:"رقم التعريف الوطني (NIN)",required:true},
           ...memberIdentityFields,
-          { id: "email", label: "البريد الإلكتروني للعضو", type: "email" },
-          { id: "cat", label: "الفئة", type: "select", value:dossierId?"NON_VOTING":"GENERAL", options: [
-            ["GENERAL", "عضو جمعية عامة (مصوّت)"],
-            ["EXECUTIVE", "عضو مكتب تنفيذي (مصوّت)"],
-            ["NON_VOTING", "حاضر دون تصويت (مدرب / طبيب / ممثل الأنصار)"]
-          ] },
-          { id: "p", label: "الصفة / المنصب الدقيق", value: "عضو جمعية عامة", required: true },
-          {id:"proof", label:"وثيقة إثبات الصفة",type:"file"},
-          { id: "paid", label: "الاشتراك", type: "checkbox", checkLabel: "مسدد للاشتراك السنوي", value: false },
-          { id: "r", label: "التعليل الكتابي للإضافة (إجباري)", type: "textarea", required: enforce }
-        ]
+          {id:"email",type:"email",label:"البريد الإلكتروني للعضو"},
+          {id:"cat",label:"الفئة",type:"select",options:[["GENERAL","عضو جمعية عامة"],["EXECUTIVE","مكتب تنفيذي"]]},
+          {id:"p",label:"المنصب",type:"select",options:offices.map(x=>[x,x])},
+          {id:"paid",type:"checkbox",checkLabel:"مسدد للاشتراك السنوي"},
+          {id:"r",type:"textarea",label:"التعليل الكتابي للإضافة",required:getSettingsSafe().enforceReasonRequired!==false}
+        ],
+        onOpen:form=>{
+          const cat=form.querySelector("#f_cat"),position=form.querySelector("#f_p");
+          cat.onchange=()=>{position.closest(".form-group").hidden=cat.value!=="EXECUTIVE";};
+          cat.onchange();
+        }
       });
-      if (!v) return;
-      if (await previousMember_(d.members,v.nin)) return window.UI.toast("الشخص مسجل في هذه الجمعية.","warn");
-      const guest=v.cat==="NON_VOTING";
+      if(!v || !draftCurrent(d))return;
+      if(v.cat==="GENERAL")v.p="عضو جمعية عامة";
+      else if(v.cat!=="EXECUTIVE" || !offices.includes(v.p))return;
+      if(await previousMember_(d.members,v.nin))return window.UI.toast("الشخص مسجل في هذه الجمعية.","warn");
       const ninTagForMatch = await tag_(idNin_(v.nin));
-      const approvedMatch = !guest ? S.matchApprovedApplicant(assoc, v.n, ninTagForMatch) : null;
-      if (!guest && !approvedMatch) {
+      const approvedMatch = S.matchApprovedApplicant(assoc, v.n, ninTagForMatch);
+      if (!approvedMatch) {
         const proceed = await window.UI.formModal({
           title: "تنبيه مطابقة طلب الانخراط",
           desc: `رقم التعريف الوطني (${maskMemberNin(v.nin)}) / الاسم «${v.n}» غير مدرج في القائمة الاحتياطية لطلبات الانخراط المقبولة من الجمعية العامة لهذه الجمعية. هل تريد متابعة التسجيل مع توثيق عدم المطابقة في سجل التدقيق؟`,
@@ -545,16 +561,8 @@ window.AT_FLOWS = (() => {
       }
       const proof=await memberIdentity_(d,v.nin,v.n,v);
       if(!proof||proof.error)return identityWarning_(proof);
-      if(!window.state.dossiers.includes(d)||!P.hasPerm("members.add"))return;
-      const member={...proof,mailId:U.uid("MEM"), name:v.n,email:v.email,category:v.cat,position:v.p,paid:!guest && v.paid};
-      if(guest){
-        if(!v.proof?.size || ["عضو جمعية عامة","حاضر دون تصويت"].includes(v.p)) return window.UI.toast("حدّد الصفة وأرفق وثيقة إثباتها.","warn");
-        const file=await M.uploadCore(v.proof,{subject:"إثبات صفة الحضور",category:"إثبات الصفة",storageOnly:true,toKey:"central",assocId:aid,dossierId:d.id});
-        if(!file)return;
-        member.proofFileId=file.id;
-        d.attachments=Object.values(d.attachments||{});
-        d.attachments.push({id:file.id,name:file.name,size:file.size,category:file.category});
-      }
+      if(!draftCurrent(d)||!P.hasPerm("members.add"))return;
+      const member={...proof,mailId:U.uid("MEM"),name:v.n,email:v.email,category:v.cat,position:v.p,paid:!!v.paid};
       if (approvedMatch) {
         approvedMatch.status = "REGISTERED";
         approvedMatch.registeredAt = U.today();
@@ -563,13 +571,14 @@ window.AT_FLOWS = (() => {
         member.membershipApprovedByGA = true;
       }
       d.members.push(member);
+      if(!commitRegister(d))return;
       const matchNote = approvedMatch
         ? ` | مطابق لطلب انخراط مقبول (${approvedMatch.visa || approvedMatch.pvId})`
         : " | تنبيه: غير مدرج في القائمة الاحتياطية لطلبات الانخراط المقبولة";
       S.logAudit("إضافة عضو", `${proof.nin} (${v.cat}) — ${d.assocName}${matchNote}`, d.wilaya, v.r);
       await S.saveState({ clubId: aid, dossierId: d.id, audit: true });
       window.App.render();
-      if(dossierId)viewDossier(dossierId);else viewAssoc(aid);
+      viewAssoc(aid);
       window.UI.toast(
         approvedMatch
           ? "تمت إضافة العضو ومطابقة رقمه الوطني مع القائمة الاحتياطية المقبولة في الجمعية العامة."
@@ -581,9 +590,9 @@ window.AT_FLOWS = (() => {
 
   async function editMemberEmail(did, index) {
     if (!P.hasPerm("members.add")) return;
-    const dossier = window.App.vis(window.state.dossiers).find(row => row.id === did);
+    const dossier = registerDraft(did);
     const member = dossier?.members?.[index];
-    if (!member || ["HELD", "ARCHIVED", "ACCREDITED", "CANCELED"].includes(dossier.status)) return;
+    if (!member) return;
     const values = await window.UI.formModal({
       title: `بيانات العضو — ${member.name}`,
       fields: [{ id: "email", label: "البريد الإلكتروني", type: "email", value: member.email || "" }, ...(member.ninTag?[{id:"verifyNin",privateInput:true,type:"password",label:"رقم التعريف عند تجديد البطاقة"}]:[]), ...memberIdentityFields]
@@ -593,7 +602,7 @@ window.AT_FLOWS = (() => {
     const proof=changed ? await memberIdentity_(dossier,values.verifyNin||member.nin,member.name,values) : {};
     if(changed&&member.ninTag&&proof?.ninTag!==member.ninTag)return identityWarning_();
     if(!proof||proof.error)return identityWarning_(proof);
-    if(dossier.members[index]!==member || !P.hasPerm("members.add") || ["HELD","ARCHIVED","ACCREDITED","CANCELED"].includes(dossier.status))return;
+    if(dossier.members[index]!==member || !P.hasPerm("members.add") || !draftCurrent(dossier))return;
     if(proof.identityBox){
       delete member.cardNumber;delete member.documentNumber;delete member.birthDate;delete member.dateOfBirth;
       delete member.identityDigest;
@@ -602,6 +611,7 @@ window.AT_FLOWS = (() => {
     }
     member.mailId ||= U.uid("MEM");
     member.email = (values.email || "").trim();
+    if(!commitRegister(dossier))return;
     await S.saveState({ clubId: dossier.assocId, dossierId: dossier.id, audit:!!proof.identityBox });
     viewAssoc(dossier.assocId);
   }
@@ -609,12 +619,13 @@ window.AT_FLOWS = (() => {
   async function removeMember(did, idx) {
     return runGuarded(`removeMember:${did}:${idx}`, async () => {
       if (!P.hasPerm("members.remove")) return window.UI.toast("غير مخوّل لشطب الأعضاء.", "err");
-      const d = window.state.dossiers.find(x => x.id === did);
+      const d = registerDraft(did);
       if (!d || !d.members[idx]) return;
       const m = d.members[idx];
       const reason = await window.UI.askReason(`شطب العضو: ${m.name}`, "يمنع شطب أي عضو دون تعليل كتابي يُسجل في سجل العمليات الحساسة.");
       if (reason === null) return;
       d.members.splice(idx, 1);
+      if(!P.hasPerm("members.remove") || !commitRegister(d))return;
       S.logAudit("شطب عضو", `${m.labelBox?"عضو":m.name} (${U.maskNin(m.nin)}) — ${d.assocName}`, d.wilaya, reason);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
@@ -626,14 +637,18 @@ window.AT_FLOWS = (() => {
   async function togglePaid(did, i) {
     return runGuarded(`togglePaid:${did}:${i}`, async () => {
       if (window.App.role() !== "DJS-BUREAU" || !P.hasPerm("members.paid")) return window.UI.toast("تعديل حالة التسديد من اختصاص مكتب الجمعيات فقط.", "err");
-      const d = window.state.dossiers.find(x => x.id === did);
+      const d = registerDraft(did);
       if (!d || !d.members[i]) return;
       const m = d.members[i];
+      if(!canEditPayment(d.club))return window.UI.toast("حالة الاشتراك مثبتة للاجتماع.","warn");
+      const assigned=()=>window.state.dossiers.some(x=>x.assocId===did && S.canAmendMeeting(x) && !S.draftRoster(x));
       const nextPaid = !m.paid;
       const fields = [{ id: "reason", label: `تعليل تغيير حالة التسديد إلى «${nextPaid ? "مسدد" : "غير مسدد"}»`, type: "textarea", required: true }];
+      if(assigned())fields.push({id:"beforeStart",type:"checkbox",checkLabel:"تأكدت من الممثل أن الجلسة لم تبدأ بعد"});
       if (nextPaid) fields.push({ id: "receipt", label: "وصل التسديد (إجباري عند اعتماد التسديد)", type: "file", accept: ".pdf,.png,.jpg,.jpeg", required: true });
       const v = await window.UI.formModal({ title: `تحديث تسديد العضو — ${m.name}`, desc: nextPaid ? "أرفق وصل التسديد حتى تُعتمد الحالة كمسدد." : "سيُحفظ التعليل في سجل التدقيق.", ok: "حفظ الحالة", fields });
-      if (!v) return;
+      if (!v || !v.reason?.trim()) return;
+      if(assigned() && !v.beforeStart)return window.UI.toast("تحقق من الممثل قبل تعديل التسديد.","warn");
       let receipt = m.paymentReceipt || null;
       if (nextPaid) {
         const up = await M.uploadCore(v.receipt, {
@@ -649,6 +664,14 @@ window.AT_FLOWS = (() => {
       }
       m.paid = nextPaid;
       m.paymentReceipt = nextPaid ? receipt : null;
+      if(!P.hasPerm("members.paid") || !canEditPayment(d.club) || (assigned() && !v.beforeStart) || !commitRegister(d))return;
+      // Approval can precede final confirmation. Only mirror the payment,
+      // never rebuild an assigned list or copy new registrants into it.
+      for(const meeting of window.state.dossiers){
+        if(meeting.assocId!==did || S.draftRoster(meeting) || !S.canAmendMeeting(meeting) || meeting.appointmentConfirmed)continue;
+        meeting.members=Object.values(meeting.members||{}).map(row=>!S.isGuest(row) && sameMember(row,m)
+          ? {...row,paid:m.paid,paymentReceipt:m.paymentReceipt} : row);
+      }
       S.logAudit("تحديث حالة تسديد عضو", `${m.name}: ${m.paid ? "مسدد" : "غير مسدد"} — ${d.assocName}`, d.wilaya, v.reason);
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
@@ -659,7 +682,7 @@ window.AT_FLOWS = (() => {
   async function importMembers(aid) {
     return runGuarded(`importMembers:${aid}`, async () => {
       if (!P.hasPerm("members.import")) return window.UI.toast("غير مخوّل لاستيراد القوائم.", "err");
-      const d = ensureActiveDossier(aid);
+      const d = registerDraft(aid);
       if (!d) return;
       const v = await window.UI.formModal({
         title: `استيراد قائمة أعضاء — ${d.assocName}`,
@@ -667,7 +690,7 @@ window.AT_FLOWS = (() => {
         ok: "استيراد وتحديث النصاب",
         fields: [
           { id: "file", privateInput:true, label: "ملف CSV أو JSON (اختياري)", type: "file", accept: ".csv,.txt,.json" },
-          { id: "text", privateInput:true, label: "أو لصق القائمة مباشرة", type: "textarea", placeholder: "أحمد بن صالح,19850401000123456,EXECUTIVE,رئيس الجمعية,1\nكريم مدرب,19800401000555555,NON_VOTING,مدرب,1" },
+          { id: "text", privateInput:true, label: "أو لصق القائمة مباشرة", type: "textarea", placeholder: "أحمد بن صالح,19850401000123456,EXECUTIVE,رئيس الجمعية,1\nكريم,19800401000555555,GENERAL,عضو جمعية عامة,1" },
           { id: "replace", label: "وضع الاستيراد", type: "checkbox", checkLabel: "استبدال القائمة الحالية بدلاً من الإضافة عليها", value: false },
           { id: "r", label: "التعليل / مرجع الإيداع (إجباري)", type: "textarea", required: getSettingsSafe().enforceReasonRequired !== false }
         ]
@@ -717,7 +740,7 @@ window.AT_FLOWS = (() => {
       }
 
       parsed = parsed.filter(m => m.name);
-      if(parsed.some(m=>m.category==="NON_VOTING")) return window.UI.toast("أضف الحاضرين دون تصويت من خانة إضافة عضو مع إثبات الصفة.","warn");
+      if(parsed.some(S.isGuest)) return window.UI.toast("أضف المدعوين من تفاصيل الجمعية العامة مع إثبات الصفة.","warn");
       if (!parsed.length) return window.UI.toast("لم يتم العثور على أي عضو صالح للاستيراد.", "err");
 
       const assoc = findA(aid);
@@ -757,7 +780,7 @@ window.AT_FLOWS = (() => {
         });
         if (!proceed) return;
       }
-      if(!window.state.dossiers.includes(d)||!P.hasPerm("members.import"))return;
+      if(!draftCurrent(d)||!P.hasPerm("members.import"))return;
       matchedImports.forEach(({ member, match }) => {
         match.status = "REGISTERED";
         match.registeredAt = U.today();
@@ -765,9 +788,10 @@ window.AT_FLOWS = (() => {
         member.approvedApplicantId = match.id;
         member.membershipApprovedByGA = true;
       });
-      if (v.replace) d.members = [...parsed,...d.members.filter(m=>m.category==="NON_VOTING")];
+      if (v.replace) d.members = parsed;
       else d.members.push(...parsed);
 
+      if(!commitRegister(d,!!v.replace))return;
       const matchSummary = (matchedImports.length || unmatchedNewNames.length)
         ? ` | مطابق احتياطياً: ${matchedImports.length}، غير مدرج احتياطياً: ${unmatchedNewNames.length}`
         : "";
@@ -860,8 +884,7 @@ window.AT_FLOWS = (() => {
     function renderResignations() {
       const aid = assocSelect?.value;
       const assoc = aid ? findA(aid) : null;
-      const last = aid ? window.state.dossiers.filter(x => x.assocId === aid).slice(-1)[0] : null;
-      currentMembers = Object.values(last?.members || assoc?.members || {}).filter(m => m && m.category !== "NON_VOTING");
+      currentMembers = S.registeredMembers(assoc);
       resignationBox.innerHTML = "<legend>الاستقالات (مربوطة بقائمة الأعضاء)</legend>" + (
         currentMembers.length
           ? currentMembers.map((m, idx) =>
@@ -965,10 +988,9 @@ window.AT_FLOWS = (() => {
       lastAgendaPickerMeta = null;
       if (!v) return;
       const a = findA(v.a);
-      const last = window.state.dossiers.filter(x => x.assocId === a.id).slice(-1)[0];
       const id = `DOS-${a.id}-${U.uid("GA")}`;
       const agenda = [...new Set(v.ag.split("\n").map(x=>x.trim()).filter(Boolean))];
-      const baseMembers = Object.values(last?.members || a.members || {}).filter(m=>m.category!=="NON_VOTING").map(m=>({...m}));
+      const baseMembers = S.registeredMembers(a).map(m=>({...m}));
       const resignationRequests = [...(pickerMeta?.resignationRequests || [])];
       const membershipApplicants = [...(pickerMeta?.membershipApplicants || [])];
       agenda.forEach(item => {
@@ -1267,7 +1289,7 @@ window.AT_FLOWS = (() => {
         d.resignationRequests = Array.isArray(d.resignationRequests) ? d.resignationRequests : Object.values(d.resignationRequests || {});
         const norm = S.normalizeMemberName(resName);
         if (!d.resignationRequests.some(r => S.normalizeMemberName(r.name) === norm)) {
-          const foundMember = Object.values(d.members || {}).find(m => m && S.normalizeMemberName(m.name) === norm);
+          const foundMember = S.splitRoster(d).members.find(m => m && S.normalizeMemberName(m.name) === norm);
           d.resignationRequests.push({
             mailId: foundMember?.mailId || "",
             ninTag: foundMember?.ninTag || "",
@@ -1312,7 +1334,7 @@ window.AT_FLOWS = (() => {
       await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
       let confirmed = 0;
       for (const member of members) {
-        const invitedGuest = member.category === "NON_VOTING";
+        const invitedGuest = S.isGuest(member);
         const subject = invitedGuest || member.paid ? "استدعاء لحضور الجمعية العامة" : "إشعار بموعد الجمعية العامة وتذكير بتسوية الاشتراك";
         const body = invitedGuest || member.paid
           ? `الموعد: ${d.submittedAt} ${d.time}\nالمكان: ${d.place}\nجدول الأعمال:\n${(d.agenda || []).join("\n")}`
@@ -1390,7 +1412,7 @@ window.AT_FLOWS = (() => {
       const priorAttendance = Array.isArray(d.attendanceSheet) ? d.attendanceSheet : [];
       const attendanceFields = d.members.map((member, index) => {
         const category = window.AT_CONST.MEMBER_CATEGORIES[member.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
-        const status = member.category === "NON_VOTING" ? "حاضر دون تصويت" : member.paid ? (member.category === "EXECUTIVE" && ["AGO","AGEx"].includes(d.type) ? "مسدد؛ أهلية التصويت حسب البند" : "مسدد وله حق التصويت") : "غير مسدد؛ حضور فقط";
+        const status = S.isGuest(member) ? "حاضر دون تصويت" : member.paid ? (member.category === "EXECUTIVE" && ["AGO","AGEx"].includes(d.type) ? "مسدد؛ أهلية التصويت حسب البند" : "مسدد وله حق التصويت") : "غير مسدد؛ حضور فقط";
         return {
           disabled: !U.canAttend(member,d,policySettings),
           id: `attendee_${index}`,
@@ -1430,9 +1452,9 @@ window.AT_FLOWS = (() => {
         .concat((v.carriedOther||"").split("\n").map(x=>x.trim()).filter(Boolean));
       const reportMeta={totalMemberCount:q.votingCount,assemblyNumber:d.assemblyNumber,reportCode:U.uid("REP"),carriedDocs,
         fiscalYear:d.fiscalYear||String(d.submittedAt).slice(0,4),fiscalPeriod:d.fiscalPeriod||"YEAR"};
-      const presentNum = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && m.paid).length;
-      const presentUnpaid = attendees.filter(m => m.signed && m.category !== "NON_VOTING" && !m.paid).length;
-      const presentNonVoting = attendees.filter(m => m.signed && m.category === "NON_VOTING").length;
+      const presentNum = attendees.filter(m => m.signed && !S.isGuest(m) && m.paid).length;
+      const presentUnpaid = attendees.filter(m => m.signed && !S.isGuest(m) && !m.paid).length;
+      const presentNonVoting = attendees.filter(m => m.signed && S.isGuest(m)).length;
       if (presentNum < q.quorumRequired) {
         const reason = await window.UI.askReason(`تعذر انعقاد ${d.assocName} لعدم اكتمال النصاب`, "سيُحرر محضر يثبت عدم اكتمال النصاب. في الدعوة الأولى يحدد النظام موعد الدعوة الثانية بعد ثمانية أيام.");
         if (reason === null) return;
@@ -1505,7 +1527,7 @@ window.AT_FLOWS = (() => {
         id: U.uid(`DOS-AGE-${d.assocId}`), wilaya: d.wilaya, assocId: d.assocId, assocName: d.assocName,
         type: "AGE", status: "PENDING", initialInviteSent: false, submittedAt: "", time: "", place: d.place,
         agenda: [...(window.AT_CONST.MANDATORY_AGENDA_DEFAULTS.AGE || [])],
-        members: d.members.filter(m=>m.category!=="NON_VOTING").map(m => ({ ...m })), source: "SYSTEM",
+        members: S.splitRoster(d).members.map(m => ({ ...m })), source: "SYSTEM",
         triggeredByDossierId: d.id, decisionNote: `أُنشئت بعد رفض التصويت في «${voteDefect}» بالأغلبية.`
       } : null;
       if (forcedElection) {
@@ -1587,8 +1609,162 @@ window.AT_FLOWS = (() => {
     });
   }
 
+  // Keep the wire format used by both clients. Only this meeting receives
+  // the additional row. Neither an invitation nor a signature creates membership.
+  function bureauScope(d) {
+    const user=window.currentUser, club=findA(d?.assocId);
+    if(!d || !club || !user || !P.hasPerm("members.add") || !S.canAmendMeeting(d))return null;
+    if(user.role!=="ADMIN-ALL" && (user.role!=="DJS-BUREAU" || user.wilaya!==d.wilaya))return null;
+    if(club.wilaya!==d.wilaya || !window.App.vis(window.state.dossiers).includes(d) ||
+       !window.App.vis(window.state.associations).includes(club))return null;
+    return club;
+  }
+
+  function missingMembers(d,club) {
+    const rows=Object.values(d.members||{});
+    return S.registeredMembers(club).filter(m=>(m.mailId || m.ninTag || idNin_(m.nin)) &&
+      !rows.some(row=>sameMember(m,row)));
+  }
+
+  async function includesIdentity(rows,member) {
+    if(rows.some(row=>sameMember(row,member)))return true;
+    // Older lists may contain a plain ID and the newer register only a tag.
+    if(idNin_(member.nin) && await previousMember_(rows,member.nin))return true;
+    if(member.ninTag)for(const row of rows){
+      const n=idNin_(row.nin);
+      if(n && await tag_(n)===member.ninTag)return true;
+    }
+    return false;
+  }
+
+  const addGuest = id => amendRoster(id,false);
+  const restoreRegistrant = id => amendRoster(id,true);
+  function amendRoster(id,restore) {
+    return runGuarded("roster:"+id,async()=>{
+      const d=window.App.vis(window.state.dossiers).find(x=>x.id===id);
+      const club=bureauScope(d);
+      const warn=msg=>window.UI.toast(msg,"warn");
+      if(!club)return warn("لا يمكن تعديل قائمة هذا الاجتماع.");
+      const user=window.currentUser, session=d.repSession, status=d.status;
+      const confirmed=!!d.appointmentConfirmed, assigned=!!session || confirmed || status==="APPROVED";
+      const list=d.members, initial=Object.values(list||{}), registered=S.registeredMembers(club);
+      const unchanged=(rows,before)=>rows.length===before.length && rows.every((row,i)=>row===before[i]);
+      const current=()=>user===window.currentUser && bureauScope(d)===club &&
+        status===d.status && session===d.repSession && confirmed===!!d.appointmentConfirmed &&
+        list===d.members && unchanged(Object.values(d.members||{}),initial) &&
+        unchanged(S.registeredMembers(club),registered);
+      const stale=()=>warn("تغيرت بيانات الاجتماع أو الصلاحية. أعد فتح الملف.");
+      const missing=missingMembers(d,club);
+      if(restore && !missing.length)return warn("كل المنخرطين مدرجون في القائمة.");
+      const applications=Object.values(club.membershipApplications||{}).filter(a=>
+        a.status==="PENDING_GA" && a.id && a.ninTag && a.identityBox && a.labelBox);
+      const positions=["ممثل الأنصار","مدرب","طبيب","مدير فني","ممثل الرياضيين","مدعو"];
+      const title=restore?"استدراك منخرط":"إضافة مدعو";
+      const v=await window.UI.formModal({
+        title:title+" — "+d.assocName,
+        desc:restore?"يُنسخ المنخرط من سجل الجمعية بصفته وحالة تسديده الحاليتين.":"الدعوة لهذا الاجتماع فقط. لا تمنح عضوية أو حق التصويت ولا تُحتسب في النصاب.",
+        fields:[
+          ...(restore?[
+            {id:"member",label:"المنخرط غير المدرج",type:"select",required:true,options:missing.map((m,i)=>
+              [String(i),m.name+" — "+m.position+" · "+(m.paid?"مسدد":"غير مسدد")])}
+          ]:[
+            ...(applications.length?[{id:"application",type:"select",label:"مصدر البيانات",
+              options:[["","مدعو جديد"],...applications.map(a=>[a.id,"طالب انخراط — "+a.name])]}]:[]),
+            {id:"n",label:"الاسم الكامل",required:true},
+            {id:"nin",label:"رقم التعريف الوطني",privateInput:true,required:true},
+            ...memberIdentityFields,
+            {id:"email",type:"email",label:"البريد الإلكتروني"},
+            {id:"position",label:"صفة المدعو",type:"select",options:positions.map(x=>[x,x])},
+            {id:"proof",label:"وثيقة إثبات الصفة",type:"file",accept:"image/*,.pdf",required:true}
+          ]),
+          {id:"reason",label:"التعليل الكتابي",type:"textarea",required:true},
+          ...(assigned?[{id:"beforeStart",type:"checkbox",checkLabel:"تأكدت من الممثل أن الجلسة لم تبدأ بعد"}]:[])
+        ],
+        onOpen:form=>{
+          const select=form.querySelector("#f_application");
+          if(!select)return;
+          select.onchange=()=>{
+            for(const key of ["n","nin","email","position",...memberIdentityFields.map(f=>f.id)]){
+              const el=form.querySelector("#f_"+key);
+              el.disabled=el.closest(".form-group").hidden=!!select.value;
+            }
+          };
+        }
+      });
+      if(!v)return;
+      if(!current())return stale();
+      const reason=String(v.reason||"").trim();
+      if(!reason)return warn("التعليل الكتابي إلزامي.");
+      if(assigned && v.beforeStart!==true)return warn("تحقق من الممثل قبل تعديل القائمة.");
+      let member, file, application;
+      if(restore){
+        const source=missing.find((m,i)=>String(i)===v.member);
+        if(!source || !missingMembers(d,club).includes(source))return stale();
+        if(await includesIdentity(initial,source))return warn("المنخرط مدرج بالفعل.");
+        member={...source};
+      }else{
+        if(!v.proof?.size)return warn("أرفق وثيقة إثبات الصفة.");
+        if(v.application){
+          application=applications.find(a=>a.id===v.application);
+          if(!application)return stale();
+          const {name,nin,ninTag,identityBox,labelBox,email}=application;
+          member={name,nin,ninTag,identityBox,labelBox,email:email||"",position:"طالب انخراط",applicationId:application.id};
+        }else{
+          if(!positions.includes(v.position) || !v.n?.trim() || idNin_(v.nin).length!==18)
+            return warn("تحقق من الاسم والصفة ورقم التعريف الوطني المكون من 18 رقمًا.");
+          const proof=await memberIdentity_(d,v.nin,v.n,v);
+          if(!proof || proof.error)return identityWarning_(proof);
+          member={...proof,name:v.n,email:v.email||"",position:v.position};
+        }
+        if(await includesIdentity([...registered,...initial],member))return warn("الشخص موجود في السجل أو في قائمة الاجتماع.");
+        if(!current())return stale();
+        file=await M.uploadCore(v.proof,{subject:"إثبات صفة الحضور",category:"إثبات الصفة",
+          storageOnly:true,toKey:"central",assocId:club.id,dossierId:d.id});
+        if(!file?.id)return;
+        Object.assign(member,{mailId:U.uid("MEM"),category:"NON_VOTING",guestOnly:true,paid:false,proofFileId:file.id});
+      }
+      if(!current() || (application && (application.status!=="PENDING_GA" ||
+        !Object.values(club.membershipApplications||{}).includes(application))))return stale();
+      if(file)d.attachments=[...Object.values(d.attachments||{}),
+        {id:file.id,name:file.name,size:file.size,category:"إثبات الصفة"}];
+      d.members=[...initial,member];
+      S.logAudit(title,[club.name,d.assemblyNumber||d.id,member.mailId,assigned?"تأكيد عدم بدء الجلسة":""].filter(Boolean).join(" · "),d.wilaya,reason);
+      await S.saveState({clubId:club.id,dossierId:d.id,audit:true});
+      window.App.render();
+      viewDossier(d.id);
+    });
+  }
+
+  function meetingRosterHtml(d) {
+    const {members,guests}=S.splitRoster(d);
+    const club=bureauScope(d), missing=club?missingMembers(d,club):[];
+    const report=S.meetingReport(d) || (Number(d.convocationRound||1)===1 && Object.values(d.attendanceSheet||{}).length ? d : null);
+    const principals=new Set(Object.values(report?.proxies||{}).filter(p=>p.status==="ACTIVE" && p.principalId).map(p=>p.principalId));
+    const signed=Object.values(report?.attendanceSheet||{}).filter(m=>m.signed===true);
+    const represented=m=>m.byProxy===true || principals.has(m.memberId);
+    const inPerson=signed.filter(m=>!represented(m)), byProxy=signed.filter(represented);
+    const officials=Object.values(report?.officialAttendees||{});
+    const row=(m,info)=>`<tr><td><bdi>${U.esc(m.name||"—")}</bdi></td><td>${U.esc(m.position||m.role||"—")}</td><td>${info}</td></tr>`;
+    const group=(title,rows,label)=>`<details style="margin:10px 0"><summary style="cursor:pointer"><b>${title} (${rows.length})</b></summary>
+      ${window.UI.table(["الاسم","الصفة",label],rows,"لا توجد أسماء في هذه القائمة.")}</details>`;
+    return `<section class="panel" style="margin-top:14px">
+      <h3>المشاركون والحضور · الدعوة ${Number(d.convocationRound||1)}</h3>
+      <p class="small muted">تخص هذه القائمة الاجتماع الحالي. المدعوون والحضور الرسمي خارج النصاب والتصويت.</p>
+      ${group("المنخرطون في قائمة الاجتماع",members.map(m=>row(m,U.badge(m.paid?"مسدد":"غير مسدد",m.paid?"ok":"warn"))),"الاشتراك")}
+      ${group("المدعوون",guests.map(m=>row(m,U.canAttend(m,d,getSettingsSafe())?"مستوفى":"ينقص إثبات الصفة")),"إثبات الصفة")}
+      ${club?`<div class="row-actions"><button type="button" class="btn btn-sm" data-id="${U.esc(d.id)}" onclick="AT_FLOWS.addGuest(this.dataset.id)">إضافة مدعو</button>
+        ${missing.length?`<button type="button" class="btn btn-sm" data-id="${U.esc(d.id)}" onclick="AT_FLOWS.restoreRegistrant(this.dataset.id)">استدراك منخرط (${missing.length})</button>`:""}</div>`:""}
+      <h4>الحضور الفعلي</h4>
+      ${report?.attendanceSheet?
+        group("الحضور الشخصي",inPerson.map(m=>row(m,S.isGuest(m)?"مدعو":"منخرط")),"الفئة")+
+        group("الممثَّلون بوكالة",byProxy.map(m=>row(m,"بالوكالة")),"نوع الحضور")
+        :'<p class="small muted">لم يصل كشف الحضور لهذه الدعوة بعد.</p>'}
+      ${report?group("الحضور الرسمي",officials.map(m=>row(m,"رسمي")),"الفئة"):""}
+    </section>`;
+  }
+
   function viewDossier(id) {
-    const d = window.state.dossiers.find(x => x.id === id);
+    const d = window.App.vis(window.state.dossiers).find(x => x.id === id);
     if (!d) return;
     const [l, c] = U.gaStatus(d.status);
     const q = S.calculateQuorum(d);
@@ -1639,6 +1815,7 @@ window.AT_FLOWS = (() => {
        <div class="quorum-box" style="margin-top:10px">
          <b>النصاب القانوني (${q.ratioLabel}):</b> الأعضاء المسددون: <b>${q.paidVotingCount}</b> / ${q.votingCount} — النصاب: <b>${q.quorumRequired}</b> — مستثنون دون تصويت: ${q.nonVotingCount}
        </div>
+       ${meetingRosterHtml(d)}
        <h3 style="margin:10px 0 4px">الوثائق المرفقة بالطلب (${d.source === "APP" ? "من تطبيق الجمعية" : "من البوابة"})</h3>
        ${renderDossierAttachmentsHtml(d.assocId, d)}
        ${d.type==="AGE"?`<div class="alert alert-info">مقاعد المكتب التنفيذي المطلوبة من الجمعية: <b>${U.esc(d.executiveSeats||"غير محدد")}</b></div>`:""}
@@ -1803,7 +1980,7 @@ window.AT_FLOWS = (() => {
   async function decideAppeal(id, ok) {
     return runGuarded(`decideAppeal:${id}:${ok}`, async () => {
       if (!P.hasPerm("appeal.decide")) return window.UI.toast("البت في الطعون صلاحية حصرية لمدير الشباب والرياضة لولاية المعني.", "err");
-      const p = window.state.appeals.find(x => x.id === id);
+      const p = window.App.vis(window.state.appeals).find(x => x.id === id);
       if (!p) return;
       const note = await window.UI.askReason(
         `${ok ? "قبول" : "رفض"} طعن: ${p.appellant}`,
@@ -1813,13 +1990,18 @@ window.AT_FLOWS = (() => {
       );
       if (note === null) return;
 
-      let acceptedMember;
-      if(ok&&p.appealType==="MEMBERSHIP"){
-        const d=window.state.dossiers.find(x=>x.id===p.dossierId)||window.state.dossiers.filter(x=>x.assocId===p.assocId).slice(-1)[0];
-        if(d && !await previousMember_(d.members,p.nin)){
-          acceptedMember=await memberIdentity_(d,p.nin,p.appellant,{});
-          if(!acceptedMember||acceptedMember.error)return identityWarning_(acceptedMember);
+      if(ok && p.appealType==="MEMBERSHIP"){
+        const draft=registerDraft(p.assocId);
+        if(!draft || draft.wilaya!==p.wilaya)return;
+        const existing=await previousMember_(draft.members,p.nin);
+        if(existing)existing.paid=true;
+        else{
+          const proof=await memberIdentity_(draft,p.nin,p.appellant,{});
+          if(!proof||proof.error)return identityWarning_(proof);
+          draft.members.push({...proof,mailId:U.uid("MEM"),name:p.appellant,email:p.email||"",
+            category:"GENERAL",position:!p.position || S.isGuest(p)?"عضو جمعية عامة":p.position,paid:true});
         }
+        if(!P.hasPerm("appeal.decide") || !window.App.vis(window.state.appeals).includes(p) || !commitRegister(draft))return;
       }
       const appealAssoc = findA(p.assocId);
       if (appealAssoc) {
@@ -1835,17 +2017,7 @@ window.AT_FLOWS = (() => {
       p.decidedAt = U.today();
 
       if (ok) {
-        if (p.appealType === "MEMBERSHIP") {
-          const d = window.state.dossiers.find(x => x.id === p.dossierId) || window.state.dossiers.filter(x => x.assocId === p.assocId).slice(-1)[0];
-          if (d) {
-            const exists = await previousMember_(d.members,p.nin);
-            if (!exists) {
-              d.members.push({ ...acceptedMember,name:p.appellant,category: "GENERAL", position: p.position || "عضو جمعية عامة", paid: true });
-            } else {
-              exists.paid = true;
-            }
-          }
-        } else {
+        if (p.appealType !== "MEMBERSHIP") {
           const existingCand = window.state.candidates.find(c => c.assocId === p.assocId && (p.ninTag?c.ninTag===p.ninTag:c.nin===p.nin));
           if (existingCand) {
             existingCand.status = "APPROVED";
@@ -2904,10 +3076,13 @@ window.AT_FLOWS = (() => {
       return [...latest.values()].filter(dossier => hasAssociationFilter
         ? selectedAssociationIds.includes(dossier.assocId)
         : !selectedAssociationIds.length || selectedAssociationIds.includes(dossier.assocId))
-        .flatMap(dossier => (dossier.members || []).map((member, index) => ({
-        id: `${dossier.id}:${index}`, name: `${member.name} — ${dossier.assocName}`, wilaya: dossier.wilaya,
-        email: member.email, member, dossier
-        })));
+        .flatMap(dossier => {
+          const register=S.registeredMembers(findA(dossier.assocId));
+          return S.splitRoster(dossier).members.filter(m=>register.some(x=>sameMember(x,m) && x.email===m.email)).map((member, index) => ({
+            id: `${dossier.id}:${member.mailId || index}`, name: `${member.name} — ${dossier.assocName}`, wilaya: dossier.wilaya,
+            email: member.email, member, dossier
+          }));
+        });
     }
     if (category === "ASSOCIATIONS") {
       return window.App.vis(window.state.associations)
@@ -3300,7 +3475,7 @@ window.AT_FLOWS = (() => {
   return {
     createAssoc, setAssocStatus, regenCode, deleteAssoc, viewAssoc, approvedApplicantsPanelHtml,
     editRegisteredEmail, reviewMinutesMail,
-    maskMemberNin, restoreMemberNames, submitMembershipApplication, addMember, editMemberEmail, removeMember, togglePaid, importMembers,
+    canEditPayment, addGuest, restoreRegistrant, maskMemberNin, restoreMemberNames, submitMembershipApplication, addMember, editMemberEmail, removeMember, togglePaid, importMembers,
     viewArchiveFiles, requestGA, approveGA, confirmGAAppointment, sendRepSession, rescheduleGA, postponeGA, cancelGA, addAgenda, addDossierFiles, sendInvites, completeSession, viewDossier,
     addCand, decideCand, referCandAsAppeal, addAppeal, decideAppeal,
     showAttachmentNames, openInspectionWorkbench, toggleInspectionArchiveConfirmation, confirmAccreditation, canCorrect, versions, openCorrection, viewPV, switchPvSection, printPV, verifyVoteCode,

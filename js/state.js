@@ -156,7 +156,7 @@ function eligibleGuest(m,d) {
     Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
 }
 function canAttend(m,d,settings) {
-  if (m.category==="NON_VOTING") return eligibleGuest(m,d);
+  if (window.AT_STATE.isGuest(m)) return eligibleGuest({...m,category:"NON_VOTING"},d);
   return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
 }
 // End shared minutes formatting.
@@ -562,14 +562,53 @@ window.AT_STATE = (() => {
   }
 
   /* حساب النصاب القانوني: استثناء الحاضرين دون تصويت وحساب ⌈2/3⌉ من المصوتين المسددين */
+  // The club owns the permanent register. Legacy clubs may only have a dossier.
+  // Never infer a new register from a meeting if a register already exists.
+  const rosterRows = rows => Object.values(rows || {}).filter(Boolean);
+  function isGuest(m) {
+    const title=String(m.position||"").trim();
+    return m.category === "NON_VOTING" || m.guestOnly===true || window.AT_CONST.NON_VOTING_TITLES.includes(title) ||
+      /^(ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(title);
+  }
+  function registeredMembers(a, state=window.state) {
+    if(!a)return [];
+    const source=a.members!=null || a.registerEstablished ? a.members :
+      state.dossiers.filter(d=>d.assocId===a.id && d.members!=null).slice(-1)[0]?.members;
+    return rosterRows(source).filter(m=>!isGuest(m));
+  }
+  function splitRoster(d) {
+    const rows=rosterRows(d?.members);
+    return {members:rows.filter(m=>!isGuest(m)),guests:rows.filter(isGuest)};
+  }
+  function meetingReport(d,state=window.state) {
+    const same=r=>r.dossierId===d.id && r.assocId===d.assocId && !r.deleted &&
+      (!r.wilaya || r.wilaya===d.wilaya) && (!d.repId || !r.repId || r.repId===d.repId) &&
+      Number(r.convocationRound||1)===Number(d.convocationRound||1) &&
+      (!r.sessionId || !d.repSession?.codeHash || r.sessionId==="RS-"+d.repSession.codeHash.slice(0,32));
+    const records=[...rosterRows(state.results),...rosterRows(state.archive)].filter(same);
+    return records.find(r=>r.attendanceSheet)||records[0]||null;
+  }
+  function canAmendMeeting(d) {
+    return !!d && ["PENDING","APPROVED"].includes(d.status) &&
+      Number(d.convocationRound||1)===1 && !d.noQuorumReportId && !d.deleted &&
+      !d.startedAt && !d.sessionStarted && !d.sessionStartedAt && !rosterRows(d.attendanceSheet).length &&
+      !d.sessionClosed && !d.approvedReportId && !d.repSession?.cancelled && !d.repSession?.revoked &&
+      !d.repSession?.canceled && !d.cancelledAt && !d.canceledAt &&
+      !d.repSession?.started && !d.repSession?.startedAt && !d.repSession?.deviceId &&
+      !d.repSession?.closed && !d.repSession?.paused && !meetingReport(d);
+  }
+  function draftRoster(d) {
+    return d.status==="PENDING" && !d.appointmentConfirmed && !d.repSession && canAmendMeeting(d);
+  }
+
   function calculateQuorum(dossierOrMembers) {
-    const members = Array.isArray(dossierOrMembers) ? dossierOrMembers : (dossierOrMembers?.members || []);
+    const members = rosterRows(Array.isArray(dossierOrMembers) ? dossierOrMembers : dossierOrMembers?.members);
     const settings = window.AT_PERMS?.getSettings ? window.AT_PERMS.getSettings() : {};
     const num = Math.max(1, Number(settings.quorumNumerator || 2));
     const den = Math.max(1, Number(settings.quorumDenominator || 3));
 
-    const votingMembers = members.filter(m => m.category !== "NON_VOTING");
-    const nonVotingMembers = members.filter(m => m.category === "NON_VOTING");
+    const votingMembers = members.filter(m => !isGuest(m));
+    const nonVotingMembers = members.filter(isGuest);
     const paidVotingMembers = votingMembers.filter(m => m.paid);
     const unpaidVotingMembers = votingMembers.filter(m => !m.paid);
     const quorumRequired = dossierOrMembers && !Array.isArray(dossierOrMembers) && Number(dossierOrMembers.convocationRound || 1) >= 2
@@ -605,7 +644,7 @@ window.AT_STATE = (() => {
 
   function eligibleAgendaVoters(attendance, type, title, settings) {
     const allowExecutive = executiveVoteAllowed(type, title, settings);
-    return attendance.filter(m => m.signed === true && m.paid === true && m.category !== "NON_VOTING" &&
+    return attendance.filter(m => m.signed === true && m.paid === true && !isGuest(m) &&
       (allowExecutive || m.category !== "EXECUTIVE")).length;
   }
 
@@ -702,7 +741,7 @@ window.AT_STATE = (() => {
   async function prepareLegacyTags(){
     const state=window.state;
     if(!state||!window.crypto?.subtle)return;
-    const presidents=(state.dossiers||[]).map(d=>Object.values(d.members||{}).find(m=>m.position==="رئيس الجمعية"));
+    const presidents=(state.associations||[]).map(a=>registeredMembers(a,state).find(m=>m.position==="رئيس الجمعية"));
     const historical=[...(state.archive||[]),...(state.results||[])];
     if(!presidents.some(p=>p?.ninTag)&&!historical.some(a=>a.presidentTag))return;
     const pending=new Set([...presidents.map(p=>p?.nin),...historical.map(a=>a.presidentNin)]
@@ -734,8 +773,7 @@ window.AT_STATE = (() => {
       addEntry(r.presidentNin, r.assocId, r.assocName, r.wilaya, "محضر معتمد", r.presidentName,r.presidentTag);
     });
     (window.state.associations || []).filter(a => a.status === "نشطة").forEach(a => {
-      const lastDossier = window.state.dossiers.filter(d => d.assocId === a.id).slice(-1)[0];
-      const pres = lastDossier?.members?.find(m => m.position === "رئيس الجمعية");
+      const pres = registeredMembers(a).find(m => m.position === "رئيس الجمعية");
       if (pres?.nin) addEntry(pres.nin, a.id, a.name, a.wilaya, "مكتب تنفيذي نشط", pres.name,pres.ninTag);
     });
 
@@ -755,7 +793,7 @@ window.AT_STATE = (() => {
 
   function logAudit(action, details, wilaya, reason) {
     const sensitiveList = Array.isArray(window.AT_CONST?.SENSITIVE_ACTIONS) ? window.AT_CONST.SENSITIVE_ACTIONS : [];
-    const isSensitive = sensitiveList.includes(action);
+    const isSensitive = sensitiveList.includes(action) || ["إضافة مدعو","استدراك منخرط"].includes(action);
     window.state.auditLogs.unshift({
       id: U.uid("AUD"),
       timestamp: U.nowStr(),
@@ -842,11 +880,16 @@ window.AT_STATE = (() => {
       assoc.membershipApplications = Object.values(assoc.membershipApplications || {});
     }
     const pendingApps = assoc ? assoc.membershipApplications : [];
+    function ensureRegister(){
+      if(!assoc || assoc.registerEstablished && Array.isArray(assoc.members))return;
+      assoc.members=registeredMembers(assoc).map(m=>({...m}));
+      assoc.registerEstablished=true;
+    }
 
     const removeMatchingMember = (list, targetReq, normName) => {
       if (!Array.isArray(list)) return null;
       const idx = list.findIndex(m => {
-        if (!m) return false;
+        if (!m || isGuest(m)) return false;
         if (targetReq?.ninTag && m.ninTag && m.ninTag === targetReq.ninTag) return true;
         if (targetReq?.mailId && m.mailId && m.mailId === targetReq.mailId) return true;
         return !targetReq?.ninTag && Boolean(normName) && normalizeMemberName(m.name) === normName;
@@ -857,12 +900,17 @@ window.AT_STATE = (() => {
 
     const addMemberIfMissing = (list, newMember) => {
       if (!Array.isArray(list)) return false;
-      const exists = list.some(m => m && (
+      const existing = list.findIndex(m => m && (
         (newMember.ninTag && m.ninTag === newMember.ninTag) ||
         (newMember.mailId && m.mailId === newMember.mailId)
       ));
-      if (!exists) {
+      if (existing === -1) {
         list.push({ ...newMember });
+        return true;
+      }
+      // A pending application can already have a guest invitation in another draft.
+      if(isGuest(list[existing])){
+        list[existing]={...newMember};
         return true;
       }
       return false;
@@ -880,17 +928,15 @@ window.AT_STATE = (() => {
         if (!approved) return;
         const normRes = normalizeMemberName(resName);
         const req = resReqs.find(r => r && (normalizeMemberName(r.name) === normRes)) || null;
+        ensureRegister();
         let removed = null;
-        if (dossier && Array.isArray(dossier.members)) {
-          removed = removeMatchingMember(dossier.members, req, normRes) || removed;
-        }
         if (assoc && Array.isArray(assoc.members)) {
           removed = removeMatchingMember(assoc.members, req, normRes) || removed;
         }
         const assocId = assoc?.id || report.assocId || dossier?.assocId;
         if (assocId && Array.isArray(window.state?.dossiers)) {
           window.state.dossiers.forEach(d => {
-            if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+            if (d && d !== dossier && d.assocId === assocId && draftRoster(d) && Array.isArray(d.members)) {
               removed = removeMatchingMember(d.members, req, normRes) || removed;
             }
           });
@@ -945,12 +991,12 @@ window.AT_STATE = (() => {
             membershipApprovedByGA: true,
             joinedAt: visaDate
           };
-          if (dossier && Array.isArray(dossier.members)) addMemberIfMissing(dossier.members, newMember);
+          ensureRegister();
           if (Array.isArray(assoc.members)) addMemberIfMissing(assoc.members, newMember);
           const assocId = assoc?.id || report.assocId || dossier?.assocId;
           if (assocId && Array.isArray(window.state?.dossiers)) {
             window.state.dossiers.forEach(d => {
-              if (d && d !== dossier && d.assocId === assocId && !["ARCHIVED", "CANCELED"].includes(d.status) && Array.isArray(d.members)) {
+              if (d && d !== dossier && d.assocId === assocId && draftRoster(d) && Array.isArray(d.members)) {
                 addMemberIfMissing(d.members, newMember);
               }
             });
@@ -1013,7 +1059,7 @@ window.AT_STATE = (() => {
     getSyncQueue,
     markSessionDirty,
     saveState,
-    calculateQuorum,
+    calculateQuorum, registeredMembers, splitRoster, isGuest, meetingReport, canAmendMeeting, draftRoster,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
     hasPendingAgeAppeal,

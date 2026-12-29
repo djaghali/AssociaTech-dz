@@ -144,7 +144,7 @@ window.AT_PAGES = (() => {
       const list = sortByW(D.filter(d => S.calculateQuorum(d).quorumRequired > 0));
       title = `الملفات ذات النصاب القانوني المحسوب (${list.length})`;
       tableHtml = window.UI.table(
-        ["الولاية", "الجمعية", "النوع", "الأعضاء المسددون", "حاضرون دون تصويت", "النصاب المطلوب"],
+        ["الولاية", "الجمعية", "النوع", "الأعضاء المسددون", "المدعوون", "النصاب المطلوب"],
         list.map(d => {
           const q = S.calculateQuorum(d);
           return `<tr><td>${U.esc(U.wName(d.wilaya))}</td><td><b>${U.esc(d.assocName)}</b></td><td>${U.esc(U.gaType(d.type))}</td><td>${q.paidVotingCount} / ${q.votingCount}</td><td>${q.nonVotingCount}</td><td><b>${q.quorumRequired}</b></td></tr>`;
@@ -496,8 +496,7 @@ window.AT_PAGES = (() => {
       if (!list.length) return window.UI.head("الأعضاء") + `<div class="empty">لا توجد جمعيات في نطاقك.</div>`;
       const sel = U.$("msel")?.value || list[0].id;
       const a = list.find(x => x.id === sel) || list[0];
-      const d = window.state.dossiers.filter(x => x.assocId === a.id).slice(-1)[0];
-      const ms = d?.members || [];
+      const ms = S.registeredMembers(a);
       const q = S.calculateQuorum(ms);
       const paidPct = q.votingCount ? Math.round((q.paidVotingCount / q.votingCount) * 100) : 0;
 
@@ -509,14 +508,14 @@ window.AT_PAGES = (() => {
         ${P.hasPerm("members.add") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.addMember('${U.esc(a.id)}')"><i class="fas fa-user-plus"></i> إضافة عضو</button>` : ""}
       `;
 
-      const canTogglePaid = window.App.role() === "DJS-BUREAU" && P.hasPerm("members.paid");
+      const canTogglePaid = window.App.role() === "DJS-BUREAU" && P.hasPerm("members.paid") && window.AT_FLOWS.canEditPayment(a);
       const rows = ms.map((m, i) => {
         const catMeta = window.AT_CONST.MEMBER_CATEGORIES[m.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
         let paidCell = "";
         if (m.category === "NON_VOTING") {
           paidCell = U.badge("مستثنى من التصويت", "gray");
         } else if (canTogglePaid) {
-          paidCell = `<button type="button" class="paid-toggle-btn ${m.paid ? "is-paid" : "is-unpaid"}" onclick="AT_FLOWS.togglePaid('${U.esc(d.id)}',${i})" title="اضغط لتغيير حالة الاشتراك">${m.paid ? '<i class="fas fa-check"></i> مسدد' : '<i class="fas fa-xmark"></i> غير مسدد'}</button>`;
+          paidCell = `<button type="button" class="paid-toggle-btn ${m.paid ? "is-paid" : "is-unpaid"}" onclick="AT_FLOWS.togglePaid('${U.esc(a.id)}',${i})" title="اضغط لتغيير حالة الاشتراك">${m.paid ? '<i class="fas fa-check"></i> مسدد' : '<i class="fas fa-xmark"></i> غير مسدد'}</button>`;
         } else {
           paidCell = U.badge(m.paid ? "مسدد" : "غير مسدد", m.paid ? "ok" : "danger");
         }
@@ -525,14 +524,14 @@ window.AT_PAGES = (() => {
           <td class="ltr">${U.esc(window.AT_FLOWS.maskMemberNin(m.nin))}</td>
           <td>${U.esc(m.position)} ${U.badge(catMeta.label.split("(")[0].trim(), catMeta.badgeClass)}</td>
           <td>${paidCell}</td>
-          <td>${P.hasPerm("members.remove") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(d.id)}',${i})">شطب مسبب</button>` : ""}</td>
+          <td>${P.hasPerm("members.remove") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(a.id)}',${i})">شطب مسبب</button>` : ""}</td>
         </tr>`;
       });
 
-      return window.UI.head("الأعضاء وحساب النصاب القانوني", `${a.name}`, actions)
+      return window.UI.head("سجل المنخرطين والنصاب القانوني", `${a.name}`, actions)
         + `<div class="quorum-box">
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
-              <span><b>إجمالي المسجلين:</b> ${q.total} • <b>أعضاء الجمعية:</b> ${q.votingCount} • <b>المسددون:</b> ${q.paidVotingCount} (${paidPct}%) • <b>حاضرون دون تصويت (مستثنون):</b> ${q.nonVotingCount}</span>
+              <span><b>أعضاء الجمعية:</b> ${q.votingCount} • <b>المسددون:</b> ${q.paidVotingCount} (${paidPct}%)</span>
               <span><b>النصاب القانوني المطلوب (${U.esc(q.ratioLabel)}):</b> <b style="color:var(--primary);font-size:15px">${q.quorumRequired} عضو</b></span>
             </div>
             <div class="quorum-bar"><div class="quorum-fill" style="width:${paidPct}%"></div></div>

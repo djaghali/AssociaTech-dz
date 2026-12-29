@@ -35,7 +35,7 @@ window.AT_SEED = (() => {
     CANCELED: {title:"طلب ملغى بتعليل",type:"AGEx",status:"CANCELED"}
   };
   const expected={
-    REG:"حفظ التسجيل وظهوره بعد المزامنة",AGO:"قبول الطلب والتصويت على كل بند",AGEX:"مراجعة البنود الاستثنائية على حدة",
+    REG:"حفظ التسجيل وظهوره بعد المزامنة",AGO:"مراجعة المنخرطين والمدعوين واستدراك أي نقص قبل التصويت على البنود",AGEX:"مراجعة البنود الاستثنائية على حدة",
     AGE:"انتخاب رئيس وثلاثة أعضاء",TIE:"تحديد المتعادلين وإعادة الاقتراع عند الحاجة",AUDITOR:"اختيار محافظ واحد من أربعة",
     FIRST:"السماح بالتصويت عند بلوغ الحد",NO_QUORUM:"توثيق عدم النصاب دون فتح الاقتراع",SECOND:"اختبار الدعوة الثانية بمسدد مؤهل واحد",
     ZERO:"منع التصويت عند انعدام المؤهلين",ELIGIBLE:"تطبيق أهلية كل بند",LATE:"تسجيل وقت الوصول وعدم فتح البنود المغلقة",
@@ -131,7 +131,8 @@ window.AT_SEED = (() => {
       const report={id:"PV-"+d.id,dossierId:d.id,documentKind:nonQuorum?"NO_QUORUM":"PV",wilaya:d.wilaya,assocId:d.assocId,assocName:d.assocName,type:d.type,convocationRound:1,rulesVersion:"ATDZ-2026-12-16-Q3",source:"MODEL",accredited,approvalStatus:accredited?"APPROVED":"PENDING",
        heldAt:d.submittedAt,place:d.place,repId:d.repId,repName:d.repName,fiscalYear:d.submittedAt.slice(0,4),startTime:d.time,endTime:"18:00",quorumMet:!nonQuorum,quorumRequired:quorum,presentCount:present,openingPresentCount:present,totalVotingCount:paid,
        execPresentCount:signed.filter(m=>m.signed&&m.paid&&m.category==="EXECUTIVE").length,generalPresentCount:eligible,presentUnpaidCount:signed.filter(m=>m.signed&&!m.paid&&m.category!=="NON_VOTING").length,presentNonVotingCount:signed.filter(m=>m.signed&&m.category==="NON_VOTING").length,
-       attendanceSheet:signed,agenda:nonQuorum?[]:d.agenda,voteItems,electionResults:[],outcome:nonQuorum?"NO_QUORUM":"APPROVED_BY_MAJORITY",summary:"محضر تجريبي",paperDocumentsConfirmed:accredited,visaDate:accredited?d.submittedAt:"",checkedDocs:[],attachments:[],extraFiles:[],inspectionVisa:accredited?"INS-"+d.wilaya+"-MODEL-"+d.id.slice(-2):"",accreditedAt:accredited?d.submittedAt:"",issuerRole:accredited?"المفتشية الولائية":"",reason:nonQuorum?"لم يكتمل النصاب القانوني":""};
+       attendanceSheet:signed,totalMemberCount:signed.filter(m=>m.category!=="NON_VOTING").length,
+       officialAttendees:nonQuorum?[]:[{name:"رسمي/"+d.wilaya+"/01",role:"محضر قضائي"}],agenda:nonQuorum?[]:d.agenda,voteItems,electionResults:[],outcome:nonQuorum?"NO_QUORUM":"APPROVED_BY_MAJORITY",summary:"محضر تجريبي",paperDocumentsConfirmed:accredited,visaDate:accredited?d.submittedAt:"",checkedDocs:[],attachments:[],extraFiles:[],inspectionVisa:accredited?"INS-"+d.wilaya+"-MODEL-"+d.id.slice(-2):"",accreditedAt:accredited?d.submittedAt:"",issuerRole:accredited?"المفتشية الولائية":"",reason:nonQuorum?"لم يكتمل النصاب القانوني":""};
       if(nonQuorum){let second=new Date(d.submittedAt+"T12:00:00Z");second.setUTCDate(second.getUTCDate()+8);d.secondConvocationDate=second.toISOString().slice(0,10);d.outcome="NO_QUORUM";d.noQuorumReportId=report.id;d.postponedReason=report.reason;report.secondConvocationDate=d.secondConvocationDate;}
       S.results.push(report);
       if(accredited)S.archive.push({...report,id:"ARC-"+d.id,pvId:report.id,cleanedAt:d.submittedAt});
@@ -144,8 +145,19 @@ window.AT_SEED = (() => {
       const cases=w==="04"?model.cases:Array.from({length:Math.min(3,model.cases.length)},(_,j)=>model.cases[(wi*3+j)%model.cases.length]);
       cases.forEach((key,i)=>{
         const c=i+1,cs=CASES[key],tail=String(c).padStart(2,"0"),assocId="ASS-"+modelId+"-"+w+"-"+tail,assocName="ASS/"+w+"/"+tail;
-        const size=cs.size||10;
-        const members=Array.from({length:size},(_,m)=>({name:m<3?["رئيس","أمين عام","أمين مال"][m]+"/"+w+"/"+tail:"عضو/"+w+"/"+tail+"/"+pad(m-2),nin:"900"+w+tail+String(m+1).padStart(11,"0"),mailId:"MEM-"+assocId+"-"+(m+1),email:safeEmail("member",w,tail+"-"+(m+1)),category:m<3?"EXECUTIVE":m===size-1?"NON_VOTING":"GENERAL",position:m===0?"رئيس الجمعية":m===1?"الأمين العام":m===2?"أمين المال":m===size-1?"ممثل الأنصار":"عضو جمعية عامة",paid:key==="ZERO"?false:key==="SECOND"?m===3:m!==4&&m!==8}));
+        // Keep the standard test roles at their original indices. Load models
+        // specify the size of the register, with one additional invitee per meeting.
+        const count=cs.size||9;
+        const offices=["رئيس الجمعية","الأمين العام","أمين المال"];
+        if(key==="ELIGIBLE" || key==="BIO_RESIGN" || cs.size)
+          offices.push(null,null,"نائب الرئيس الأول","نائب الأمين العام","نائب أمين المال","عضو المكتب التنفيذي");
+        if(count>9)offices.push("نائب الرئيس الثاني");
+        const members=Array.from({length:count},(_,m)=>({
+          name:m<3?["رئيس","أمين عام","أمين مال"][m]+"/"+w+"/"+tail:"عضو/"+w+"/"+tail+"/"+pad(m-2),
+          nin:"900"+w+tail+String(m+1).padStart(11,"0"),mailId:"MEM-"+assocId+"-"+(m+1),
+          email:safeEmail("member",w,tail+"-"+(m+1)),category:offices[m]?"EXECUTIVE":"GENERAL",
+          position:offices[m]||"عضو جمعية عامة",paid:key==="ZERO"?false:key==="SECOND"?m===3:m!==4&&m!==8
+        }));
         const club={id:assocId,wilaya:w,name:assocName,level:c%3===0?"رابطة":c%2===0?"ولائية":"بلدية",accreditation:w+"/MODEL/"+modelId+"/"+tail,accessCode:"CLB-"+w+"-"+modelId+"-"+tail,email:safeEmail("association",w,tail),status:key==="CANCELED"?"متوقفة":key==="CONFLICT"&&wi%2?"معاقبة":"نشطة",driveAttachments:[],presidentName:members[0].name,members,modelCase:key};
         S.associations.push(club);
         S.accounts.push({username:"CLB-"+assocId,code:club.accessCode,role:"CLUB",wilaya:w,name:assocName,assocId});
@@ -154,6 +166,12 @@ window.AT_SEED = (() => {
         let agenda=cs.type==="AGE"?["انتخاب رئيس الجمعية","انتخاب أعضاء المكتب التنفيذي"]:cs.type==="AGEx"?["استقالة أعضاء المكتب التنفيذي","سحب الثقة من الرئيس","تعديل القانون الأساسي"]:["التقرير الأدبي","التقرير المالي","قبول الانخراطات","قبول الاستقالات","مبلغ الاشتراك السنوي"];
         if(key==="AUDITOR")agenda=["التقرير المالي","انتخاب محافظ الحسابات"];
         const d={id,wilaya:w,assocId,assocName,type:cs.type,status:cs.status,submittedAt:today(),time:"16:00",place:"قاعة اختبار/"+w+"/"+tail,members,repId:"REP-"+modelId+"-"+w+"-01",repName:"ممثل/"+w+"/01",source:"MODEL",agenda,convocationRound:cs.round||1,initialInviteSent:false,modelCase:key};
+        d.members=members.map(m=>({...m}));
+        // A pending case for the bureau to restore a missed, already registered member.
+        if(key==="AGO" && ["MODEL_13","MODEL_16"].includes(modelId) && d.status==="PENDING")d.members.pop();
+        d.members.push({name:"عضو/"+w+"/"+tail+"/"+pad(count-2),position:"ممثل الأنصار",
+          category:"NON_VOTING",guestOnly:true,paid:false,mailId:"GUEST-"+assocId+"-1",
+          nin:"900"+w+tail+String(count+1).padStart(11,"0"),email:safeEmail("member",w,tail+"-"+(count+1))});
         if(key==="CANCELED")d.cancelReason="إلغاء اصطناعي لاختبار سجل التدقيق";
         if(cs.type==="AGE"){d.executiveSeats=key==="TIE"?2:3;
           const groups=[["PRESIDENT",2],["EXECUTIVE",d.executiveSeats+2]];
@@ -173,7 +191,7 @@ window.AT_SEED = (() => {
       });
     });
     const conflicts=S.dossiers.filter(d=>d.modelCase==="CONFLICT");
-    if(conflicts.length){const other=S.dossiers.find(d=>d.id!==conflicts[0].id&&d.wilaya===conflicts[0].wilaya)||S.dossiers.find(d=>d.id!==conflicts[0].id);if(other)other.members[0].nin=conflicts[0].members[0].nin;}
+    if(conflicts.length){const other=S.dossiers.find(d=>d.id!==conflicts[0].id&&d.wilaya===conflicts[0].wilaya)||S.dossiers.find(d=>d.id!==conflicts[0].id);if(other){other.members[0].nin=conflicts[0].members[0].nin;S.associations.find(a=>a.id===other.assocId).members[0].nin=other.members[0].nin;}}
     return S;
   }
 
