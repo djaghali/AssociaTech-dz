@@ -588,8 +588,36 @@ window.AT_STATE = (() => {
     const records=[...rosterRows(state.results),...rosterRows(state.archive)].filter(same);
     return records.find(r=>r.attendanceSheet)||records[0]||null;
   }
+  // Keep the administrative status independent of the assigned phone's state.
+  const fieldLabels={
+    RESERVED:"تحميل التكليف بانتظار تأكيد الاستلام",RECEIVED:"تم استلام التكليف",
+    ATTENDANCE:"تسجيل الحضور",QUORUM:"تم حصر النصاب",OPEN:"افتُتحت الأشغال",
+    AGENDA:"عرض جدول الأعمال",VOTING:"التصويت جارٍ",FINISHED:"بانتظار إرسال المحضر",
+    PAUSED:"توقف مؤقت بطلب الممثل",EMERGENCY:"تعذّر إتمام المهمة — تدخل إداري مطلوب",
+    NOT_HELD:"لم تنعقد — تدخل إداري مطلوب"
+  };
+  function fieldRecord(d,state=window.state){
+    if(!d?.repSession?.codeHash || d.status!=="APPROVED")return null;
+    const sid="RS-"+d.repSession.codeHash.slice(0,32);
+    const record=(state.fieldReports||[]).find(r=>r?.sessionId===sid && !r.deleted &&
+      r.assocId===d.assocId && r.dossierId===d.id && r.wilaya===d.wilaya && r.repId===d.repId &&
+      ((r.id==="LIVE-"+sid && r.documentKind==="SESSION_PROGRESS" &&
+        Number(r.convocationRound)===Number(d.convocationRound||1) && Object.hasOwn(fieldLabels,r.phase)) ||
+        (r.id==="NH-"+sid && r.documentKind==="NOT_HELD")));
+    if(!record)return null;
+    const phase=record.documentKind==="NOT_HELD"?"NOT_HELD":record.phase;
+    return {...record,phase,label:fieldLabels[phase],review:["NOT_HELD","EMERGENCY"].includes(phase)};
+  }
+  function fieldLock(aid,state=window.state){
+    for(const d of state.dossiers||[]){
+      if(d.assocId!==aid || d.deleted)continue;
+      const record=fieldRecord(d,state);
+      if(record)return record;
+    }
+    return null;
+  }
   function canAmendMeeting(d) {
-    return !!d && ["PENDING","APPROVED"].includes(d.status) &&
+    return !!d && !fieldLock(d.assocId) && ["PENDING","APPROVED"].includes(d.status) &&
       Number(d.convocationRound||1)===1 && !d.noQuorumReportId && !d.deleted &&
       !d.startedAt && !d.sessionStarted && !d.sessionStartedAt && !rosterRows(d.attendanceSheet).length &&
       !d.sessionClosed && !d.approvedReportId && !d.repSession?.cancelled && !d.repSession?.revoked &&
@@ -1059,7 +1087,7 @@ window.AT_STATE = (() => {
     getSyncQueue,
     markSessionDirty,
     saveState,
-    calculateQuorum, registeredMembers, splitRoster, isGuest, meetingReport, canAmendMeeting, draftRoster,
+    fieldRecord, fieldLock, calculateQuorum, registeredMembers, splitRoster, isGuest, meetingReport, canAmendMeeting, draftRoster,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
     hasPendingAgeAppeal,

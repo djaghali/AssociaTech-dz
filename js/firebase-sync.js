@@ -168,6 +168,31 @@ window.AT_SYNC = (() => {
     return true;
   }
 
+  // A queued edit may predate the device claim. Re-read the actual assignment
+  // and the bridge's small status record before replaying a club write.
+  async function checkFieldWrites(ids,updates){
+    for(const id of ids){
+      const path=COLS.clubs+"/"+sanitizeKey(id,"club_unknown");
+      const get=async key=>(await window.FB.get(window.FB.ref(window.FB.db,key))).val();
+      const club=await get(path);
+      for(const d of Object.values(club?.dossiers||{})){
+        if(d?.status!=="APPROVED" || !d.repSession?.codeHash)continue;
+        const sid="RS-"+d.repSession.codeHash.slice(0,32);
+        const live=await get(COLS.fieldReports+"/LIVE-"+sid);
+        if(!live || live.sessionId!==sid || live.assocId!==id || live.dossierId!==d.id)continue;
+        const out=Object.values(updates[path]?.dossiers||{}).find(x=>x.id===d.id);
+        if(["EMERGENCY","NOT_HELD"].includes(live.phase) && out &&
+          ((out.status==="CANCELED" && out.cancelReason?.trim()) ||
+           Object.values(out.fieldHistory||{}).some(h=>h.sessionId===sid && h.decision==="RESCHEDULE")))continue;
+        const pv=await get(COLS.fieldReports+"/PV-"+sid);
+        if(pv && !pv.deleted && pv.assocId===id && pv.dossierId===d.id && pv.sessionId===sid &&
+           ["PV","NO_QUORUM"].includes(pv.documentKind) && out && (out.status!=="APPROVED" ||
+           Number(out.convocationRound)>Number(d.convocationRound||1)))continue;
+        throw Error("توقفت مزامنة تعديل سابق لأن التكليف مقفل. راجع سجل الجلسة وحدّث البيانات.");
+      }
+    }
+  }
+
   async function flushSessionChanges(forceAll = false, replacement = null) {
     const state=replacement || window.state;
     if(replacement && (!forceAll || !window.AT_PERMS.hasPerm("settings.manage")))return false;
@@ -377,7 +402,10 @@ window.AT_SYNC = (() => {
         await window.FB.update(window.FB.ref(window.FB.db),roots);
         seenDocMeta.clear();
         window.state=state;
-      }else await window.FB.update(window.FB.ref(window.FB.db), updates);
+      }else {
+        await checkFieldWrites(affectedClubIds,updates);
+        await window.FB.update(window.FB.ref(window.FB.db), updates);
+      }
 
       window.state.sessionDirty = window.AT_STATE.emptyDirty();
       window.AT_STATE.dequeueSyncOp("RTDB_FLUSH");
@@ -636,6 +664,10 @@ window.AT_SYNC = (() => {
         updatedAt: report.updatedAt || report.submittedAt
       });
 
+      if(["SESSION_PROGRESS","NOT_HELD"].includes(report.documentKind)){
+        changed=true;
+        return;
+      }
       const existing = results.get(report.id);
       const dossier = dossiers.get(report.dossierId);
       const round = Number(report.convocationRound || 1);

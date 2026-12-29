@@ -555,7 +555,7 @@ window.AT_PAGES = (() => {
             ${ageLocked ? `<div style="margin-top:3px">${U.badge("طعن معلّق", "danger")}</div>` : ""}
           </td>
           <td>${U.esc(U.gaType(d.type))}</td>
-          <td>${U.badge(sl, sc)}</td>
+          <td>${U.badge(sl, sc)}${S.fieldRecord(d)?`<div style="margin-top:5px">${U.badge(S.fieldRecord(d).label,S.fieldRecord(d).review?"danger":"info")}</div>`:""}</td>
           <td>${U.esc(dateVal)} ${U.esc(d.time || "")}</td>
           <td class="small">النصاب: <b>${q.quorumRequired}</b> (${q.paidVotingCount}/${q.votingCount})</td>
           <td>${U.esc(d.place || "—")}</td>
@@ -577,7 +577,10 @@ window.AT_PAGES = (() => {
         ? `<div class="panel" id="assembliesPanelRegion">${renderCalendar(allVis)}</div>`
         : `<div class="panel" id="assembliesPanelRegion">${window.UI.table(["الجمعية", "النوع", "الحالة", "الموعد", "النصاب", "المكان", "إجراءات"], rows)}</div>`;
 
-      return window.UI.head("الجمعيات العامة", "", headerActions) + bodyHtml;
+      const alerts=list.filter(d=>S.fieldRecord(d)?.review);
+      return window.UI.head("الجمعيات العامة", "", headerActions) + (alerts.length?
+        `<div class="alert alert-warn"><b>ملفات تتطلب تدخلًا إداريًا (${alerts.length})</b><div class="row-actions">${alerts.map(d=>
+          `<button type="button" class="btn btn-sm" data-id="${U.esc(d.id)}" onclick="AT_FLOWS.viewDossier(this.dataset.id)">${U.esc(d.assocName)} · ${S.fieldRecord(d).label}</button>`).join("")}</div></div>`:"") + bodyHtml;
     },
 
     candidacies() {

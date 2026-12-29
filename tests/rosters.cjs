@@ -149,6 +149,24 @@ async function tests(){
   assert.ok(S.isGuest(d.members.at(-1)));
   assert.equal(applicant.status,"PENDING_GA");
   assert.equal(S.registeredMembers(club).length,9);
+  const event={...{id:"LIVE-RS-"+"a".repeat(32),sessionId:"RS-"+"a".repeat(32)},phase:"ATTENDANCE",
+    documentKind:"SESSION_PROGRESS",assocId:a.id,dossierId:first.id,wilaya:a.wilaya,repId:first.repId,
+    convocationRound:1,updatedAt:new Date().toISOString()};
+  st.fieldReports=[event];
+  F.viewDossier(first.id);
+  assert.match(html,/التعديلات الإدارية مجمّدة/);
+  assert.doesNotMatch(html,/إضافة مدعو|تعديل الموعد|إلغاء الطلب/);
+  const locked=json(st);
+  await F.removeMember(a.id,1);
+  await F.addGuest(first.id);
+  await F.cancelGA(first.id);
+  assert.equal(json(st),locked);
+  event.phase="NOT_HELD";
+  F.viewDossier(first.id);
+  assert.match(html,/تدخل إداري مطلوب/);
+  assert.match(html,/تعديل الموعد/);
+  assert.doesNotMatch(html,/إضافة مدعو/);
+  st.fieldReports=[];
   const report={dossierId:first.id,assocId:a.id,wilaya:a.wilaya,sessionId:"RS-"+"a".repeat(32),
     attendanceSheet:[{...a.members[0],memberId:"1",signed:true},{...a.members[1],memberId:"2",signed:true},
       {...a.members[2],signed:false},{...a.members.at(-1),signed:true}],

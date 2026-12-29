@@ -5,7 +5,7 @@ const load=p=>fs.readFileSync("js/"+p+".js","utf8");
 for(const p of ["config","permissions","seed","state","firebase-sync"]) vm.runInContext(load(p).replace("    replaceDemoModel,","    mergeFieldReports,replaceDemoModel,"),ctx);
 vm.runInContext(load("workflows").replace("return {\n    createAssoc","return {\n    prepareModelAccounts,createAssoc"),ctx);
 const seed=w.AT_SEED, S=w.AT_STATE;
-const bridge=vm.createContext({console});
+const bridge=vm.createContext({console,PropertiesService:{getScriptProperties:()=>({getProperty:()=>null})}});
 vm.runInContext(fs.readFileSync("apps-script/Code.gs","utf8"),bridge);
 bridge.bridgeDigest_=s=>require("node:crypto").createHash("sha256").update(s).digest("hex");
 const rep={id:"REAL-test",wilaya:"04",fullName:"Synthetic",nin:"000000000000000001",status:"APPROVED",accessCode:"TEST",email:"test@example.org",identityBox:{test:true}};

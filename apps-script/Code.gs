@@ -1,3 +1,249 @@
+
+// Field lifecycle v1. All transitions, including the deadline sweep, share
+// repMobile_'s script lock. A reservation is not proof of opening.
+function fieldRef_(d){
+  return {assocId:d.assocId,dossierId:d.id,round:Number(d.convocationRound||1)};
+}
+function fieldTime_(d){
+  const t=Date.parse(d.submittedAt+"T"+String(d.time||"").slice(0,5)+":00+01:00");
+  if(!Number.isFinite(t))repFail_("REP_SCHEDULE_INVALID");
+  return t;
+}
+function fieldId_(d){return "RS-"+d.repSession.codeHash.slice(0,32);}
+function fieldState_(d){
+  const s=repControl_(fieldRef_(d)), sid=fieldId_(d);
+  if(s.sessionId && s.sessionId!==sid){
+    if(s.deviceId && !s.terminal && !s.closedSession)repFail_("REP_SESSION_CHANGED");
+    return {sessionId:sid};
+  }
+  // V3 claims had no sessionId on the control record.
+  if(!s.sessionId && s.deviceId && !s.phase)s.phase="RECEIVED";
+  if(s.closedSession && s.closedSession!==sid)return {sessionId:sid};
+  s.sessionId=sid;
+  return s;
+}
+function fieldWrite_(d,s){
+  PropertiesService.getScriptProperties().setProperty(repControlKey_(fieldRef_(d)),JSON.stringify(s));
+}
+function fieldPublish_(d,s){
+  const rec={id:"LIVE-"+s.sessionId,sessionId:s.sessionId,dossierId:d.id,assocId:d.assocId,
+    repId:d.repId,wilaya:d.wilaya,convocationRound:Number(d.convocationRound||1),
+    documentKind:"SESSION_PROGRESS",phase:s.phase,revision:s.revision||0,rev:s.rev,
+    receivedAt:s.receivedAt||"",updatedAt:s.updatedAt,summaryCounts:s.counts||{},
+    lastSyncAt:s.lastSyncAt||"",emergencyType:s.emergencyType||"",transfers:s.transfers||0,
+    event:s.event,source:"APP"};
+  repFetch_("associatech_dz_field_reports/"+rec.id,{method:"put",contentType:"application/json",payload:JSON.stringify(rec)});
+}
+function fieldCommit_(d,s,event){
+  s.rev=(s.rev||0)+1;s.updatedAt=new Date().toISOString();s.event=event;
+  s.pendingPublish=true;
+  fieldWrite_(d,s);
+  fieldPublish_(d,s);
+  delete s.pendingPublish;
+  fieldWrite_(d,s);
+}
+function fieldDue_(d){
+  const deadline=fieldTime_(d)+7200000;
+  const cutover=Number(PropertiesService.getScriptProperties().getProperty("FIELD_CLOCK_FROM")||0);
+  return Date.now()>=deadline && !(d.source==="MODEL" && deadline<cutover &&
+    Date.parse(d.repSession?.issuedAt||"")<cutover);
+}
+function fieldExpire_(d,s){
+  if(s.terminal || s.closedSession || (s.phase && s.phase!=="RESERVED") ||
+     !fieldDue_(d))return false;
+  s.terminal=s.phase="NOT_HELD";
+  fieldCommit_(d,s,"DEADLINE");
+  return true;
+}
+function installFieldClock(){
+  const fn="checkFieldDeadlines",props=PropertiesService.getScriptProperties();
+  if(!props.getProperty("FIELD_CLOCK_FROM"))props.setProperty("FIELD_CLOCK_FROM",String(Date.now()));
+  if(!ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()===fn))
+    ScriptApp.newTrigger(fn).timeBased().everyMinutes(1).create();
+  console.log("FIELD_CLOCK_READY");
+}
+function testFieldLifecycle(){
+  const before=Date.now(), base={id:"sample",assocId:"sample",convocationRound:1,
+    submittedAt:"2038-01-01",time:"12:00",repSession:{codeHash:"a".repeat(64)}};
+  if(fieldDue_(base) || fieldTime_(base)!==Date.parse("2038-01-01T11:00:00Z"))throw Error("CLOCK");
+  const snap={attendanceSheet:[{memberId:"M-1",signed:true}]};
+  const counts=fieldSnapshot_(snap,{members:[{id:"M-1",paid:true,category:"GENERAL"}]});
+  const cache=fieldCache_(snap);
+  try{
+    if(counts.paid!==1 || JSON.stringify(fieldLoad_({cache}))!==JSON.stringify(snap))throw Error("CHECKPOINT");
+  }finally{fieldDrop_(cache);}
+  console.log("FIELD_SELFTEST_OK",Date.now()-before);
+}
+function checkFieldDeadlines(){
+  // Scan without holding up mobile requests. Re-read candidates under lock.
+  const clubs=firebaseMailRecord_("associatech_dz_clubs")||{};
+  let reports;
+  const props=PropertiesService.getScriptProperties().getProperties();
+  const start=Date.now();
+  for(const doc of repList_(clubs)){
+    if(doc.deleted)continue;
+    for(const d of repList_(doc.dossiers)){
+      if(Date.now()-start>40000)return;
+      if(!d.repSession || d.deleted || d.status!=="APPROVED" || !repIdOk_(d.assocId) ||
+        !/^[a-f0-9]{64}$/.test(d.repSession.codeHash||"") || d.repSession.repId!==d.repId ||
+        Number(d.repSession.round)!==Number(d.convocationRound||1))continue;
+      try{
+        const sid=fieldId_(d), old=JSON.parse(props[repControlKey_(fieldRef_(d))]||"{}");
+        if(old.closedSession===sid)continue;
+        if(old.sessionId===sid && !old.pendingPublish && old.phase &&
+          (old.phase!=="RESERVED" || !fieldDue_(d)))continue;
+        if(!old.deviceId && !old.pendingPublish && !fieldDue_(d))continue;
+        if(!reports)reports=firebaseMailRecord_("associatech_dz_field_reports")||{};
+        if(reports["PV-"+sid] || reports["NH-"+sid])continue;
+        const live=reports["LIVE-"+sid];
+        withScriptLock_(function(){
+          const fresh=firebaseMailRecord_("associatech_dz_clubs/"+d.assocId);
+          const item=repList_(fresh?.dossiers).find(x=>x.id===d.id);
+          if(fresh?.deleted || !item?.repSession || item.deleted || item.status!=="APPROVED" || fieldId_(item)!==sid)return;
+          const s=fieldState_(item);
+          if(s.closedSession===sid)return;
+          if(s.pendingPublish){fieldPublish_(item,s);delete s.pendingPublish;fieldWrite_(item,s);}
+          if(s.phase && s.phase!=="RESERVED"){
+            if(!live || !s.rev)fieldCommit_(item,s,"RESTORED");
+            return;
+          }
+          if(!firebaseMailRecord_("associatech_dz_field_reports/PV-"+sid) &&
+             !firebaseMailRecord_("associatech_dz_field_reports/NH-"+sid))fieldExpire_(item,s);
+        });
+      }catch(e){console.warn("FIELD_RETRY "+d.id);}
+    }
+  }
+}
+// Recovery data never goes to the broadly readable demo database. Immutable,
+// compressed chunks are switched by one control record after successful writes.
+function fieldLoad_(s){
+  if(!s.cache)return null;
+  const props=PropertiesService.getScriptProperties();
+  let data="";
+  for(let i=0;i<s.cache.parts;i++){
+    const chunk=props.getProperty(s.cache.key+i);
+    if(!chunk)repFail_("REP_RECOVERY_INCOMPLETE");
+    data+=chunk;
+  }
+  if(bridgeDigest_(data)!==s.cache.digest)repFail_("REP_RECOVERY_INCOMPLETE");
+  return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(data),"application/gzip")).getDataAsString("UTF-8"));
+}
+function fieldDrop_(c){
+  if(!c)return;
+  const props=PropertiesService.getScriptProperties();
+  for(let i=0;i<c.parts;i++)props.deleteProperty(c.key+i);
+}
+function fieldCache_(snapshot){
+  const data=Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(snapshot),"application/json")).getBytes());
+  if(data.length>72000)repFail_("REP_RECOVERY_TOO_LARGE");
+  const c={key:"REP_SNAP_"+Utilities.getUuid()+"_",parts:Math.ceil(data.length/8000),digest:bridgeDigest_(data)};
+  const props=PropertiesService.getScriptProperties();
+  try{
+    for(let i=0;i<c.parts;i++)props.setProperty(c.key+i,data.slice(i*8000,(i+1)*8000));
+    return c;
+  }catch(e){fieldDrop_(c);repFail_("REP_RECOVERY_STORAGE");}
+}
+function fieldSnapshot_(v,b){
+  const invalid=()=>repFail_("REP_CHECKPOINT_INVALID");
+  if(!v || typeof v!=="object" || Array.isArray(v) ||
+    Object.keys(v).some(k=>!["attendanceSheet","proxies","officialAttendees","openedBy","startTime","endTime","agendaIndex","voteItems","electionResults","voteCodesSheet","votedIds","attachments","notes","completedItems","pendingBallot"].includes(k)))invalid();
+  const json=JSON.stringify(v);
+  if(json.length>300000 || /"(?:__proto__|constructor|prototype|memberName|fullName|identity\w*|nin\w*|labelBox|card\w*|birth\w*|documentNumber|photo|portrait|face\w*|biometric\w*|\w*base64|grant|repCode|token|password|deviceId|accessCode)"\s*:/i.test(json))invalid();
+  for(const k of ["attendanceSheet","proxies","officialAttendees","voteItems","electionResults","attachments","votedIds","completedItems"])
+    if(v[k]!==undefined && !Array.isArray(v[k]))invalid();
+  if(!Array.isArray(v.attendanceSheet))invalid();
+  const map=new Map(b.members.map(m=>[m.id,m])), seen=new Set(), signed=new Set();
+  let paid=0,guest=0;
+  for(const row of v.attendanceSheet){
+    const m=map.get(row?.memberId);
+    if(!m || seen.has(m.id) || typeof row.signed!=="boolean" ||
+      Object.keys(row).some(k=>!["memberId","signed","arrivedAt","lateArrival"].includes(k)))invalid();
+    seen.add(m.id);
+    if(!row.signed)continue;
+    if(m.attendanceAllowed===false)invalid();
+    signed.add(m.id);
+    if(m.category==="NON_VOTING")guest++;
+    else if(m.paid)paid++;
+  }
+  const paidPresent=id=>signed.has(id)&&map.get(id).paid&&map.get(id).category!=="NON_VOTING";
+  const agents=new Map(),principals=new Set();
+  for(const proxy of v.proxies||[]){
+    if(!b.proxyPolicy?.allowed || !paidPresent(proxy?.agentId) || proxy.agentId===proxy.principalId ||
+      !paidPresent(proxy.principalId) || !["ACTIVE","CANCELLED_PERSONAL"].includes(proxy.status) ||
+      principals.has(proxy.principalId))invalid();
+    if(proxy.status==="ACTIVE"){
+      principals.add(proxy.principalId);
+      agents.set(proxy.agentId,(agents.get(proxy.agentId)||0)+1);
+    }
+  }
+  for(const [agent,n] of agents)if(principals.has(agent)||n>b.proxyPolicy.limit)invalid();
+  if((v.votedIds||[]).some(id=>!paidPresent(id)) || new Set(v.votedIds||[]).size!==(v.votedIds||[]).length)invalid();
+  if((v.officialAttendees||[]).some(x=>!x?.name || !x.role))invalid();
+  if((v.attachments||[]).some(x=>!repIdOk_(x?.fileId)||!x.fileId.startsWith(b.sessionId+"-")))invalid();
+  return {personal:signed.size-principals.size-guest,represented:principals.size,paid,guests:guest,officials:(v.officialAttendees||[]).length,items:(v.completedItems||[]).length};
+}
+function fieldLifecycle_(p,g,a,s){
+  const op=p.operation,d=a.d;
+  if(g.adminUser || !s.deviceId || s.deviceId!==p.deviceId)repFail_("REP_DEVICE_BOUND");
+  const result=()=>jsonOut_({ok:true,sessionId:s.sessionId,phase:s.phase,revision:s.revision||0,epoch:s.epoch||0,lastSyncAt:s.lastSyncAt||""});
+  if(op==="sessionStatus")return result();
+  if(op==="readCheckpoint")return jsonOut_({ok:true,sessionId:s.sessionId,phase:s.phase,revision:s.revision||0,snapshot:fieldLoad_(s)});
+  if(s.paused && op!=="emergencySession")repFail_("REP_SESSION_PAUSED");
+  if(op==="confirmReceipt"){
+    if(s.phase==="RESERVED"){
+      s.phase="RECEIVED";s.receivedAt=new Date().toISOString();
+      fieldCommit_(d,s,"RECEIPT");
+    }
+    return result();
+  }
+  const emergency=op==="emergencySession";
+  if(emergency || op==="resumeSession"){
+    if(!p.repCode || p.repCode!==a.rep.accessCode || a.rep.deleted || a.rep.active===false)repFail_("REP_ACCOUNT_INVALID");
+  }
+  if(!repIdOk_(p.requestId))repFail_("REP_REQUEST_ID");
+  const digest=bridgeDigest_(JSON.stringify([op,p.revision,p.phase,p.snapshot,p.reason,p.kind]));
+  if(s.lastId===p.requestId){
+    if(s.lastDigest!==digest)repFail_("REP_CHECKPOINT_CONFLICT");
+    return result();
+  }
+  if(s.terminal)repFail_("REP_SESSION_CLOSED");
+  if(p.revision!==(s.revision||0))repFail_("REP_CHECKPOINT_CONFLICT");
+  if(op==="resumeSession"){
+    if(s.phase!=="PAUSED")repFail_("REP_NOT_PAUSED");
+    s.phase=s.previousPhase;delete s.previousPhase;
+  }else{
+    if(emergency){
+      if(!["PAUSE","END"].includes(p.kind) || typeof p.reason!=="string" || !p.reason.trim() || p.reason.length>700)repFail_("REP_REASON_REQUIRED");
+      if(s.phase!=="PAUSED")s.previousPhase=s.phase;
+      s.emergencyType=p.kind;
+      s.reason=p.reason.trim();
+      s.history=[...(s.history||[]),{at:new Date().toISOString(),kind:p.kind,reason:s.reason}].slice(-3);
+      s.phase=p.kind==="PAUSE"?"PAUSED":"EMERGENCY";
+      if(p.kind==="END")s.terminal=s.phase;
+    }else{
+      if(s.phase==="PAUSED")repFail_("REP_SESSION_PAUSED");
+      const order=["RECEIVED","ATTENDANCE","QUORUM","OPEN","AGENDA","VOTING","FINISHED"];
+      if(order.indexOf(p.phase)<1 || order.indexOf(p.phase)<order.indexOf(s.phase))repFail_("REP_PHASE_INVALID");
+      s.phase=p.phase;
+    }
+  }
+  const prior=s.cache;
+  if(op==="syncCheckpoint" || (emergency && p.snapshot!==undefined)){
+    s.counts=fieldSnapshot_(p.snapshot,a.bundle);
+    if(!emergency && ["OPEN","AGENDA","VOTING"].includes(s.phase)){
+      const b=a.bundle,n=b.members.filter(m=>m.paid && m.category!=="NON_VOTING").length;
+      const minimum=b.convocationRound>1?1:Math.max(1,Math.ceil(n*b.rules.quorumNumerator/b.rules.quorumDenominator));
+      if(s.counts.paid<minimum)repFail_("REP_QUORUM_INVALID");
+    }
+    s.cache=fieldCache_(p.snapshot);
+  }
+  s.lastId=p.requestId;s.lastDigest=digest;s.revision=(s.revision||0)+1;
+  if(p.snapshot!==undefined && op!=="resumeSession")s.lastSyncAt=new Date().toISOString();
+  fieldCommit_(d,s,op);
+  if(prior && prior.key!==s.cache?.key)fieldDrop_(prior);
+  return result();
+}
+
 /**
  * AssociaTech-DZ — جسر البريد الإلكتروني و Google Drive ثنائي الاتجاه (Google Apps Script)
  * 1) Outbound: إرسال الإشعارات، بيانات الدخول، الاستدعاءات، وحفظ المرفقات في Drive.
@@ -174,7 +420,7 @@ function isPublicDemoFile_(file) {
 }
 
 function doGet() {
-  return jsonOut_({ ok: false, error: "USE_GATEWAY", identityMatchVersion: repIdentityCheck_()?2:0 });
+  return jsonOut_({ ok: false, error: "USE_GATEWAY", fieldVersion:1, identityMatchVersion: repIdentityCheck_()?2:0 });
 }
 
 function handleRead_(p) {
@@ -957,6 +1203,21 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if(data.action==="fieldReason"){
+    if(!["ADMIN-ALL","DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].includes(data.role) ||
+       !memberLabelKey_(data).ok)return jsonOut_({ok:false,error:"REP_BAD_SCOPE"});
+    const doc=firebaseMailRecord_("associatech_dz_clubs/"+data.assocId);
+    const d=repList_(doc?.dossiers).find(x=>x.id===data.dossierId && x.assocId===data.assocId && x.wilaya===data.wilaya);
+    if(!d?.repSession || fieldId_(d)!==data.sessionId)return jsonOut_({ok:false,error:"REP_SESSION_CHANGED"});
+    const state=fieldState_(d);
+    const snap=state.cache?fieldLoad_(state):null;
+    return jsonOut_({ok:true,reason:state.reason||"",history:state.history||[],
+      phase:state.phase,revision:state.revision||0,attendance:snap?{
+        signed:snap.attendanceSheet.filter(x=>x.signed).map(x=>x.memberId),
+        represented:(snap.proxies||[]).filter(x=>x.status==="ACTIVE").map(x=>x.principalId),
+        officials:(snap.officialAttendees||[]).map(x=>({name:String(x.name).slice(0,180),role:String(x.role).slice(0,180)}))
+      }:null});
+  }
   if(data.action==="memberLabelKey")return jsonOut_(memberLabelKey_(data));
   if (data.action === "overviewTotals") {
     try { return jsonOut_(overviewTotals_()); }
@@ -1278,6 +1539,8 @@ function repGrant_(p, allowClosed) {
   const g = JSON.parse(raw);
   if (g.deviceId !== p.deviceId || !(Date.parse(g.expiresAt) > Date.now())) repFail_("REP_GRANT_EXPIRED");
   const a = repAssignment_(g,allowClosed);
+  const owner=fieldState_(a.d);
+  if((g.epoch||0)!==(owner.epoch||0) || (owner.deviceId && owner.deviceId!==g.deviceId))repFail_("REP_DEVICE_REVOKED");
   if (a.bundle.sessionId !== g.sessionId || a.fingerprint !== g.fingerprint || (g.identitySnapshot && g.identitySnapshot!==repIdentitySnapshot_(a.d)) || a.bundle.ageAppealLocked) repFail_("REP_SESSION_CHANGED");
   return {g,a};
 }
@@ -1648,10 +1911,10 @@ function consumeRepBudget_(action) {
   const lock=LockService.getScriptLock();if(!lock.tryLock(5000))return false;
   try{
     const props=PropertiesService.getScriptProperties(), key="REP_MOBILE_BUDGET";
-    const day=new Date().toISOString().slice(0,10), limits={upload:20,file:60,other:100,receipt:300};
+    const day=new Date().toISOString().slice(0,10), limits={upload:20,file:60,other:100,receipt:300,checkpoint:3000};
     let counters=JSON.parse(props.getProperty(key)||"{}");
     if(counters.day!==day)counters={day};
-    const kind=action==="sendVoteReceipt"?"receipt":action==="uploadRepAttachment"||action==="validateDemoDelivery"?"upload":action==="retrieveRepAttachment"?"file":"other";
+    const kind=["confirmReceipt","sessionStatus","syncCheckpoint","readCheckpoint","emergencySession","resumeSession"].includes(action)?"checkpoint":action==="sendVoteReceipt"?"receipt":action==="uploadRepAttachment"||action==="validateDemoDelivery"?"upload":action==="retrieveRepAttachment"?"file":"other";
     if(Number(counters[kind]||0)>=limits[kind])return false;
     counters[kind]=Number(counters[kind]||0)+1;props.setProperty(key,JSON.stringify(counters));return true;
   }finally{lock.releaseLock();}
@@ -1682,7 +1945,7 @@ function repAccountForAssignments_(p) {
 
 function repMyAssignments_(p, rep) {
   const archive=Object.values(firebaseMailRecord_("associatech_dz_field_reports")||{}).filter(r=>
-    r.repId===rep.id && r.wilaya===rep.wilaya && !r.deleted && !r.adminOperator);
+    r.repId===rep.id && r.wilaya===rep.wilaya && !r.deleted && !r.adminOperator && r.documentKind!=="SESSION_PROGRESS");
   const assignments = [];
   for (const [assocId,doc] of Object.entries(firebaseMailRecord_("associatech_dz_clubs") || {})) {
     if (!doc || doc.deleted || doc.wilaya !== rep.wilaya) continue;
@@ -1692,7 +1955,11 @@ function repMyAssignments_(p, rep) {
           d.repId !== rep.id || session?.repId !== rep.id ||
           Number(session.round) !== Number(d.convocationRound || 1) || !(Date.parse(session.expiresAt) > Date.now())) continue;
       if(archive.some(r=>r.sessionId==="RS-"+String(session.codeHash).slice(0,32)))continue;
-      assignments.push({assocId,dossierId:d.id,assocName:d.assocName,type:d.type,date:d.submittedAt,time:d.time,
+      const s=fieldState_(d);
+      if(s.terminal || s.closedSession===s.sessionId || ((!s.phase || s.phase==="RESERVED") && fieldDue_(d)))continue;
+      assignments.push({phase:s.phase||"READY",revision:s.revision||0,epoch:s.epoch||0,lastSyncAt:s.lastSyncAt||"",
+        transferRequired:!!s.deviceId && s.deviceId!==p.deviceId,canTransfer:!!s.deviceId && (!!s.cache || !!s.modern) && !s.paused && !s.adminOwner,
+        assocId,dossierId:d.id,assocName:d.assocName,type:d.type,date:d.submittedAt,time:d.time,
         issuedAt:session.issuedAt || "",round:session.round});
     }
   }
@@ -1759,7 +2026,7 @@ function repAdminSessions_(p) {
 function repMobile_(p) {
   try{
     const routing=noticeRouting_(), action=p.operation;
-    if(!["reportNotHeld","confirmSessionEnd","openAdminSession","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
+    if(!["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession","transferSession","reportNotHeld","confirmSessionEnd","openAdminSession","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
     if(!consumeRepBudget_(action))repFail_("DEMO_DAILY_LIMIT");
     return withScriptLock_(function(){
       try{
@@ -1768,22 +2035,18 @@ function repMobile_(p) {
         if(action==="reportNotHeld"){
           const rep=repAccountForAssignments_(p);
           const a=repAssignment_(Object.assign({},p,{repId:rep.id}),false);
-          const when=Date.parse(a.bundle.heldAt+"T"+a.bundle.time.slice(0,5)+":00+01:00");
-          if(!Number.isFinite(when)||Date.now()<when+7200000||!p.reason?.trim())repFail_("REP_NOT_HELD_INVALID");
-          const state=repControl_({assocId:p.assocId,dossierId:p.dossierId,round:a.bundle.convocationRound});
-          if(state.deviceId)repFail_("REP_SESSION_ALREADY_STARTED");
-          const id="NH-"+a.bundle.sessionId;
-          const path="associatech_dz_field_reports/"+id;
-          if(!firebaseMailRecord_(path))repCreate_(path,{id,sessionId:a.bundle.sessionId,repId:rep.id,repName:a.bundle.repName,
-            assocId:p.assocId,dossierId:p.dossierId,wilaya:rep.wilaya,assocName:a.bundle.assocName,type:a.bundle.type,
-            heldAt:a.bundle.heldAt,reason:p.reason.trim().slice(0,2000),documentKind:"NOT_HELD",approvalStatus:"PENDING",source:"APP",updatedAt:new Date().toISOString()});
-          return jsonOut_({ok:true});
+          const s=fieldState_(a.d);
+          if(s.deviceId && s.phase!=="RESERVED")repFail_("REP_SESSION_ALREADY_STARTED");
+          if(!s.terminal)fieldExpire_(a.d,s);
+          if(s.phase!=="NOT_HELD")repFail_("REP_NOT_HELD_INVALID");
+          return jsonOut_({ok:true,phase:s.phase});
         }
         if(action==="checkRepCode"){
           const r=repCodeAccount_(p);
           return jsonOut_({ok:true,wilaya:r.wilaya,id:r.id});
         }
-        const accountStart = action === "startMyAssignment";
+        const transfer=action==="transferSession";
+        const accountStart = action === "startMyAssignment" || transfer;
         if (action === "listMyAssignments" || accountStart) {
           const account = repAccountForAssignments_(p);
           if (!accountStart) return repMyAssignments_(p,account);
@@ -1802,30 +2065,79 @@ function repMobile_(p) {
           const props=PropertiesService.getScriptProperties();
           const key=(adminStart ? "REP_DEVICE_ADMIN_"+adminUser+"_" : "REP_DEVICE_ACCOUNT_")+bridgeDigest_(JSON.stringify([p.deviceId,p.assocId,p.dossierId,a.bundle.sessionId,p.repId]));
           if(firebaseMailRecord_("associatech_dz_field_reports/NH-"+a.bundle.sessionId) || firebaseMailRecord_("associatech_dz_field_reports/PV-"+a.bundle.sessionId))repFail_("REP_SESSION_CLOSED");
+          const s=fieldState_(a.d);
+          if(s.pendingPublish){fieldPublish_(a.d,s);delete s.pendingPublish;fieldWrite_(a.d,s);}
+          if(s.paused)repFail_("REP_SESSION_PAUSED");
+          if(s.terminal || s.closedSession===s.sessionId || fieldExpire_(a.d,s))repFail_("REP_SESSION_CLOSED");
+          if(!s.deviceId && Date.now()<fieldTime_(a.d)-3600000)repFail_("REP_SESSION_TOO_EARLY");
+          const retry=transfer && s.deviceId===p.deviceId && s.transferId===p.requestId && !!s.transferId;
+          if(transfer && !retry){
+            if(!s.deviceId || s.deviceId===p.deviceId || s.adminOwner || !repIdOk_(p.requestId) ||
+              p.epoch!==(s.epoch||0) || p.revision!==(s.revision||0) || p.confirmTransfer!==true)
+              repFail_("REP_CHECKPOINT_CONFLICT");
+            if(!s.cache && !s.modern)repFail_("REP_NO_CHECKPOINT");
+            if(s.fingerprint!==a.fingerprint || s.identity!==repIdentitySnapshot_(a.d))repFail_("REP_SESSION_CHANGED");
+            fieldLoad_(s);
+            s.epoch=(s.epoch||0)+1;s.transfers=(s.transfers||0)+1;
+            s.transferId=p.requestId;s.deviceId=p.deviceId;
+          }else if(s.deviceId && s.deviceId!==p.deviceId)repFail_("REP_DEVICE_BOUND");
+          if(s.modern && p.fieldVersion!==1)repFail_("REP_UPDATE_REQUIRED");
+          if(s.deviceId && s.adminOwner!==undefined && !!s.adminOwner!==adminStart)repFail_("REP_DEVICE_BOUND");
+          if(s.fingerprint && (s.fingerprint!==a.fingerprint || s.identity!==repIdentitySnapshot_(a.d)))repFail_("REP_SESSION_CHANGED");
           const previous=JSON.parse(props.getProperty(key)||"null");
-          const scheduled=Date.parse(a.bundle.heldAt+"T"+a.bundle.time.slice(0,5)+":00+01:00");
-          if(!previous && (!Number.isFinite(scheduled)||Date.now()<scheduled-3600000))repFail_("REP_SESSION_TOO_EARLY");
-          const token=previous?.token || bridgeDigest_(Utilities.getUuid()+Utilities.getUuid());
+          const token=(previous && (previous.epoch||0)===(s.epoch||0) ? previous.token : null) || bridgeDigest_(Utilities.getUuid()+Utilities.getUuid());
           const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
           if(adminStart){
             g.adminUser=adminUser;
             a.bundle.adminOperator=adminUser;
           }
-          repClaimDevice_(g,a.bundle.convocationRound);
-          props.setProperty(key,JSON.stringify({token,expiresAt:g.expiresAt}));
-          const rows=repIdentityRows_(repList_(a.d.members));
+          const roster=adminStart ? null : repOutboundRoster_(a,token);
+          g.epoch=s.epoch||0;
           g.identitySnapshot=repIdentitySnapshot_(a.d);
+          if(!s.deviceId){
+            if(repControl_(fieldRef_(a.d)).sessionId!==s.sessionId && repControl_(fieldRef_(a.d)).sessionId)fieldWrite_(a.d,s);
+            // Respect older device claims when upgrading an existing V3 session.
+            repClaimDevice_(g,a.bundle.convocationRound);
+            s.deviceId=g.deviceId;
+          }
+          s.fingerprint=g.fingerprint;s.identity=g.identitySnapshot;s.adminOwner=adminStart;
+          if(p.fieldVersion===1 && !adminStart)s.modern=true;
+          if(!s.phase){
+            s.modern=p.fieldVersion===1 && !adminStart;
+            s.phase=s.modern?"RESERVED":"RECEIVED";
+            if(s.phase==="RECEIVED")s.receivedAt=new Date().toISOString();
+          }
+          const recovery=adminStart?null:fieldLoad_(s);
+          if(!s.rev || transfer && !retry)fieldCommit_(a.d,s,transfer?"TRANSFER":"CLAIM");
+          else fieldWrite_(a.d,s);
+          props.setProperty(key,JSON.stringify({token,expiresAt:g.expiresAt,epoch:g.epoch}));
           a.bundle.identityMatchVersion=2;
-          a.bundle.members.forEach((m,i)=>{ m.identityMatch=repIdentityRef_(rows[i],g.sessionId,token); });
-          props.setProperty("REP_GRANT_"+bridgeDigest_(token),JSON.stringify(g));
+          if(adminStart){
+            const rows=repIdentityRows_(repList_(a.d.members));
+            a.bundle.members.forEach((m,i)=>{ m.identityMatch=repIdentityRef_(rows[i],g.sessionId,token); });
+          }else a.bundle.members=roster;
+          a.bundle.field={version:1,phase:s.phase,revision:s.revision||0,epoch:g.epoch,lastSyncAt:s.lastSyncAt||"",snapshot:recovery};
+          const grantKey="REP_GRANT_"+bridgeDigest_(token);
+          const oldGrant=JSON.parse(props.getProperty(grantKey)||"null");
+          if(oldGrant?.closureConfirmed && oldGrant.sessionId===g.sessionId)g.closureConfirmed=true;
+          props.setProperty(grantKey,JSON.stringify(g));
           return jsonOut_({ok:true,grant:token,expiresAt:g.expiresAt,bundle:a.bundle,receiptMode:routing.mode,receiptVersion:1});
         }
         const {g,a}=repGrant_(p,["submitFieldReport","retrieveRepAttachment","sendVoteReceipt"].includes(action));
         if((g.mode||"demo")!==routing.mode)repFail_("REP_RECEIPT_SCOPE");
-        const control={assocId:g.assocId,dossierId:g.dossierId,round:a.bundle.convocationRound};
-        if(repControl_(control).closedSession===g.sessionId){
-          if(action==="uploadRepAttachment")repFail_("REP_SESSION_CLOSED");
-        }else repClaimDevice_(g,a.bundle.convocationRound);
+        const control=fieldRef_(a.d), s=fieldState_(a.d);
+        if(s.pendingPublish){fieldPublish_(a.d,s);delete s.pendingPublish;fieldWrite_(a.d,s);}
+        if(s.closedSession===g.sessionId){
+          if(!["submitFieldReport","retrieveRepAttachment","sendVoteReceipt"].includes(action))repFail_("REP_SESSION_CLOSED");
+        }else{
+          if(s.phase==="RESERVED" && fieldExpire_(a.d,s))repFail_("REP_SESSION_CLOSED");
+          if(s.terminal && !(action==="emergencySession" && s.lastId===p.requestId))repFail_("REP_SESSION_CLOSED");
+          if(s.phase==="RESERVED" && !["confirmReceipt","sessionStatus"].includes(action))repFail_("REP_RECEIPT_REQUIRED");
+          if(["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession"].includes(action))
+            return fieldLifecycle_(p,g,a,s);
+          if(s.phase==="PAUSED")repFail_("REP_SESSION_PAUSED");
+          repClaimDevice_(g,a.bundle.convocationRound);
+        }
         if(action==="confirmSessionEnd"){
           if(g.adminUser || !p.repCode || p.repCode!==a.rep.accessCode)repFail_("REP_ACCOUNT_INVALID");
           if(a.rep.deleted || a.rep.active===false)repFail_('REP_ACCOUNT_INVALID');
@@ -1843,7 +2155,10 @@ function repMobile_(p) {
             if(!state.deviceId || state.deviceId===g.deviceId){
               delete state.deviceId;
               state.closedSession=g.sessionId;
-              PropertiesService.getScriptProperties().setProperty(repControlKey_(control),JSON.stringify(state));
+              state.phase="SUBMITTED";
+              const cache=state.cache;delete state.cache;
+              fieldWrite_(a.d,state);
+              try{fieldDrop_(cache);}catch(_){/* Finalized sessions remain closed. */}
             }
           }
           return jsonOut_(result);
@@ -1858,4 +2173,736 @@ function repMobile_(p) {
       }catch(e){return jsonOut_({ok:false,error:/^REP_[A-Z0-9_]+$/.test(e.message)?e.message:"REP_OPERATION_FAILED"});}
     });
   }catch(e){return jsonOut_({ok:false,error:/^(REP_[A-Z0-9_]+|INVALID_DEMO_KEY|DEMO_DAILY_LIMIT)$/.test(e.message)?e.message:"REP_OPERATION_FAILED"});}
+}
+
+// Roster labels are released only to an assigned representative, never in a
+// dashboard, a stored grant, a report, or the legacy assignment fingerprint.
+function repLabelReader_(d) {
+  const root=PropertiesService.getScriptProperties().getProperty("MEMBER_LABEL_ROOT_V2");
+  if(!root)repFail_("REP_ROSTER_LABEL_UNAVAILABLE");
+  const key=Utilities.computeHmacSha256Signature("ATDZ-LABEL2|"+d.wilaya+"|"+d.assocId,root,Utilities.Charset.UTF_8);
+  const sj=repDisplayCodec_();
+  const bits=bytes=>sj.codec.bytes.toBits(Array.from(bytes,b=>b&255));
+  const aes=new sj.cipher.aes(bits(key));
+  return function(box,tag){
+    try{
+      if(!box||typeof box.iv!=="string"||!/^[A-Za-z0-9+/]{16}$/.test(box.iv)||
+         typeof box.data!=="string"||box.data.length>2048||box.data.length%4||
+         !/^[A-Za-z0-9+/]+={0,2}$/.test(box.data))throw Error();
+      const data=Utilities.base64Decode(box.data);
+      if(data.length<=16)throw Error();
+      const aad=Utilities.newBlob("ATDZ-NAME2|"+d.assocId+"|"+tag).getBytes();
+      const plain=sj.mode.gcm.decrypt(aes,bits(data),bits(Utilities.base64Decode(box.iv)),bits(aad),128);
+      const bytes=sj.codec.bytes.fromBits(plain).map(b=>b>127?b-256:b);
+      return Utilities.newBlob(bytes).getDataAsString("UTF-8");
+    }catch(e){repFail_("REP_ROSTER_LABEL_INVALID");}
+  };
+}
+
+function repOutboundRoster_(a,token) {
+  const d=a.d, b=a.bundle;
+  const source=repList_(d.members), rows=repIdentityRows_(source);
+  if(!source.length || source.length!==b.members.length || source.length!==Object.keys(d.members).length ||
+     b.assocId!==d.assocId || b.wilaya!==d.wilaya || b.repId!==a.rep.id ||
+     !token || !b.sessionId)repFail_("REP_ROSTER_INVALID");
+  let readLabel;
+  const ids=new Set();
+  return b.members.map((target,i)=>{
+    const m=source[i], row=rows[i];
+    if(target.id!=="M-"+(i+1) || typeof m.paid!=="boolean" || m.paid!==target.paid ||
+       target.category!==(m.category||"GENERAL") || (m.mailId && ids.has(m.mailId)))
+      repFail_("REP_ROSTER_INVALID");
+    if(m.mailId)ids.add(m.mailId);
+    if(!row)repFail_("REP_ROSTER_IDENTITY_INVALID");
+    let name=m.name;
+    if(m.labelBox!=null){
+      if(!m.identityBox || !m.ninTag)repFail_("REP_ROSTER_LABEL_INVALID");
+      if(!readLabel)readLabel=repLabelReader_(d);
+      name=readLabel(m.labelBox,row.tag);
+    }
+    if(typeof name!=="string" || !name.trim() || name.trim()==="عضو" ||
+       name.length>200 || /[\u0000-\u001f\u007f\ufffd]/.test(name))repFail_("REP_ROSTER_LABEL_INVALID");
+    const identityMatch=repIdentityRef_(row,b.sessionId,token);
+    if(identityMatch.mode!==row.mode||!/^[0-9a-f]{64}$/.test(identityMatch.ref))repFail_("REP_ROSTER_IDENTITY_INVALID");
+    return Object.assign({},target,{name:name.trim(),identityMatch});
+  });
+}
+
+// SJCL 1.0.8, https://github.com/bitwiseshiftleft/sjcl/tree/1.0.8/core
+// BSD-2-Clause. Vendored locally for the Apps Script V8 runtime (no external services).
+/*
+SJCL is open. You can use, modify and redistribute it under a BSD
+license or under the GNU GPL, version 2.0.
+
+---------------------------------------------------------------------
+
+http://opensource.org/licenses/BSD-2-Clause
+
+Copyright (c) 2009-2015, Emily Stark, Mike Hamburg and Dan Boneh at
+Stanford University. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+function repDisplayCodec_(){
+  const sjcl={cipher:{},mode:{},codec:{},exception:{invalid:Error,corrupt:Error}};
+// core/bitArray.js
+/** @fileOverview Arrays of bits, encoded as arrays of Numbers.
+ *
+ * @author Emily Stark
+ * @author Mike Hamburg
+ * @author Dan Boneh
+ */
+
+/**
+ * Arrays of bits, encoded as arrays of Numbers.
+ * @namespace
+ * @description
+ * <p>
+ * These objects are the currency accepted by SJCL's crypto functions.
+ * </p>
+ *
+ * <p>
+ * Most of our crypto primitives operate on arrays of 4-byte words internally,
+ * but many of them can take arguments that are not a multiple of 4 bytes.
+ * This library encodes arrays of bits (whose size need not be a multiple of 8
+ * bits) as arrays of 32-bit words.  The bits are packed, big-endian, into an
+ * array of words, 32 bits at a time.  Since the words are double-precision
+ * floating point numbers, they fit some extra data.  We use this (in a private,
+ * possibly-changing manner) to encode the number of bits actually  present
+ * in the last word of the array.
+ * </p>
+ *
+ * <p>
+ * Because bitwise ops clear this out-of-band data, these arrays can be passed
+ * to ciphers like AES which want arrays of words.
+ * </p>
+ */
+sjcl.bitArray = {
+  /**
+   * Array slices in units of bits.
+   * @param {bitArray} a The array to slice.
+   * @param {Number} bstart The offset to the start of the slice, in bits.
+   * @param {Number} bend The offset to the end of the slice, in bits.  If this is undefined,
+   * slice until the end of the array.
+   * @return {bitArray} The requested slice.
+   */
+  bitSlice: function (a, bstart, bend) {
+    a = sjcl.bitArray._shiftRight(a.slice(bstart/32), 32 - (bstart & 31)).slice(1);
+    return (bend === undefined) ? a : sjcl.bitArray.clamp(a, bend-bstart);
+  },
+
+  /**
+   * Extract a number packed into a bit array.
+   * @param {bitArray} a The array to slice.
+   * @param {Number} bstart The offset to the start of the slice, in bits.
+   * @param {Number} blength The length of the number to extract.
+   * @return {Number} The requested slice.
+   */
+  extract: function(a, bstart, blength) {
+    // FIXME: this Math.floor is not necessary at all, but for some reason
+    // seems to suppress a bug in the Chromium JIT.
+    var x, sh = Math.floor((-bstart-blength) & 31);
+    if ((bstart + blength - 1 ^ bstart) & -32) {
+      // it crosses a boundary
+      x = (a[bstart/32|0] << (32 - sh)) ^ (a[bstart/32+1|0] >>> sh);
+    } else {
+      // within a single word
+      x = a[bstart/32|0] >>> sh;
+    }
+    return x & ((1<<blength) - 1);
+  },
+
+  /**
+   * Concatenate two bit arrays.
+   * @param {bitArray} a1 The first array.
+   * @param {bitArray} a2 The second array.
+   * @return {bitArray} The concatenation of a1 and a2.
+   */
+  concat: function (a1, a2) {
+    if (a1.length === 0 || a2.length === 0) {
+      return a1.concat(a2);
+    }
+    
+    var last = a1[a1.length-1], shift = sjcl.bitArray.getPartial(last);
+    if (shift === 32) {
+      return a1.concat(a2);
+    } else {
+      return sjcl.bitArray._shiftRight(a2, shift, last|0, a1.slice(0,a1.length-1));
+    }
+  },
+
+  /**
+   * Find the length of an array of bits.
+   * @param {bitArray} a The array.
+   * @return {Number} The length of a, in bits.
+   */
+  bitLength: function (a) {
+    var l = a.length, x;
+    if (l === 0) { return 0; }
+    x = a[l - 1];
+    return (l-1) * 32 + sjcl.bitArray.getPartial(x);
+  },
+
+  /**
+   * Truncate an array.
+   * @param {bitArray} a The array.
+   * @param {Number} len The length to truncate to, in bits.
+   * @return {bitArray} A new array, truncated to len bits.
+   */
+  clamp: function (a, len) {
+    if (a.length * 32 < len) { return a; }
+    a = a.slice(0, Math.ceil(len / 32));
+    var l = a.length;
+    len = len & 31;
+    if (l > 0 && len) {
+      a[l-1] = sjcl.bitArray.partial(len, a[l-1] & 0x80000000 >> (len-1), 1);
+    }
+    return a;
+  },
+
+  /**
+   * Make a partial word for a bit array.
+   * @param {Number} len The number of bits in the word.
+   * @param {Number} x The bits.
+   * @param {Number} [_end=0] Pass 1 if x has already been shifted to the high side.
+   * @return {Number} The partial word.
+   */
+  partial: function (len, x, _end) {
+    if (len === 32) { return x; }
+    return (_end ? x|0 : x << (32-len)) + len * 0x10000000000;
+  },
+
+  /**
+   * Get the number of bits used by a partial word.
+   * @param {Number} x The partial word.
+   * @return {Number} The number of bits used by the partial word.
+   */
+  getPartial: function (x) {
+    return Math.round(x/0x10000000000) || 32;
+  },
+
+  /**
+   * Compare two arrays for equality in a predictable amount of time.
+   * @param {bitArray} a The first array.
+   * @param {bitArray} b The second array.
+   * @return {boolean} true if a == b; false otherwise.
+   */
+  equal: function (a, b) {
+    if (sjcl.bitArray.bitLength(a) !== sjcl.bitArray.bitLength(b)) {
+      return false;
+    }
+    var x = 0, i;
+    for (i=0; i<a.length; i++) {
+      x |= a[i]^b[i];
+    }
+    return (x === 0);
+  },
+
+  /** Shift an array right.
+   * @param {bitArray} a The array to shift.
+   * @param {Number} shift The number of bits to shift.
+   * @param {Number} [carry=0] A byte to carry in
+   * @param {bitArray} [out=[]] An array to prepend to the output.
+   * @private
+   */
+  _shiftRight: function (a, shift, carry, out) {
+    var i, last2=0, shift2;
+    if (out === undefined) { out = []; }
+    
+    for (; shift >= 32; shift -= 32) {
+      out.push(carry);
+      carry = 0;
+    }
+    if (shift === 0) {
+      return out.concat(a);
+    }
+    
+    for (i=0; i<a.length; i++) {
+      out.push(carry | a[i]>>>shift);
+      carry = a[i] << (32-shift);
+    }
+    last2 = a.length ? a[a.length-1] : 0;
+    shift2 = sjcl.bitArray.getPartial(last2);
+    out.push(sjcl.bitArray.partial(shift+shift2 & 31, (shift + shift2 > 32) ? carry : out.pop(),1));
+    return out;
+  },
+  
+  /** xor a block of 4 words together.
+   * @private
+   */
+  _xor4: function(x,y) {
+    return [x[0]^y[0],x[1]^y[1],x[2]^y[2],x[3]^y[3]];
+  },
+
+  /** byteswap a word array inplace.
+   * (does not handle partial words)
+   * @param {sjcl.bitArray} a word array
+   * @return {sjcl.bitArray} byteswapped array
+   */
+  byteswapM: function(a) {
+    var i, v, m = 0xff00;
+    for (i = 0; i < a.length; ++i) {
+      v = a[i];
+      a[i] = (v >>> 24) | ((v >>> 8) & m) | ((v & m) << 8) | (v << 24);
+    }
+    return a;
+  }
+};
+// core/codecBytes.js
+/** @fileOverview Bit array codec implementations.
+ *
+ * @author Emily Stark
+ * @author Mike Hamburg
+ * @author Dan Boneh
+ */
+
+/**
+ * Arrays of bytes
+ * @namespace
+ */
+sjcl.codec.bytes = {
+  /** Convert from a bitArray to an array of bytes. */
+  fromBits: function (arr) {
+    var out = [], bl = sjcl.bitArray.bitLength(arr), i, tmp;
+    for (i=0; i<bl/8; i++) {
+      if ((i&3) === 0) {
+        tmp = arr[i/4];
+      }
+      out.push(tmp >>> 24);
+      tmp <<= 8;
+    }
+    return out;
+  },
+  /** Convert from an array of bytes to a bitArray. */
+  toBits: function (bytes) {
+    var out = [], i, tmp=0;
+    for (i=0; i<bytes.length; i++) {
+      tmp = tmp << 8 | bytes[i];
+      if ((i&3) === 3) {
+        out.push(tmp);
+        tmp = 0;
+      }
+    }
+    if (i&3) {
+      out.push(sjcl.bitArray.partial(8*(i&3), tmp));
+    }
+    return out;
+  }
+};
+// core/aes.js
+/** @fileOverview Low-level AES implementation.
+ *
+ * This file contains a low-level implementation of AES, optimized for
+ * size and for efficiency on several browsers.  It is based on
+ * OpenSSL's aes_core.c, a public-domain implementation by Vincent
+ * Rijmen, Antoon Bosselaers and Paulo Barreto.
+ *
+ * An older version of this implementation is available in the public
+ * domain, but this one is (c) Emily Stark, Mike Hamburg, Dan Boneh,
+ * Stanford University 2008-2010 and BSD-licensed for liability
+ * reasons.
+ *
+ * @author Emily Stark
+ * @author Mike Hamburg
+ * @author Dan Boneh
+ */
+
+/**
+ * Schedule out an AES key for both encryption and decryption.  This
+ * is a low-level class.  Use a cipher mode to do bulk encryption.
+ *
+ * @constructor
+ * @param {Array} key The key as an array of 4, 6 or 8 words.
+ */
+sjcl.cipher.aes = function (key) {
+  if (!this._tables[0][0][0]) {
+    this._precompute();
+  }
+  
+  var i, j, tmp,
+    encKey, decKey,
+    sbox = this._tables[0][4], decTable = this._tables[1],
+    keyLen = key.length, rcon = 1;
+  
+  if (keyLen !== 4 && keyLen !== 6 && keyLen !== 8) {
+    throw new sjcl.exception.invalid("invalid aes key size");
+  }
+  
+  this._key = [encKey = key.slice(0), decKey = []];
+  
+  // schedule encryption keys
+  for (i = keyLen; i < 4 * keyLen + 28; i++) {
+    tmp = encKey[i-1];
+    
+    // apply sbox
+    if (i%keyLen === 0 || (keyLen === 8 && i%keyLen === 4)) {
+      tmp = sbox[tmp>>>24]<<24 ^ sbox[tmp>>16&255]<<16 ^ sbox[tmp>>8&255]<<8 ^ sbox[tmp&255];
+      
+      // shift rows and add rcon
+      if (i%keyLen === 0) {
+        tmp = tmp<<8 ^ tmp>>>24 ^ rcon<<24;
+        rcon = rcon<<1 ^ (rcon>>7)*283;
+      }
+    }
+    
+    encKey[i] = encKey[i-keyLen] ^ tmp;
+  }
+  
+  // schedule decryption keys
+  for (j = 0; i; j++, i--) {
+    tmp = encKey[j&3 ? i : i - 4];
+    if (i<=4 || j<4) {
+      decKey[j] = tmp;
+    } else {
+      decKey[j] = decTable[0][sbox[tmp>>>24      ]] ^
+                  decTable[1][sbox[tmp>>16  & 255]] ^
+                  decTable[2][sbox[tmp>>8   & 255]] ^
+                  decTable[3][sbox[tmp      & 255]];
+    }
+  }
+};
+
+sjcl.cipher.aes.prototype = {
+  // public
+  /* Something like this might appear here eventually
+  name: "AES",
+  blockSize: 4,
+  keySizes: [4,6,8],
+  */
+  
+  /**
+   * Encrypt an array of 4 big-endian words.
+   * @param {Array} data The plaintext.
+   * @return {Array} The ciphertext.
+   */
+  encrypt:function (data) { return this._crypt(data,0); },
+  
+  /**
+   * Decrypt an array of 4 big-endian words.
+   * @param {Array} data The ciphertext.
+   * @return {Array} The plaintext.
+   */
+  decrypt:function (data) { return this._crypt(data,1); },
+  
+  /**
+   * The expanded S-box and inverse S-box tables.  These will be computed
+   * on the client so that we don't have to send them down the wire.
+   *
+   * There are two tables, _tables[0] is for encryption and
+   * _tables[1] is for decryption.
+   *
+   * The first 4 sub-tables are the expanded S-box with MixColumns.  The
+   * last (_tables[01][4]) is the S-box itself.
+   *
+   * @private
+   */
+  _tables: [[[],[],[],[],[]],[[],[],[],[],[]]],
+
+  /**
+   * Expand the S-box tables.
+   *
+   * @private
+   */
+  _precompute: function () {
+   var encTable = this._tables[0], decTable = this._tables[1],
+       sbox = encTable[4], sboxInv = decTable[4],
+       i, x, xInv, d=[], th=[], x2, x4, x8, s, tEnc, tDec;
+
+    // Compute double and third tables
+   for (i = 0; i < 256; i++) {
+     th[( d[i] = i<<1 ^ (i>>7)*283 )^i]=i;
+   }
+   
+   for (x = xInv = 0; !sbox[x]; x ^= x2 || 1, xInv = th[xInv] || 1) {
+     // Compute sbox
+     s = xInv ^ xInv<<1 ^ xInv<<2 ^ xInv<<3 ^ xInv<<4;
+     s = s>>8 ^ s&255 ^ 99;
+     sbox[x] = s;
+     sboxInv[s] = x;
+     
+     // Compute MixColumns
+     x8 = d[x4 = d[x2 = d[x]]];
+     tDec = x8*0x1010101 ^ x4*0x10001 ^ x2*0x101 ^ x*0x1010100;
+     tEnc = d[s]*0x101 ^ s*0x1010100;
+     
+     for (i = 0; i < 4; i++) {
+       encTable[i][x] = tEnc = tEnc<<24 ^ tEnc>>>8;
+       decTable[i][s] = tDec = tDec<<24 ^ tDec>>>8;
+     }
+   }
+   
+   // Compactify.  Considerable speedup on Firefox.
+   for (i = 0; i < 5; i++) {
+     encTable[i] = encTable[i].slice(0);
+     decTable[i] = decTable[i].slice(0);
+   }
+  },
+  
+  /**
+   * Encryption and decryption core.
+   * @param {Array} input Four words to be encrypted or decrypted.
+   * @param dir The direction, 0 for encrypt and 1 for decrypt.
+   * @return {Array} The four encrypted or decrypted words.
+   * @private
+   */
+  _crypt:function (input, dir) {
+    if (input.length !== 4) {
+      throw new sjcl.exception.invalid("invalid aes block size");
+    }
+    
+    var key = this._key[dir],
+        // state variables a,b,c,d are loaded with pre-whitened data
+        a = input[0]           ^ key[0],
+        b = input[dir ? 3 : 1] ^ key[1],
+        c = input[2]           ^ key[2],
+        d = input[dir ? 1 : 3] ^ key[3],
+        a2, b2, c2,
+        
+        nInnerRounds = key.length/4 - 2,
+        i,
+        kIndex = 4,
+        out = [0,0,0,0],
+        table = this._tables[dir],
+        
+        // load up the tables
+        t0    = table[0],
+        t1    = table[1],
+        t2    = table[2],
+        t3    = table[3],
+        sbox  = table[4];
+ 
+    // Inner rounds.  Cribbed from OpenSSL.
+    for (i = 0; i < nInnerRounds; i++) {
+      a2 = t0[a>>>24] ^ t1[b>>16 & 255] ^ t2[c>>8 & 255] ^ t3[d & 255] ^ key[kIndex];
+      b2 = t0[b>>>24] ^ t1[c>>16 & 255] ^ t2[d>>8 & 255] ^ t3[a & 255] ^ key[kIndex + 1];
+      c2 = t0[c>>>24] ^ t1[d>>16 & 255] ^ t2[a>>8 & 255] ^ t3[b & 255] ^ key[kIndex + 2];
+      d  = t0[d>>>24] ^ t1[a>>16 & 255] ^ t2[b>>8 & 255] ^ t3[c & 255] ^ key[kIndex + 3];
+      kIndex += 4;
+      a=a2; b=b2; c=c2;
+    }
+        
+    // Last round.
+    for (i = 0; i < 4; i++) {
+      out[dir ? 3&-i : i] =
+        sbox[a>>>24      ]<<24 ^ 
+        sbox[b>>16  & 255]<<16 ^
+        sbox[c>>8   & 255]<<8  ^
+        sbox[d      & 255]     ^
+        key[kIndex++];
+      a2=a; a=b; b=c; c=d; d=a2;
+    }
+    
+    return out;
+  }
+};
+// core/gcm.js
+/** @fileOverview GCM mode implementation.
+ *
+ * @author Juho Vähä-Herttua
+ */
+
+/**
+ * Galois/Counter mode.
+ * @namespace
+ */ 
+sjcl.mode.gcm = {
+  /**
+   * The name of the mode.
+   * @constant
+   */
+  name: "gcm",
+  
+  /** Encrypt in GCM mode.
+   * @static
+   * @param {Object} prf The pseudorandom function.  It must have a block size of 16 bytes.
+   * @param {bitArray} plaintext The plaintext data.
+   * @param {bitArray} iv The initialization value.
+   * @param {bitArray} [adata=[]] The authenticated data.
+   * @param {Number} [tlen=128] The desired tag length, in bits.
+   * @return {bitArray} The encrypted data, an array of bytes.
+   */
+  encrypt: function (prf, plaintext, iv, adata, tlen) {
+    var out, data = plaintext.slice(0), w=sjcl.bitArray;
+    tlen = tlen || 128;
+    adata = adata || [];
+
+    // encrypt and tag
+    out = sjcl.mode.gcm._ctrMode(true, prf, data, adata, iv, tlen);
+
+    return w.concat(out.data, out.tag);
+  },
+  
+  /** Decrypt in GCM mode.
+   * @static
+   * @param {Object} prf The pseudorandom function.  It must have a block size of 16 bytes.
+   * @param {bitArray} ciphertext The ciphertext data.
+   * @param {bitArray} iv The initialization value.
+   * @param {bitArray} [adata=[]] The authenticated data.
+   * @param {Number} [tlen=128] The desired tag length, in bits.
+   * @return {bitArray} The decrypted data.
+   */
+  decrypt: function (prf, ciphertext, iv, adata, tlen) {
+    var out, data = ciphertext.slice(0), tag, w=sjcl.bitArray, l=w.bitLength(data);
+    tlen = tlen || 128;
+    adata = adata || [];
+
+    // Slice tag out of data
+    if (tlen <= l) {
+      tag = w.bitSlice(data, l-tlen);
+      data = w.bitSlice(data, 0, l-tlen);
+    } else {
+      tag = data;
+      data = [];
+    }
+
+    // decrypt and tag
+    out = sjcl.mode.gcm._ctrMode(false, prf, data, adata, iv, tlen);
+
+    if (!w.equal(out.tag, tag)) {
+      throw new sjcl.exception.corrupt("gcm: tag doesn't match");
+    }
+    return out.data;
+  },
+
+  /* Compute the galois multiplication of X and Y
+   * @private
+   */
+  _galoisMultiply: function (x, y) {
+    var i, j, xi, Zi, Vi, lsb_Vi, w=sjcl.bitArray, xor=w._xor4;
+
+    Zi = [0,0,0,0];
+    Vi = y.slice(0);
+
+    // Block size is 128 bits, run 128 times to get Z_128
+    for (i=0; i<128; i++) {
+      xi = (x[Math.floor(i/32)] & (1 << (31-i%32))) !== 0;
+      if (xi) {
+        // Z_i+1 = Z_i ^ V_i
+        Zi = xor(Zi, Vi);
+      }
+
+      // Store the value of LSB(V_i)
+      lsb_Vi = (Vi[3] & 1) !== 0;
+
+      // V_i+1 = V_i >> 1
+      for (j=3; j>0; j--) {
+        Vi[j] = (Vi[j] >>> 1) | ((Vi[j-1]&1) << 31);
+      }
+      Vi[0] = Vi[0] >>> 1;
+
+      // If LSB(V_i) is 1, V_i+1 = (V_i >> 1) ^ R
+      if (lsb_Vi) {
+        Vi[0] = Vi[0] ^ (0xe1 << 24);
+      }
+    }
+    return Zi;
+  },
+
+  _ghash: function(H, Y0, data) {
+    var Yi, i, l = data.length;
+
+    Yi = Y0.slice(0);
+    for (i=0; i<l; i+=4) {
+      Yi[0] ^= 0xffffffff&data[i];
+      Yi[1] ^= 0xffffffff&data[i+1];
+      Yi[2] ^= 0xffffffff&data[i+2];
+      Yi[3] ^= 0xffffffff&data[i+3];
+      Yi = sjcl.mode.gcm._galoisMultiply(Yi, H);
+    }
+    return Yi;
+  },
+
+  /** GCM CTR mode.
+   * Encrypt or decrypt data and tag with the prf in GCM-style CTR mode.
+   * @param {Boolean} encrypt True if encrypt, false if decrypt.
+   * @param {Object} prf The PRF.
+   * @param {bitArray} data The data to be encrypted or decrypted.
+   * @param {bitArray} iv The initialization vector.
+   * @param {bitArray} adata The associated data to be tagged.
+   * @param {Number} tlen The length of the tag, in bits.
+   */
+  _ctrMode: function(encrypt, prf, data, adata, iv, tlen) {
+    var H, J0, S0, enc, i, ctr, tag, last, l, bl, abl, ivbl, w=sjcl.bitArray;
+
+    // Calculate data lengths
+    l = data.length;
+    bl = w.bitLength(data);
+    abl = w.bitLength(adata);
+    ivbl = w.bitLength(iv);
+
+    // Calculate the parameters
+    H = prf.encrypt([0,0,0,0]);
+    if (ivbl === 96) {
+      J0 = iv.slice(0);
+      J0 = w.concat(J0, [1]);
+    } else {
+      J0 = sjcl.mode.gcm._ghash(H, [0,0,0,0], iv);
+      J0 = sjcl.mode.gcm._ghash(H, J0, [0,0,Math.floor(ivbl/0x100000000),ivbl&0xffffffff]);
+    }
+    S0 = sjcl.mode.gcm._ghash(H, [0,0,0,0], adata);
+
+    // Initialize ctr and tag
+    ctr = J0.slice(0);
+    tag = S0.slice(0);
+
+    // If decrypting, calculate hash
+    if (!encrypt) {
+      tag = sjcl.mode.gcm._ghash(H, S0, data);
+    }
+
+    // Encrypt all the data
+    for (i=0; i<l; i+=4) {
+       ctr[3]++;
+       enc = prf.encrypt(ctr);
+       data[i]   ^= enc[0];
+       data[i+1] ^= enc[1];
+       data[i+2] ^= enc[2];
+       data[i+3] ^= enc[3];
+    }
+    data = w.clamp(data, bl);
+
+    // If encrypting, calculate hash
+    if (encrypt) {
+      tag = sjcl.mode.gcm._ghash(H, S0, data);
+    }
+
+    // Calculate last block from bit lengths, ugly because bitwise operations are 32-bit
+    last = [
+      Math.floor(abl/0x100000000), abl&0xffffffff,
+      Math.floor(bl/0x100000000), bl&0xffffffff
+    ];
+
+    // Calculate the final tag block
+    tag = sjcl.mode.gcm._ghash(H, tag, last);
+    enc = prf.encrypt(J0);
+    tag[0] ^= enc[0];
+    tag[1] ^= enc[1];
+    tag[2] ^= enc[2];
+    tag[3] ^= enc[3];
+
+    return { tag:w.bitSlice(tag, 0, tlen), data:data };
+  }
+};
+  return sjcl;
 }
