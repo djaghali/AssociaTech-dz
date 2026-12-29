@@ -252,13 +252,13 @@ window.AT_PAGES = (() => {
       .map(a => {
         const [sl, sc] = U.assocStatus(a.status);
         return `<tr>
-          <td><b>${U.esc(a.name)}</b></td>
+          <td><b>${U.esc(a.name)}</b>${window.AT_BOARD?.active(a)?'<div class="small">متابعة المكتب المنتخب</div>':""}</td>
           <td class="ltr">${U.esc(a.accreditation)}</td>
           <td>${U.esc(a.level)}</td>
           <td>${P.hasPerm("assoc.status") ? `<button type="button" class="btn btn-sm assoc-state-${a.status === "متوقفة" ? "paused" : a.status === "معاقبة" ? "sanctioned" : "active"}" onclick="AT_FLOWS.setAssocStatus('${U.esc(a.id)}')">${U.esc(sl)}</button>` : U.badge(sl, sc)}</td>
           <td><div class="row-actions">
             <button type="button" class="btn btn-sm" onclick="AT_FLOWS.viewAssoc('${U.esc(a.id)}')">عرض</button>
-            ${P.hasPerm("assoc.regen") ? `<button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenCode('${U.esc(a.id)}')">رمز جديد</button>` : ""}
+            ${!window.AT_BOARD?.active(a) && P.hasPerm("assoc.regen") ? `<button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenCode('${U.esc(a.id)}')">رمز جديد</button>` : ""}
             ${P.hasPerm("assoc.delete") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.deleteAssoc('${U.esc(a.id)}')">حذف</button>` : ""}
           </div></td>
         </tr>`;
@@ -500,7 +500,7 @@ window.AT_PAGES = (() => {
       const q = S.calculateQuorum(ms);
       const paidPct = q.votingCount ? Math.round((q.paidVotingCount / q.votingCount) * 100) : 0;
 
-      const canApplyMembership = P.hasPerm("members.add") || P.hasPerm("ga.request") || window.App.role() === "CLUB";
+      const canApplyMembership = !S.clubRestricted() && (P.hasPerm("members.add") || P.hasPerm("ga.request") || window.App.role() === "CLUB");
       const actions = `
         <select class="form-input" id="msel" aria-label="اختر الجمعية" onchange="App.render()">${list.map(x => `<option value="${U.esc(x.id)}" ${x.id === a.id ? "selected" : ""}>${U.esc(x.name)}</option>`).join("")}</select>
         ${canApplyMembership ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.submitMembershipApplication('${U.esc(a.id)}')"><i class="fas fa-id-card"></i> تقديم طلب انخراط</button>` : ""}
@@ -524,7 +524,7 @@ window.AT_PAGES = (() => {
           <td class="ltr">${U.esc(window.AT_FLOWS.maskMemberNin(m.nin))}</td>
           <td>${U.esc(m.position)} ${U.badge(catMeta.label.split("(")[0].trim(), catMeta.badgeClass)}</td>
           <td>${paidCell}</td>
-          <td>${P.hasPerm("members.remove") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(a.id)}',${i})">شطب مسبب</button>` : ""}</td>
+          <td>${S.canStrike(a) ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(a.id)}',${i})">شطب مسبب</button>` : ""}</td>
         </tr>`;
       });
 
@@ -834,7 +834,10 @@ window.AT_PAGES = (() => {
   };
 
   return {
-    PAGES,
+    PAGES:Object.fromEntries(Object.entries(PAGES).map(([key,render])=>[key,(...args)=>{
+      if(!S.clubRestricted())return render(...args);
+      return '<section class="panel"><h2>دخول الجمعية</h2><p>تغيّر رمز الجمعية أو تعذّر التحقق منه. أعد تسجيل الدخول بالرمز الحالي.</p></section>';
+    }])),
     setAssembliesView,
     setCalendarMonth,
     selectOverviewCard,

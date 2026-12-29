@@ -83,11 +83,11 @@ window.AT_ADMIN_PAGES = (() => {
     return `
       <div class="panel">
         <h3>نماذج التجربة</h3>
-        <div class="alert alert-info">ينشط نموذج واحد في Firebase. عند التبديل تُحفظ حالة النموذج السابق في هذا المتصفح. تصفير النموذج المختار لا يصفّر بقية النماذج المحفوظة.</div>
+        <div class="alert alert-info">${window.state.meta.demoEmpty?"لا يوجد نموذج نشط":U.esc(window.state.meta.demoModelLabel||"نموذج نشط")} · كل توليد يستبدل البيانات السابقة. تبقى الحسابات الإدارية والممثلون المعتمدون الحقيقيون والإعدادات والصلاحيات.</div>
         <div class="toolbar">
-          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()"><i class="fas fa-clipboard-check"></i> سجل نتائج التجربة</button>
-          <button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()">اختيار نموذج أو تصفيره</button>
-          ${window.state.meta?.previousModel ? `<button type="button" class="btn" onclick="AT_FLOWS.restorePreviousModel()">استعادة النسخة السابقة</button>` : ""}
+          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.openTestReport()">سجل نتائج التجربة</button>
+          ${window.AT_DEMO.allowed()?`<button type="button" class="btn btn-primary" onclick="AT_FLOWS.installDemoModel()">توليد نموذج جديد</button>
+          <button type="button" class="btn btn-danger" onclick="AT_FLOWS.installDemoModel(true)" ${window.state.meta.demoEmpty?"disabled":""}>تصفير البيئة وتركها فارغة</button>`:""}
         </div>
         <details style="margin-top:12px">
           <summary>دليل الحالات والنطاق الجغرافي</summary>
@@ -148,6 +148,7 @@ window.AT_ADMIN_PAGES = (() => {
 
   async function openTestReport(){
     if(!P.hasPerm("settings.manage"))return window.UI.toast("غير مخوّل.", "err");
+    if(window.state.meta.demoEmpty)return window.UI.toast("لا يوجد نموذج نشط.","warn");
     const models=window.AT_SEED.DEMO_MODELS, id=window.state.meta?.demoModelId||window.state.meta?.demoModel||"MODEL_13";
     const model=models[id]||models.MODEL_13;
     const key="ATDZ_Q3_TEST_REPORT_"+(models[id]?id:"MODEL_13");

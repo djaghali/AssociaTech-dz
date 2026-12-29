@@ -152,6 +152,8 @@ window.AT_PERMS = (() => {
   function hasPerm(permKey, roleOverride) {
     const r = roleOverride || window.App?.role?.() || "";
     if (!r) return false;
+    if(r==="CLUB" && (window.AT_STATE?.clubRestricted?.() ||
+      ["members.remove","members.add","members.import","assoc.regen"].includes(permKey)))return false;
     const roleMeta = window.AT_CONST?.ROLES?.[r];
     // الوزير صلاحيته رقابية بحتة للقراءة فقط — حماية بنيوية
     if (roleMeta?.readOnly && !permKey.endsWith(".view") && permKey !== "logs.sensitive" && !(r === "MJS-MINISTER" && permKey === "notices.send")) {

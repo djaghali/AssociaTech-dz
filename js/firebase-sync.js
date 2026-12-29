@@ -175,6 +175,16 @@ window.AT_SYNC = (() => {
       const path=COLS.clubs+"/"+sanitizeKey(id,"club_unknown");
       const get=async key=>(await window.FB.get(window.FB.ref(window.FB.db,key))).val();
       const club=await get(path);
+      const before=club?.club, after=updates[path]?.club, user=window.currentUser;
+      if(user?.role==="CLUB" && (user.assocId!==id || !before?.accessCode ||
+         before.accessCode!==user.code || after?.accessCode!==user.code))
+        throw Error("تغيّر رمز الدخول. أعد تسجيل الدخول بالرمز الحالي.");
+      if(before?.boardRevision && after && before.boardRevision!==after.boardRevision &&
+         before.boardRevision!==after.previousBoardRevision)
+        throw Error("تغيّر ملف المكتب التنفيذي على المنصة. حدّث البيانات قبل المتابعة.");
+      if(before?.boardTransition?.installation && after && before.boardRevision===after.boardRevision &&
+         !after.boardTransition?.installation)
+        throw Error("وصل محضر تنصيب أحدث. حدّث بيانات الجمعية.");
       for(const d of Object.values(club?.dossiers||{})){
         if(d?.status!=="APPROVED" || !d.repSession?.codeHash)continue;
         const sid="RS-"+d.repSession.codeHash.slice(0,32);
@@ -195,7 +205,7 @@ window.AT_SYNC = (() => {
 
   async function flushSessionChanges(forceAll = false, replacement = null) {
     const state=replacement || window.state;
-    if(replacement && (!forceAll || !window.AT_PERMS.hasPerm("settings.manage")))return false;
+    if(replacement && (!forceAll || window.currentUser?.role!=="ADMIN-ALL" || !window.AT_PERMS.hasPerm("settings.manage")))return false;
     if (!window.FB) {
       setCloud(false);
       return false;
@@ -301,6 +311,7 @@ window.AT_SYNC = (() => {
 
           updates[`${COLS.governance}/${govDocId}`] = sanitizePayloadForRtdb({
             scope: govDocId,
+            demoEmpty: state.meta.demoEmpty===true,
             demoModelId: state.meta.demoModelId || state.meta.demoModel || "",
             wilaya: w || "00",
             accounts: isNatScope ? state.accounts : state.accounts.filter(a => a.wilaya === w),
@@ -368,7 +379,7 @@ window.AT_SYNC = (() => {
       }
 
       // 5) السجل الرقمي
-      if (forceAll || dirty.audit) {
+      if ((forceAll || dirty.audit) && (!replacement || state.auditLogs.length)) {
         const w = window.currentUser?.wilaya || "00";
         const safeW = sanitizeKey(w, "00");
         const ym = new Date().toISOString().slice(0, 7).replace("-", "");
@@ -403,6 +414,11 @@ window.AT_SYNC = (() => {
         seenDocMeta.clear();
         window.state=state;
       }else {
+        if(window.AT_DEMO && (state.meta.demoEmpty || state.meta.demoModelId || state.meta.demoModel)){
+          const remote=(await window.FB.get(window.FB.ref(window.FB.db,COLS.governance+"/national_summary"))).val();
+          if(remote && (remote.demoEmpty ? !state.meta.demoEmpty : remote.demoModelId && remote.demoModelId!==window.AT_DEMO.idOf(state)))
+            throw Error("تغيّرت بيئة التجربة. أعد تحميل بيانات المنصة قبل المزامنة.");
+        }
         await checkFieldWrites(affectedClubIds,updates);
         await window.FB.update(window.FB.ref(window.FB.db), updates);
       }
@@ -435,7 +451,9 @@ window.AT_SYNC = (() => {
 
   async function replaceDemoModel(next){
     if(!window.FB || !window.AT_PERMS.hasPerm("settings.manage") || isSyncing ||
-       !window.AT_SEED.DEMO_MODELS[next?.meta?.demoModelId] || window.state.sessionDirty?.count)return false;
+       window.currentUser?.role!=="ADMIN-ALL" ||
+       (next?.meta?.demoEmpty ? next.associations.length || next.dossiers.length || next.meta.demoModelId :
+         !window.AT_SEED.DEMO_MODELS[next?.meta?.demoModelId]) || window.state.sessionDirty?.count)return false;
     stopListeners();
     const ok=await flushSessionChanges(true,next);
     if(!ok)attachRealtimeListeners();
@@ -511,16 +529,35 @@ window.AT_SYNC = (() => {
     let changed = false;
     // The offline starter model is not part of an already populated cloud model.
     const state=window.state;
+    if(state.meta){
+      for(const snap of docSnapshots){
+        if(!snap?.exists() || /^wilaya_/.test(snap.key||""))continue;
+        const g=snap.key==="national_summary"?snap.val():snap.val()?.national_summary;
+        if(!g)continue;
+        if((g.demoEmpty && !state.meta.demoEmpty) ||
+           (g.demoModelId && window.AT_SEED.DEMO_MODELS[g.demoModelId] &&
+             (state.meta.demoEmpty || g.demoModelId!==(state.meta.demoModelId||state.meta.demoModel)))){
+          if(state.sessionDirty?.count)throw Error("تغيّر النموذج مع وجود تغييرات محلية. راجع المزامنة.");
+          seenDocMeta.clear();
+          state.pendingQueue=[];
+          state.sessionDirty=window.AT_STATE.emptyDirty();
+          state.meta.fallbackSeed=true;
+        }
+      }
+    }
     if(state.meta?.fallbackSeed && !state.sessionDirty?.count && !state.pendingQueue?.length){
       for(const snap of docSnapshots){
         if(!snap?.exists())continue;
         const gov=snap.key==="national_summary"?snap.val():snap.val()?.national_summary;
         const bureau=gov?.accounts?.find?.(a=>a?.role==="DJS-BUREAU" && /^DJS-MODEL_\d+-\d{2}$/.test(a.username));
-        const model=gov?.demoModelId || bureau?.username.split("-")[1];
-        if(!model || !window.AT_SEED.DEMO_MODELS[model])continue;
-        for(const key of ["accounts","entities","directorates","representatives","associations","dossiers","candidates","appeals","results","archive","files","notifications","auditLogs"])state[key]=[];
+        const model=gov?.demoEmpty?"":gov?.demoModelId || bureau?.username.split("-")[1];
+        if(!gov?.demoEmpty && (!model || !window.AT_SEED.DEMO_MODELS[model]))continue;
+        for(const key of ["accounts","entities","directorates","representatives","associations","dossiers","candidates","appeals","results","archive","files","notifications","auditLogs","inboxAttachments","fieldReports"])state[key]=[];
+        state.meta.demoEmpty=!!gov?.demoEmpty;
+        delete state.meta.previousModel;
+        state.meta.demoModelId=model;
         state.meta.demoModel=model;
-        state.meta.demoModelLabel=window.AT_SEED.DEMO_MODELS[model].label;
+        state.meta.demoModelLabel=gov?.demoEmpty?"لا يوجد نموذج نشط":window.AT_SEED.DEMO_MODELS[model].label;
         delete state.meta.fallbackSeed;
         break;
       }

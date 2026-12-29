@@ -544,6 +544,7 @@ window.AT_STATE = (() => {
       ? { clubId: clubIdOrOpts, audit: true }
       : (clubIdOrOpts || { governance: true, audit: true });
 
+    if(clubRestricted())throw Error("CLUB_ACCESS_RESTRICTED");
     const runSave = async () => {
       markSessionDirty(opts);
       persistLocal();
@@ -569,6 +570,31 @@ window.AT_STATE = (() => {
     const title=String(m.position||"").trim();
     return m.category === "NON_VOTING" || m.guestOnly===true || window.AT_CONST.NON_VOTING_TITLES.includes(title) ||
       /^(ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(title);
+  }
+  function registrationClosed(a) {
+    return !!(a?.registrationConfirmedAt || a?.initialRegistrationConfirmedAt ||
+      a?.initialRegistrationConfirmed===true || a?.registrationConfirmed===true ||
+      a?.boardTransition || window.state.dossiers?.some(d=>d.assocId===a?.id && !d.deleted &&
+      (d.appointmentConfirmed || d.repSession || ["HELD","ARCHIVED","ACCREDITED"].includes(d.status))));
+  }
+  function clubRestricted(){
+    const u=window.currentUser;
+    if(u?.role!=="CLUB")return false;
+    const a=window.state.associations.find(c=>c.id===u.assocId);
+    return !a || !u.code || u.code!==a.accessCode;
+  }
+  function canManageRegister(a){
+    const u=window.currentUser;
+    return !!a && !fieldLock(a.id) && (u?.role==="ADMIN-ALL" ||
+      u?.role==="DJS-BUREAU" && a.wilaya===u.wilaya);
+  }
+  function canStrike(a){
+    return canManageRegister(a) && window.currentUser.role==="DJS-BUREAU" && window.AT_PERMS.hasPerm("members.remove");
+  }
+  function memberExit(a,m,source,reason,reportId=""){
+    if(!a||!m)return;
+    a.membershipHistory=[...rosterRows(a.membershipHistory),{source,reason,reportId,
+      memberKey:m.mailId||m.ninTag||"",position:m.position||"",date:new Date().toISOString()}];
   }
   function registeredMembers(a, state=window.state) {
     if(!a)return [];
@@ -916,11 +942,13 @@ window.AT_STATE = (() => {
 
     const removeMatchingMember = (list, targetReq, normName) => {
       if (!Array.isArray(list)) return null;
+      const identified=targetReq?.ninTag || targetReq?.mailId;
+      if(!identified && list.filter(m=>m && !isGuest(m) && normalizeMemberName(m.name)===normName).length!==1)return null;
       const idx = list.findIndex(m => {
         if (!m || isGuest(m)) return false;
-        if (targetReq?.ninTag && m.ninTag && m.ninTag === targetReq.ninTag) return true;
+        if (targetReq?.ninTag && m.ninTag) return m.ninTag === targetReq.ninTag;
         if (targetReq?.mailId && m.mailId && m.mailId === targetReq.mailId) return true;
-        return !targetReq?.ninTag && Boolean(normName) && normalizeMemberName(m.name) === normName;
+        return !identified && Boolean(normName) && normalizeMemberName(m.name) === normName;
       });
       if (idx === -1) return null;
       return list.splice(idx, 1)[0];
@@ -953,23 +981,34 @@ window.AT_STATE = (() => {
 
       const resName = parseResignationTitle(vote.title);
       if (resName) {
-        if (!approved) return;
         const normRes = normalizeMemberName(resName);
-        const req = resReqs.find(r => r && (normalizeMemberName(r.name) === normRes)) || null;
+        const requests=resReqs.filter(r=>r && normalizeMemberName(r.name)===normRes);
+        if(requests.length>1 || !assoc)return;
+        const req=requests[0];
+        const pending=rosterRows(assoc.resignationRequests).filter(x=>x.status==="PENDING_GA" &&
+          (req?.requestId ? req.requestId===x.id : (req?.mailId && req.mailId===x.mailId) || (req?.ninTag && req.ninTag===x.ninTag)));
+        if(pending.length>1)return;
+        const decision=state=>{
+          if(pending.length===1)Object.assign(pending[0],{status:state,pvId:report.id,visa,decidedAt:visaDate});
+        };
+        if(!approved){decision("REJECTED");return;}
         ensureRegister();
         let removed = null;
         if (assoc && Array.isArray(assoc.members)) {
           removed = removeMatchingMember(assoc.members, req, normRes) || removed;
         }
+        if(!removed)return;
+        decision("APPROVED");
         const assocId = assoc?.id || report.assocId || dossier?.assocId;
         if (assocId && Array.isArray(window.state?.dossiers)) {
           window.state.dossiers.forEach(d => {
             if (d && d !== dossier && d.assocId === assocId && draftRoster(d) && Array.isArray(d.members)) {
-              removed = removeMatchingMember(d.members, req, normRes) || removed;
+              removeMatchingMember(d.members, removed, normRes);
             }
           });
         }
-        if (removed || req) {
+        if (removed) {
+          memberExit(assoc,removed,"GA",visa||"",report.id);
           resigned.push({
             name: removed?.name || req?.name || resName,
             ninTag: removed?.ninTag || req?.ninTag || "",
@@ -982,12 +1021,14 @@ window.AT_STATE = (() => {
       const appName = parseMembershipRequestTitle(vote.title);
       if (appName && assoc) {
         const normApp = normalizeMemberName(appName);
-        const req = appReqs.find(r => r && normalizeMemberName(r.name) === normApp) || null;
-        const matchedApp = pendingApps.find(a => a && (
-          (req?.applicationId && a.id === req.applicationId) ||
-          (req?.ninTag && a.ninTag && a.ninTag === req.ninTag) ||
-          (!req?.ninTag && normalizeMemberName(a.name) === normApp)
-        )) || null;
+        const matching=appReqs.filter(r=>r && normalizeMemberName(r.name)===normApp);
+        if(matching.length>1)return;
+        const req=matching[0];
+        const options=pendingApps.filter(a=>a && (req?.applicationId ? a.id===req.applicationId :
+          req?.ninTag ? a.ninTag===req.ninTag : normalizeMemberName(a.name)===normApp));
+        if(options.length>1 || (req?.applicationId && !options.length))return;
+        const matchedApp=options[0];
+        if(req?.ninTag && matchedApp && req.ninTag!==matchedApp.ninTag)return;
 
         if (matchedApp && matchedApp.status === "REGISTERED") return;
 
@@ -1087,6 +1128,7 @@ window.AT_STATE = (() => {
     getSyncQueue,
     markSessionDirty,
     saveState,
+    registrationClosed, clubRestricted, canManageRegister, canStrike, memberExit,
     fieldRecord, fieldLock, calculateQuorum, registeredMembers, splitRoster, isGuest, meetingReport, canAmendMeeting, draftRoster,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
