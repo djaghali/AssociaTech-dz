@@ -469,6 +469,7 @@ window.AT_SYNC = (() => {
     window.state.candidates = Array.from(candMap.values()).filter(c => !deletedIds.has(c.assocId));
     window.state.appeals = Array.from(appealMap.values()).filter(p => !deletedIds.has(p.assocId));
     window.state.results = Array.from(resMap.values()).filter(r => !deletedIds.has(r.assocId));
+    window.AT_SEED?.cleanDemoNames?.(window.state);
     // RTDB listeners may deliver reports before the associated club is loaded.
     const knownReports = (window.state.fieldReports || []).filter(r => !deletedIds.has(r.assocId));
     if (knownReports.length) mergeFieldReports({
@@ -650,7 +651,16 @@ window.AT_SYNC = (() => {
           Number(r.convocationRound || 1) === round);
       // Retain stale submissions in the field log, not in the inspection approval queue.
       if (!accredited && applicable) {
-        results.set(report.id, { ...fieldReportsMap.get(report.id) });
+        const result={...fieldReportsMap.get(report.id)};
+        // Keep the submitted report intact. Resolve only the designated model participant.
+        if(dossier.source==="MODEL" && dossier.practiceMemberId && dossier.repSession &&
+           dossier.repSession.repId===report.repId && result.attendanceSheet){
+          const members=Object.values(dossier.members||{});
+          const index=members.findIndex(m=>m.mailId===dossier.practiceMemberId && m.name===dossier.repName);
+          if(index>=0)result.attendanceSheet=Object.values(result.attendanceSheet).map(row=>
+            row.memberId==="M-"+(index+1) && row.name==="عضو" ? {...row,name:members[index].name} : row);
+        }
+        results.set(report.id,result);
         dossiers.set(dossier.id, {
           ...dossier, status: expectedStatus,
           outcome: report.outcome || dossier.outcome,

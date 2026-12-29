@@ -8,7 +8,7 @@ window.AT_ADMIN_PAGES = (() => {
   const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
   const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
   const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG.centralEmail;
 
   let settingsTab = "general"; // general | permissions | bridge
   let logsSensitiveOnly = false;
@@ -149,18 +149,25 @@ window.AT_ADMIN_PAGES = (() => {
   async function openTestReport(){
     if(!P.hasPerm("settings.manage"))return window.UI.toast("غير مخوّل.", "err");
     const models=window.AT_SEED.DEMO_MODELS, id=window.state.meta?.demoModelId||window.state.meta?.demoModel||"MODEL_13";
-    const model=models[id]||models.MODEL_13, cases=model.cases;
+    const model=models[id]||models.MODEL_13;
     const key="ATDZ_Q3_TEST_REPORT_"+(models[id]?id:"MODEL_13");
     let old={};try{old=JSON.parse(localStorage.getItem(key)||"{}")||{};}catch{}
-    const options=[["PENDING","لم يُختبر"],["PASS","نجح — تحقق يدوي"],["FAIL","تعثر — تحقق يدوي"],["NA","غير منطبق"]];
+    const options=[["PENDING","لم يُختبر"],["PASS","نجح — تحقق يدوي"],["FAIL","تعثر — تحقق يدوي"],["RETEST","يحتاج إعادة الاختبار"],["NA","غير منطبق"]];
     const queue=window.AT_SYNC?.getDataSyncQueue?.()||[], notices=window.AT_SYNC?.getNoticeQueue?.()||[];
+    const rows=window.state.associations.filter(a=>a.wilaya==="04" && a.modelCase);
+    const cases=model.cases.filter(c=>!rows.length || rows.some(a=>a.modelCase===c));
+    const caseLabel=c=>{
+      const club=rows.find(a=>a.modelCase===c);
+      const d=club && window.state.dossiers.find(d=>d.assocId===club.id && (d.repSession || d.practiceMemberId));
+      return [club?.name||"غير منشأة في هذه النسخة",window.AT_SEED.CASES[c].title,window.AT_SEED.expected[c],d?.repSession?"تكليف مهيأ • "+d.repName:"",d?.practiceMemberId?d.members.find(m=>m.mailId===d.practiceMemberId)?.name:""].filter(Boolean).join(" • ");
+    };
     const v=await window.UI.formModal({title:"سجل نتائج التجربة — "+model.label,wide:true,ok:"حفظ التقرير محليًا",desc:"لا يتم إعلان النجاح تلقائيًا. سجّل النتيجة بعد تنفيذ الحالة والتحقق منها فعليًا. لا يُرفع هذا التقرير إلى Firebase.",
       alertHtml:`<div class="alert alert-info">لقطة حية لطابور العمليات: ${queue.length} عملية بيانات/ملف، ${notices.length} إشعار بريد غير مرسل. حالة الاتصال: ${U.esc(U.$("cloudStatus")?.textContent||"غير معروفة")}</div>`,
-      fields:[...cases.map(c=>({id:c,label:window.AT_SEED.CASES[c].title,type:"select",options,value:old.results?.[c]||"PENDING"})),{id:"notes",label:"ملاحظات وأسباب الأخطاء (دون بيانات شخصية)",type:"textarea",value:old.notes||""}]});
+      fields:[...cases.map(c=>({id:c,label:caseLabel(c),type:"select",options,value:old.results?.[c]||"PENDING"})),{id:"notes",label:"ملاحظات وأسباب الأخطاء (دون بيانات شخصية)",type:"textarea",value:old.notes||""}]});
     if(!v)return;
     const results=Object.fromEntries(cases.map(c=>[c,v[c]||"PENDING"]));
     try{localStorage.setItem(key,JSON.stringify({results,notes:v.notes,updatedAt:new Date().toISOString(),queueCount:queue.length,noticeCount:notices.length}));}catch{return window.UI.toast("تعذر حفظ سجل الاختبار.", "err");}
-    window.UI.toast("تم حفظ سجل الاختبار: "+Object.values(results).filter(x=>x==="PASS").length+" ناجح، "+Object.values(results).filter(x=>x==="FAIL").length+" متعثر، "+Object.values(results).filter(x=>x==="PENDING").length+" لم يُختبر.", "ok");
+    window.UI.toast("تم حفظ سجل الاختبار: "+Object.values(results).filter(x=>x==="PASS").length+" ناجح، "+Object.values(results).filter(x=>x==="FAIL").length+" متعثر، "+Object.values(results).filter(x=>x==="RETEST").length+" لإعادة الاختبار، "+Object.values(results).filter(x=>x==="PENDING").length+" لم يُختبر.", "ok");
   }
 
   function renderPermissionsTab() {

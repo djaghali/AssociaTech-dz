@@ -396,6 +396,7 @@ window.AT_STATE = (() => {
         s.accounts.push({ username: ent.username || `INS-${code}`, code: ent.code || `INS-${code}-5555`, role: "INSPECTION", wilaya: code, name: ent.name, entityId: ent.id });
       }
     });
+    window.AT_SEED.cleanDemoNames?.(s);
     return s;
   }
 

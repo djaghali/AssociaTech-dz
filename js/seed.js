@@ -3,11 +3,11 @@ window.AT_SEED = (() => {
   const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
   const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
   const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG.centralEmail;
 
   const uid = p => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
   const genCode = p => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => window.AT_UTILS?.algeriaDate?.() || new Date().toISOString().slice(0, 10);
 
   // Keep MODEL_1..5 identifiers for existing installations. New generation only
   // happens when an operator explicitly chooses a model; publishing never resets data.
@@ -34,7 +34,42 @@ window.AT_SEED = (() => {
     CONFLICT: {title:"تعدد العهدات وتضارب رقم العضوية",type:"AGE",status:"PENDING"},
     CANCELED: {title:"طلب ملغى بتعليل",type:"AGEx",status:"CANCELED"}
   };
+  const expected={
+    REG:"حفظ التسجيل وظهوره بعد المزامنة",AGO:"قبول الطلب والتصويت على كل بند",AGEX:"مراجعة البنود الاستثنائية على حدة",
+    AGE:"انتخاب رئيس وثلاثة أعضاء",TIE:"تحديد المتعادلين وإعادة الاقتراع عند الحاجة",AUDITOR:"اختيار محافظ واحد من أربعة",
+    FIRST:"السماح بالتصويت عند بلوغ الحد",NO_QUORUM:"توثيق عدم النصاب دون فتح الاقتراع",SECOND:"اختبار الدعوة الثانية بمسدد مؤهل واحد",
+    ZERO:"منع التصويت عند انعدام المؤهلين",ELIGIBLE:"تطبيق أهلية كل بند",LATE:"تسجيل وقت الوصول وعدم فتح البنود المغلقة",
+    APPEAL:"يبقى الاقتراع مقفلاً حتى الفصل",APPEAL_REJECTED:"عرض القرار ورفع قفل الطعن",REVIEW:"تدقيق المحضر واعتماده وإرسال نسختين",
+    ARCHIVE:"عرض المحضر المعتمد والتحقق من التأشيرة",POSTPONED:"مراجعة التأجيل والدعوة الثانية",FILES:"استرداد الملف دون تكراره",
+    DEVICE:"رفض فتح الجلسة من جهاز ثانٍ",CONFLICT:"إظهار تعارض العضوية",CANCELED:"عرض التعليل ومنع التكليف"
+  };
+  function scenario(key,title,result,extra={}){
+    CASES[key]={title,type:"AGO",status:"APPROVED",...extra};
+    expected[key]=result;
+  }
+  scenario("INVITES","استدعاءات الأعضاء","مطابقة عنوان كل عضو مع رسالة الاستدعاء");
+  scenario("RECEIPTS","وصولات التصويت","وصول رمز كل مصوت إلى عنوانه المميز");
+  scenario("DEPART","مغادرة عضو أثناء الجلسة","تسجيل السلوك الفعلي ومراجعة أهلية التصويت");
+  scenario("WITHDRAW","انسحاب مترشح","مراجعة أثر الانسحاب على قائمة الاقتراع",{type:"AGE"});
+  scenario("PAUSE","تعليق الجلسة ثم استئنافها","التحقق من حفظ حالة الجلسة عند الاستئناف");
+  scenario("OFFLINE","انقطاع الشبكة عند الرفع","تسليم تقرير واحد بعد عودة الاتصال");
+  scenario("ROUNDTRIP","تكليف جاهز للتجربة الميدانية","فتح التكليف ومزامنة المحضر مع المفتشية");
+  scenario("CORRECTION","تصحيح محضر معتمد","بقاء الأصل مع نسخة تصحيح مستقلة",{status:"HELD",history:"ARCHIVE"});
+  scenario("EXTRA_PV","محضر استثنائي قيد المراجعة","مطابقة نتائج البنود الاستثنائية",{type:"AGEx",status:"HELD",history:"REVIEW"});
+  scenario("UNPAID","عضو غير مسدد","تسجيل الحضور دون التصويت");
+  scenario("PRESIDENT_CHECK","رئيس الجمعية","مراجعة أهلية الرئيس حسب إعدادات المكتب");
+  scenario("ABSENT","الممثل غير مسجل ضمن الأعضاء","رفض تسجيل حضوره كعضو");
+  scenario("AUTO","الممثل فقط","تجربة الملء الكامل بزر المدير");
+  scenario("MULTI","رئاسة أكثر من جمعية","ظهور تنبيه تعدد العهدات مع بقاء التكليف");
+  scenario("BIO_CANDIDATE","عضو مؤهل للترشح","تقديم طلب الترشح من تطبيق الجمعية",{type:"AGE",status:"PENDING"});
+  scenario("BIO_APPEAL","ترشح مرفوض","تقديم طعن من تطبيق الجمعية ومراجعة القفل",{type:"AGE",status:"PENDING"});
+  scenario("BIO_RESIGN","استقالة عضو مكتب","تقديم الاستقالة من تطبيق الجمعية",{status:"PENDING"});
   const allCases=Object.keys(CASES);
+  const loads=[10,30,50,100,200].map(size=>{
+    const key="LOAD_"+size;
+    scenario(key,"جمعية من "+size+" أعضاء","مطابقة العدد والصفحات وقياس زمن المزامنة",{size});
+    return key;
+  });
   const mk=(label,wilayaLimit,cases,description)=>({label,wilayaLimit,cases,description:wilayaLimit+" ولاية — "+description});
   const DEMO_MODELS = {
     MODEL_1: mk("أم البواقي: التسجيل والحضور",1,["REG","FIRST","ELIGIBLE"],"تسجيل الجمعيات والممثلين والأعضاء وأهلية الحضور"),
@@ -49,10 +84,27 @@ window.AT_SEED = (() => {
     MODEL_10: mk("الرقابة والمحاضر والملفات",10,["REVIEW","ARCHIVE","FILES","AGO","CANCELED"],"تدقيق المفتشية والاعتماد والمرفقات والإشعارات"),
     MODEL_11: mk("المزامنة والعمل دون إنترنت",10,["FILES","LATE","SECOND","REVIEW"],"اختبار الانقطاع والاسترجاع والتكرار من الأجهزة"),
     MODEL_12: mk("الصلاحيات والهوية ونطاق الولاية",30,["REG","DEVICE","CONFLICT","APPEAL","FILES"],"الأدوار والحدود الجغرافية والربط بجهاز واحد"),
-    MODEL_13: mk("المحاكاة الشاملة لدورة حياة الجمعية",69,allCases,"جميع السيناريوهات من الطلب إلى التدقيق والرقابة الوطنية")
+    MODEL_13: mk("المحاكاة الشاملة لدورة حياة الجمعية",69,allCases,"جميع السيناريوهات من الطلب إلى التدقيق والرقابة الوطنية"),
+    MODEL_14: mk("المراسلات والبريد الإلكتروني",1,["REG","DEVICE","INVITES","RECEIPTS","APPEAL_REJECTED","REVIEW","FILES"],"الاستدعاءات والوصولات ونسخ المحضر"),
+    MODEL_15: mk("الحالات الاستثنائية أثناء الجلسة",1,["LATE","DEPART","NO_QUORUM","TIE","WITHDRAW","PAUSE","OFFLINE","DEVICE"],"سيناريوهات تُختبر يدويًا وفق القواعد الحالية"),
+    MODEL_16: mk("التكامل بين المنصة والتطبيقين",1,["ROUNDTRIP","UNPAID","PRESIDENT_CHECK","ELIGIBLE","LATE","SECOND","BIO_CANDIDATE","BIO_APPEAL","BIO_RESIGN","ABSENT","AUTO","MULTI","REG","AGO","AGE","REVIEW","ARCHIVE"],"دورة كاملة وتكليف جاهز للاختبار السريع"),
+    MODEL_17: mk("المحاضر والتصحيح والأرشفة",1,["REVIEW","EXTRA_PV","POSTPONED","ARCHIVE","CORRECTION","AGE"],"التدقيق والتصحيح والطباعة"),
+    MODEL_18: mk("الأحجام الكبيرة والأداء",1,loads,"من 10 إلى 200 عضو دون مراسلات تلقائية")
   };
 
-  function buildDemoModel(modelId) {
+  const pad=n=>String(n).padStart(2,"0");
+  function demoEmail(kind,w,index,modelId,mail={}){
+    const fallback=kind+"."+modelId.toLowerCase()+"."+w+"."+index+"@example.invalid";
+    if(kind==="association" || kind==="rep")return mail[kind]||fallback;
+    if(["member","candidate","appeal"].includes(kind)){
+      if(!mail.member)return fallback;
+      const tag=[modelId.slice(6),w,kind[0],index].join("-").toLowerCase().replace(/[^a-z0-9-]/g,"");
+      return mail.member.replace(/(\+[^@]*)?@/,"+"+tag+"@");
+    }
+    return DEFAULT_CENTRAL_EMAIL;
+  }
+
+  function buildDemoModel(modelId,mail) {
     const model=DEMO_MODELS[modelId]||DEMO_MODELS.MODEL_1;
     const labels=[...(window.AT_CONST?.DZ_WILAYAS_58||[]),...(window.AT_CONST?.DZ_WILAYAS_EXTENDED||[])];
     const byCode=new Map(labels.map(label=>[String(label).slice(0,2),String(label).slice(3)]));
@@ -66,7 +118,7 @@ window.AT_SEED = (() => {
     ],entities:[],directorates:[],associations:[],dossiers:[],candidates:[],appeals:[],results:[],archive:[],representatives:[],inboxAttachments:[],files:[],notifications:[],auditLogs:[],pendingQueue:[],settings:buildDefaultSettings(),permissions:window.AT_PERMS?.cloneDefaults?.()||{},
      meta:{rev:1,updatedAt:new Date().toISOString(),originDevice:"demo-model",projectId:DEFAULT_FB_PROJECT_ID,databaseURL:DEFAULT_FB_DB_URL,demoModel:modelId,demoModelLabel:model.label},
      sessionDirty:{clubs:[],dossiers:[],governance:false,files:false,archive:false,audit:false,count:0,deletedClubs:[],wilayas:[]}};
-    const safeEmail=(s,w,n)=>s+"."+modelId.toLowerCase()+"."+w+"."+n+"@example.invalid";
+    const safeEmail=(s,w,n)=>demoEmail(s,w,n,modelId,mail);
     const addEntity=(type,w,label,code)=>{const id="ENT-"+type+"-"+modelId+"-"+w,username=({DIRECTORATE:"DIR",BUREAU:"DJS",INSPECTION:"INS"}[type]||type)+"-"+modelId+"-"+w,role=window.AT_CONST?.ENTITY_TYPES?.[type]?.role||type;
       S.entities.push({id,type,wilaya:w,name:label,email:safeEmail(type.toLowerCase(),w,1),username,code,active:true,createdAt:today()});
       S.accounts.push({username,code,role,wilaya:w,name:label,entityId:id});};
@@ -79,7 +131,7 @@ window.AT_SEED = (() => {
       const report={id:"PV-"+d.id,dossierId:d.id,documentKind:nonQuorum?"NO_QUORUM":"PV",wilaya:d.wilaya,assocId:d.assocId,assocName:d.assocName,type:d.type,convocationRound:1,rulesVersion:"ATDZ-2026-12-16-Q3",source:"MODEL",accredited,approvalStatus:accredited?"APPROVED":"PENDING",
        heldAt:d.submittedAt,place:d.place,repId:d.repId,repName:d.repName,fiscalYear:d.submittedAt.slice(0,4),startTime:d.time,endTime:"18:00",quorumMet:!nonQuorum,quorumRequired:quorum,presentCount:present,openingPresentCount:present,totalVotingCount:paid,
        execPresentCount:signed.filter(m=>m.signed&&m.paid&&m.category==="EXECUTIVE").length,generalPresentCount:eligible,presentUnpaidCount:signed.filter(m=>m.signed&&!m.paid&&m.category!=="NON_VOTING").length,presentNonVotingCount:signed.filter(m=>m.signed&&m.category==="NON_VOTING").length,
-       attendanceSheet:signed,agenda:nonQuorum?[]:d.agenda,voteItems,electionResults:[],outcome:nonQuorum?"NO_QUORUM":"APPROVED_BY_MAJORITY",summary:"محضر اصطناعي — "+CASES[key].title,checkedDocs:[],attachments:[],extraFiles:[],inspectionVisa:accredited?"INS-"+d.wilaya+"-MODEL-"+d.id.slice(-2):"",accreditedAt:accredited?d.submittedAt:"",issuerRole:accredited?"المفتشية الولائية":"",reason:nonQuorum?"لم يكتمل النصاب القانوني":""};
+       attendanceSheet:signed,agenda:nonQuorum?[]:d.agenda,voteItems,electionResults:[],outcome:nonQuorum?"NO_QUORUM":"APPROVED_BY_MAJORITY",summary:"محضر تجريبي",paperDocumentsConfirmed:accredited,visaDate:accredited?d.submittedAt:"",checkedDocs:[],attachments:[],extraFiles:[],inspectionVisa:accredited?"INS-"+d.wilaya+"-MODEL-"+d.id.slice(-2):"",accreditedAt:accredited?d.submittedAt:"",issuerRole:accredited?"المفتشية الولائية":"",reason:nonQuorum?"لم يكتمل النصاب القانوني":""};
       if(nonQuorum){let second=new Date(d.submittedAt+"T12:00:00Z");second.setUTCDate(second.getUTCDate()+8);d.secondConvocationDate=second.toISOString().slice(0,10);d.outcome="NO_QUORUM";d.noQuorumReportId=report.id;d.postponedReason=report.reason;report.secondConvocationDate=d.secondConvocationDate;}
       S.results.push(report);
       if(accredited)S.archive.push({...report,id:"ARC-"+d.id,pvId:report.id,cleanedAt:d.submittedAt});
@@ -87,13 +139,14 @@ window.AT_SEED = (() => {
     wilayas.forEach(([w,name],wi)=>{
       S.directorates.push({id:"DIR-"+modelId+"-"+w,wilaya:w,name,email:safeEmail("directorate",w,1)});
       addEntity("DIRECTORATE",w,"مديرية/"+w,"DIR-"+w+"-7777");addEntity("BUREAU",w,"مكتب الجمعيات/"+w,"DJS-"+w+"-8821");addEntity("INSPECTION",w,"مفتشية/"+w,"INS-"+w+"-5555");
-      [1,2].forEach(n=>S.representatives.push({id:"REP-"+modelId+"-"+w+"-0"+n,fullName:"ممثل/"+w+"/0"+n,email:safeEmail("rep",w,n),wilaya:w,status:n===1?"APPROVED":wi%2?"REJECTED":"PENDING",accessCode:"REP-"+w+"-"+(n===1?"MODEL":"02"),createdAt:today()}));
+      [1,2].forEach(n=>S.representatives.push({source:"MODEL",id:"REP-"+modelId+"-"+w+"-0"+n,fullName:"ممثل/"+w+"/0"+n,email:safeEmail("rep",w,n),wilaya:w,status:n===1?"APPROVED":wi%2?"REJECTED":"PENDING",accessCode:"REP-"+w+"-"+(n===1?"MODEL":"02"),createdAt:today()}));
       // All selected cases in 04, and rotating cases in the remaining wilayas.
       const cases=w==="04"?model.cases:Array.from({length:Math.min(3,model.cases.length)},(_,j)=>model.cases[(wi*3+j)%model.cases.length]);
       cases.forEach((key,i)=>{
-        const c=i+1,cs=CASES[key],tail=String(c).padStart(2,"0"),assocId="ASS-"+modelId+"-"+w+"-"+tail,assocName="ASS/"+w+"/"+tail+" — "+cs.title;
-        const members=Array.from({length:10},(_,m)=>({name:"عضو/"+w+"/"+tail+"/"+(m+1),nin:"900"+w+tail+String(m+1).padStart(11,"0"),mailId:"MEM-"+assocId+"-"+(m+1),email:safeEmail("member",w,tail+"-"+m),category:m<3?"EXECUTIVE":m===9?"NON_VOTING":"GENERAL",position:m===0?"رئيس الجمعية":m===1?"الأمين العام":m===2?"أمين المال":m===9?"ممثل الأنصار":"عضو جمعية عامة",paid:key==="ZERO"?false:key==="SECOND"?m===3:m!==4&&m!==8}));
-        const club={id:assocId,wilaya:w,name:assocName,level:c%3===0?"رابطة":c%2===0?"ولائية":"بلدية",accreditation:w+"/MODEL/"+modelId+"/"+tail,accessCode:"CLB-"+w+"-"+modelId+"-"+tail,email:safeEmail("association",w,tail),status:key==="CANCELED"?"متوقفة":key==="CONFLICT"&&wi%2?"معاقبة":"نشطة",driveAttachments:[],members,modelCase:key};
+        const c=i+1,cs=CASES[key],tail=String(c).padStart(2,"0"),assocId="ASS-"+modelId+"-"+w+"-"+tail,assocName="ASS/"+w+"/"+tail;
+        const size=cs.size||10;
+        const members=Array.from({length:size},(_,m)=>({name:m<3?["رئيس","أمين عام","أمين مال"][m]+"/"+w+"/"+tail:"عضو/"+w+"/"+tail+"/"+pad(m-2),nin:"900"+w+tail+String(m+1).padStart(11,"0"),mailId:"MEM-"+assocId+"-"+(m+1),email:safeEmail("member",w,tail+"-"+(m+1)),category:m<3?"EXECUTIVE":m===size-1?"NON_VOTING":"GENERAL",position:m===0?"رئيس الجمعية":m===1?"الأمين العام":m===2?"أمين المال":m===size-1?"ممثل الأنصار":"عضو جمعية عامة",paid:key==="ZERO"?false:key==="SECOND"?m===3:m!==4&&m!==8}));
+        const club={id:assocId,wilaya:w,name:assocName,level:c%3===0?"رابطة":c%2===0?"ولائية":"بلدية",accreditation:w+"/MODEL/"+modelId+"/"+tail,accessCode:"CLB-"+w+"-"+modelId+"-"+tail,email:safeEmail("association",w,tail),status:key==="CANCELED"?"متوقفة":key==="CONFLICT"&&wi%2?"معاقبة":"نشطة",driveAttachments:[],presidentName:members[0].name,members,modelCase:key};
         S.associations.push(club);
         S.accounts.push({username:"CLB-"+assocId,code:club.accessCode,role:"CLUB",wilaya:w,name:assocName,assocId});
         if(!cs.type)return;
@@ -104,14 +157,18 @@ window.AT_SEED = (() => {
         if(key==="CANCELED")d.cancelReason="إلغاء اصطناعي لاختبار سجل التدقيق";
         if(cs.type==="AGE"){d.executiveSeats=key==="TIE"?2:3;
           const groups=[["PRESIDENT",2],["EXECUTIVE",d.executiveSeats+2]];
-          groups.forEach(([g,n])=>Array.from({length:n},(_,j)=>S.candidates.push({id:"CND-"+assocId+"-"+g+"-"+j,wilaya:w,dossierId:id,assocId,assocName,name:"مترشح/"+w+"/"+tail+"/"+g+"/"+(j+1),nin:"901"+w+tail+String((g==="PRESIDENT"?0:100)+j).padStart(11,"0"),candidateGroup:g,position:g==="PRESIDENT"?"رئيس الجمعية":"عضو المكتب التنفيذي",status:"APPROVED",source:"MODEL",fileId:"",email:safeEmail("candidate",w,tail+"-"+g+"-"+j)})));
+          groups.forEach(([g,n])=>Array.from({length:n},(_,j)=>S.candidates.push({id:"CND-"+assocId+"-"+g+"-"+j,wilaya:w,dossierId:id,assocId,assocName,name:"مترشح/"+w+"/"+tail+"/"+pad((g==="PRESIDENT"?0:2)+j+1),nin:"901"+w+tail+String((g==="PRESIDENT"?0:100)+j).padStart(11,"0"),candidateGroup:g,position:g==="PRESIDENT"?"رئيس الجمعية":"عضو المكتب التنفيذي",status:"APPROVED",source:"MODEL",fileId:"",email:safeEmail("candidate",w,tail+"-"+g+"-"+j)})));
+          if(key==="BIO_APPEAL"){
+            const m=members[3], c=S.candidates.find(x=>x.dossierId===id && x.candidateGroup==="PRESIDENT");
+            Object.assign(c,{name:m.name,nin:m.nin,email:m.email,mailId:m.mailId,status:"REJECTED",decisionNote:"وثيقة ناقصة — تجربة"});
+          }
           if(["APPEAL","APPEAL_REJECTED","CONFLICT"].includes(key)){
-            for(const [j,status] of ["PENDING","REJECTED"].entries())S.candidates.push({id:"CND-"+assocId+"-EXTRA-"+j,wilaya:w,dossierId:id,assocId,assocName,name:"مترشح إضافي/"+j,candidateGroup:"PRESIDENT",position:"رئيس الجمعية",status,decisionNote:status==="REJECTED"?"وثيقة ناقصة — تجربة":"",source:"MODEL",fileId:""});
+            for(const [j,status] of ["PENDING","REJECTED"].entries())S.candidates.push({id:"CND-"+assocId+"-EXTRA-"+j,wilaya:w,dossierId:id,assocId,assocName,name:"مترشح/"+w+"/"+tail+"/"+pad(d.executiveSeats+5+j),email:safeEmail("candidate",w,tail+"-extra-"+j),candidateGroup:"PRESIDENT",position:"رئيس الجمعية",status,decisionNote:status==="REJECTED"?"وثيقة ناقصة — تجربة":"",source:"MODEL",fileId:""});
             S.appeals.push({id:"APP-"+assocId,wilaya:w,dossierId:id,assocId,assocName,appellant:"طاعن اصطناعي/"+tail,email:safeEmail("appeal",w,tail),appealType:"CANDIDACY",position:"رئيس الجمعية",subject:"طعن اصطناعي",status:key==="APPEAL"?"PENDING":"REJECTED",decisionNote:key==="APPEAL"?"":"رفض تجريبي بعد المراجعة",createdAt:today(),source:"MODEL"});
           }
         }
-        if(key==="AUDITOR")d.auditorCandidates=Array.from({length:4},(_,j)=>"محافظ حسابات افتراضي "+(j+1));
-        if(["REVIEW","ARCHIVE","POSTPONED"].includes(key))historical(d,key);
+        if(key==="AUDITOR")d.auditorCandidates=Array.from({length:4},(_,j)=>"محافظ/"+w+"/"+tail+"/"+pad(j+1));
+        if(["REVIEW","ARCHIVE","POSTPONED"].includes(cs.history||key))historical(d,cs.history||key);
         S.dossiers.push(d);
       });
     });
@@ -140,364 +197,118 @@ window.AT_SEED = (() => {
     };
   }
 
-  function build(modelId = "MODEL_1") {
-    if (DEMO_MODELS[modelId]) return buildDemoModel(modelId);
-    const S = {
-      accounts: [],
-      entities: [],
-      directorates: [],
-      associations: [],
-      dossiers: [],
-      candidates: [],
-      appeals: [],
-      results: [],
-      archive: [],
-      representatives: [],
-      inboxAttachments: [],
-      files: [],
-      notifications: [],
-      auditLogs: [],
-      pendingQueue: [],
-      settings: buildDefaultSettings(),
-      permissions: window.AT_PERMS?.cloneDefaults ? window.AT_PERMS.cloneDefaults() : {},
-      meta: {
-        rev: 1,
-        updatedAt: new Date().toISOString(),
-        originDevice: "local",
-        projectId: DEFAULT_FB_PROJECT_ID,
-        databaseURL: DEFAULT_FB_DB_URL
-      }
-    };
-
-    S.accounts.push(
-      { username: "admin", code: "ADMIN-2026", role: "ADMIN-ALL", wilaya: "00", name: "الاختبار الشامل (Admin)" },
-      { username: "MJS-MINISTER", code: "MIN-2026-9999", role: "MJS-MINISTER", wilaya: "00", name: "وزير الرياضة" },
-      { username: "MJS-ADMIN", code: "MJS-2026-1111", role: "MJS-ADMIN", wilaya: "00", name: "الإدارة المركزية لوزارة الرياضة" }
-    );
-
-    const addEntity = (type, wilaya, name, email, username, code) => {
-      const id = `ENT-${type}-${wilaya}`;
-      const role = window.AT_CONST?.ENTITY_TYPES?.[type]?.role || type;
-      S.entities.push({ id, type, wilaya, name, email, username, code, active: true, createdAt: today() });
-      S.accounts.push({ username, code, role, wilaya, name, entityId: id });
-      return id;
-    };
-
-    const levels = ["بلدية", "ولائية", "رابطة"];
-    const sts = ["نشطة", "نشطة", "نشطة", "متوقفة", "معاقبة"];
-    const gaT = ["AGO", "AGEx", "AGE"];
-    const gaS = ["HELD", "APPROVED", "PENDING", "POSTPONED"];
-    const counts = [5, 4, 3, 3, 3, 3, 3, 3, 3, 2];
-    const execTitles = window.AT_CONST?.EXEC_TITLES || ["الرئيس", "الأمين العام", "أمين المال", "عضو تنفيذي", "عضو تنفيذي"];
-    const mandatoryAgendaDefaults = window.AT_CONST?.MANDATORY_AGENDA_DEFAULTS || {};
-
-    const w58 = Array.isArray(window.AT_CONST?.DZ_WILAYAS_58) ? window.AT_CONST.DZ_WILAYAS_58 : [];
-    const wExt = Array.isArray(window.AT_CONST?.DZ_WILAYAS_EXTENDED) ? window.AT_CONST.DZ_WILAYAS_EXTENDED : [];
-    const allWilayaLabels = Array.from(new Set([...w58, ...wExt]));
-    const seedWilayas = allWilayaLabels.map(label => [label.slice(0, 2), label.slice(3)]);
-
-    seedWilayas.forEach(([w, n], wi) => {
-      S.directorates.push({ id: `DIR-${w}`, wilaya: w, name: n, email: `djs.${w}@sports.gov.dz` });
-      addEntity("DIRECTORATE", w, `مدير الشباب والرياضة لولاية ${n}`, `djs.${w}@sports.gov.dz`, `DJS-${w}-DIRECTOR`, `DIR-${w}-7777`);
-      addEntity("BUREAU", w, `مكتب الجمعيات لولاية ${n}`, `bureau.${w}@sports.gov.dz`, `DJS-${w}-BUREAU`, `DJS-${w}-8821`);
-      addEntity("INSPECTION", w, `المفتشية لولاية ${n}`, `inspection.${w}@sports.gov.dz`, `INS-${w}`, `INS-${w}-5555`);
-
-      const associationCount = counts[wi] || (2 + (wi % 3));
-      for (let c = 1; c <= associationCount; c++) {
-        const nn = String(c).padStart(2, "0");
-        const id = `club-${w}-${nn}`;
-        const clubName = c === 1 ? `النادي الرياضي الهاوي ${n} 01` : `جمعية شباب ${n} ${nn}`;
-        const status = sts[(wi + c) % 5];
-        const code = id === "club-04-01" ? "CLB04-DEMO" : genCode(`CLB${w}`);
-
-        S.associations.push({
-          id, wilaya: w, name: clubName, level: levels[(wi + c) % 3],
-          accreditation: `${w}/2026/${nn}`, accessCode: code,
-          email: `${id}@associatech.dz`, status, driveAttachments: []
-        });
-
-        // أعضاء متنوعون: مكتب تنفيذي + جمعية عامة + حاضرون دون تصويت (مدرب / طبيب / ممثل الأنصار)
-        const members = Array.from({ length: 11 }, (_, i) => {
-          if (i < 5) {
-            return {
-              name: `${clubName} - عضو تنفيذي ${i + 1}`,
-              nin: i === 0 && (id === "club-04-01" || id === "club-16-01")
-                ? "19850401000123456" // حالة تعدد عهدات تجريبية للرصد
-                : `100${w}198${c}0000000${i + 1}`,
-              category: "EXECUTIVE",
-              position: execTitles[i] || "عضو تنفيذي",
-              paid: i < 4
-            };
-          }
-          if (i < 9) {
-            return {
-              name: `${clubName} - منخرط ${i + 1}`,
-              nin: `100${w}199${c}0000000${i + 1}`,
-              category: "GENERAL",
-              position: "عضو جمعية عامة",
-              paid: i < 8
-            };
-          }
-          const nonVotingTitles = ["مدرب", "طبيب الفريق", "ممثل الأنصار"];
-          return {
-            name: `${clubName} - ${nonVotingTitles[i - 9]}`,
-            nin: `100${w}197${c}0000000${i + 1}`,
-            category: "NON_VOTING",
-            position: nonVotingTitles[i - 9],
-            paid: true
-          };
-        });
-
-        const type = id === "club-04-02" ? "AGE" : gaT[(wi + c) % 3];
-        const st = id === "club-04-02" ? "APPROVED" : gaS[(wi + c) % 4];
-        const dossierId = `DOS-${id}`;
-
-        const dossierAttachments = [
-          { id: `ATT-${id}-REQ`, name: `طلب_عقد_الجمعية_${nn}.pdf`, source: "APP", category: "طلب جمعية عامة", size: 185000, date: "2026-12-01" },
-          { id: `ATT-${id}-MOR`, name: `التقرير_الأدبي_${nn}.pdf`, source: "APP", category: "التقرير الأدبي", size: 240000, date: "2026-12-01" },
-          { id: `ATT-${id}-FIN`, name: `التقرير_المالي_محافظ_الحسابات_${nn}.pdf`, source: "APP", category: "التقرير المالي", size: 310000, date: "2026-12-01" }
-        ];
-
-        const dossierAgenda = [...(mandatoryAgendaDefaults[type] || [])];
-        const attendanceSheet = members.map((m, idx) => ({
-          num: String(idx + 1).padStart(2, "0"),
-          name: m.name,
-          position: m.position,
-          idNumber: m.nin,
-          category: m.category,
-          signed: idx < 7
-        }));
-
-        const voteItems = dossierAgenda.map((agTitle, agIdx) => ({
-          title: agTitle,
-          yes: agIdx === 0 ? 7 : 6,
-          no: agIdx === 0 ? 0 : 1,
-          abstain: 0,
-          unanimous: agIdx === 0,
-          excludeExecNote: agIdx === 0 ? "(عدم تصويت أعضاء المكتب في الشق الأدبي/المالي عند الاقتضاء)" : ""
-        }));
-
-        const voteCodesSheet = Array.from({ length: 7 }, (_, vi) => {
-          const code = `VT-${w}${nn}-${String(vi + 1).padStart(2, "0")}${String.fromCharCode(65 + ((wi + c + vi) % 26))}${(vi + 3) % 9}`;
-          const choices = {};
-          voteItems.forEach((vItem, vIdx) => {
-            choices[vItem.title] = (vIdx > 0 && vi === 6) ? "لا" : "نعم";
-          });
-          return {
-            voteCode: code,
-            method: type === "AGE" ? "اقتراع سري إلكتروني" : "تصويت إلكتروني بالرمز",
-            recordedAt: `16:${String(25 + vi * 3).padStart(2, "0")}:14`,
-            choices
-          };
-        });
-
-        const repNameAuto = (st === "APPROVED" || st === "HELD") ? `ممثل المديرية ${w}` : "";
-        const meetingDate = `2026-12-${String(5 + ((wi + c) % 20)).padStart(2, "0")}`;
-        const secondDate = new Date(`${meetingDate}T00:00:00`);
-        secondDate.setDate(secondDate.getDate() + 8);
-        const secondDateText = `${secondDate.getFullYear()}-${String(secondDate.getMonth() + 1).padStart(2, "0")}-${String(secondDate.getDate()).padStart(2, "0")}`;
-
-        S.dossiers.push({
-          id: dossierId, wilaya: w, assocId: id, assocName: clubName, type, status: st,
-          initialInviteSent: st === "HELD",
-          submittedAt: meetingDate,
-          time: "16:00",
-          place: `دار الشباب - ${n}`,
-          agenda: dossierAgenda,
-          repId: st === "APPROVED" || st === "HELD" ? `REP-${w}-1` : "",
-          repName: repNameAuto,
-          attachments: dossierAttachments,
-          source: "APP",
-          voteItems,
-          attendanceSheet,
-          voteCodesSheet,
-          members,
-          ...(st === "POSTPONED" ? {
-            outcome: (wi + c) % 2 === 0 ? "NO_QUORUM" : "POSTPONED_OTHER",
-            convocationRound: 1,
-            secondConvocationDate: (wi + c) % 2 === 0 ? secondDateText : "",
-            postponedReason: (wi + c) % 2 === 0 ? "لم يكتمل النصاب القانوني" : "تعذر عقد الجلسة لظرف طارئ"
-          } : {})
-        });
-
-        if (st === "POSTPONED" && (wi + c) % 2 === 0) {
-          const nq = {
-            id: `PV-NQ-${id}`, dossierId, documentKind: "NO_QUORUM", wilaya: w, assocId: id,
-            assocName: clubName, type, fiscalYear: "2026", accredited: false,
-            accreditedAt: "", heldAt: meetingDate,
-            place: `دار الشباب - ${n}`, presentCount: 2, totalVotingCount: 8, quorumRequired: 6,
-            presentUnpaidCount: 1, presentNonVotingCount: 1, quorumMet: false,
-            attendanceSheet: members.map((m, idx) => ({ num: String(idx + 1).padStart(2, "0"), name: m.name, position: m.position, idNumber: m.nin, category: m.category, paid: m.paid, signed: idx < 4 })),
-            summary: `محضر إثبات عدم اكتمال النصاب: حضر 2 من المصوتين المسددين، والنصاب المطلوب 6. الجلسة الثانية مبرمجة بتاريخ ${secondDateText} بعد ثمانية أيام.`
-          };
-          S.dossiers[S.dossiers.length - 1].noQuorumReportId = nq.id;
-          S.results.push(nq);
-        }
-
-        if (st === "HELD") {
-          const isAccredited = c % 2 === 1;
-          const heldAtDate = meetingDate;
-          const autoVisa = isAccredited ? `INS-${w}-2026-${c}` : "";
-          const pv = {
-            id: `PV-${id}`, dossierId, wilaya: w, assocId: id, assocName: clubName, type,
-            fiscalYear: "2026",
-            accredited: isAccredited,
-            accreditedAt: isAccredited ? "2026-12-01" : "",
-            heldAt: heldAtDate,
-            startTime: "16:00",
-            endTime: "19:00",
-            repName: repNameAuto || `ممثل المديرية ${w}`,
-            openingNote: `افتتحت الجلسة من طرف رئيس النادي ${members[0].name} مرحباً بالحضور ومذكراً بجدول الأعمال.`,
-            inspectionVisa: autoVisa,
-            visaDate: isAccredited ? "2026-12-01" : "",
-            inspectionNote: isAccredited ? "تم التحقق من المحضر الوارد من التطبيق والوثائق المرفقة والمسلمة." : "",
-            subscriptionFee: "1500",
-            place: `دار الشباب - ${n}`,
-            presidentName: members[0].name,
-            presidentNin: members[0].nin,
-            quorumMet: true,
-            presentCount: 7,
-            totalVotingCount: 9,
-            execPresentCount: 4,
-            generalPresentCount: 3,
-            quorumRequired: 6,
-            votingMethod: type === "AGE" ? "الاقتراع السري" : "التصويت بالرمز الإلكتروني",
-            agenda: dossierAgenda,
-            voteItems,
-            attendanceSheet,
-            voteCodesSheet,
-            appSubmittedAt: heldAtDate,
-            appReport: "محضر ميداني مرفوع عبر تطبيق الممثل: حضر 7 من أصل 8 مصوتين مسددين (النصاب المطلوب 6). تمت المصادقة بالأغلبية المطلقة.",
-            attachments: dossierAttachments,
-            extraFiles: [],
-            summary: `انعقدت الجمعية العامة ${type === "AGE" ? "الانتخابية" : type === "AGEx" ? "الاستثنائية" : "العادية"} لـ ${clubName} بحضور النصاب القانوني.`
-          };
-          S.results.push(pv);
-          if (isAccredited) {
-            S.archive.push({
-              id: `ARC-${id}`,
-              pvId: pv.id,
-              dossierId,
-              wilaya: w,
-              assocId: id,
-              assocName: clubName,
-              type,
-              fiscalYear: pv.fiscalYear,
-              heldAt: heldAtDate,
-              startTime: pv.startTime,
-              endTime: pv.endTime,
-              repName: pv.repName,
-              openingNote: pv.openingNote,
-              accreditedAt: "2026-12-01",
-              inspectionVisa: autoVisa,
-              visaDate: "2026-12-01",
-              presidentName: pv.presidentName,
-              presidentNin: pv.presidentNin,
-              subscriptionFee: pv.subscriptionFee,
-              place: pv.place,
-              presentCount: pv.presentCount,
-              totalVotingCount: pv.totalVotingCount,
-              execPresentCount: pv.execPresentCount,
-              generalPresentCount: pv.generalPresentCount,
-              quorumRequired: pv.quorumRequired,
-              votingMethod: pv.votingMethod,
-              agenda: pv.agenda,
-              voteItems: pv.voteItems,
-              attendanceSheet: pv.attendanceSheet,
-              voteCodesSheet: pv.voteCodesSheet,
-              summary: pv.summary,
-              cleanedAt: "2026-12-01"
-            });
-          }
-        }
-      }
-    });
-
-    S.candidates.push(
-      {
-        id: "CND-1", wilaya: "04", dossierId: "DOS-club-04-01", assocId: "club-04-01",
-        assocName: "النادي الرياضي الهاوي أم البواقي 01", name: "كريم بن علي",
-        nin: "19850401000123456", position: "رئيس الجمعية", status: "APPROVED",
-        decisionNote: "ملف كامل ومطابق للشروط", driveUrl: ""
-      },
-      {
-        id: "CND-2", wilaya: "04", dossierId: "DOS-club-04-02", assocId: "club-04-02",
-        assocName: "جمعية شباب أم البواقي 02", name: "سمير منصوري",
-        nin: "10004198200000004", position: "رئيس الجمعية", status: "REJECTED",
-        decisionNote: "نقص في شهادة السوابق العدلية عند الإيداع", driveUrl: ""
-      },
-      {
-        id: "CND-3", wilaya: "16", dossierId: "DOS-club-16-01", assocId: "club-16-01",
-        assocName: "النادي الرياضي الهاوي الجزائر 01", name: "رشيد بوزيد",
-        nin: "10016198100000003", position: "الأمين العام", status: "PENDING",
-        decisionNote: "", driveUrl: ""
-      }
-    );
-
-    S.appeals.push(
-      {
-        id: "APP-04-1", wilaya: "04", dossierId: "DOS-club-04-02", assocId: "club-04-02",
-        assocName: "جمعية شباب أم البواقي 02", appellant: "سمير منصوري",
-        nin: "10004198200000004", email: "samir.mansouri@associatech.dz",
-        appealType: "CANDIDACY", position: "رئيس الجمعية",
-        subject: "طعن في رفض الترشح لرئاسة الجمعية مع إرفاق الوثيقة المستكملة",
-        status: "PENDING", decisionNote: "", createdAt: today()
-      },
-      {
-        id: "APP-25-1", wilaya: "25", dossierId: "DOS-club-25-01", assocId: "club-25-01",
-        assocName: "النادي الرياضي الهاوي قسنطينة 01", appellant: "فريد بوعلام",
-        nin: "10025198100000002", email: "farid.25@associatech.dz",
-        appealType: "MEMBERSHIP", position: "عضو جمعية عامة",
-        subject: "اعتراض على عدم إدراج العضو في قائمة المنخرطين رغم تسديد الاشتراك",
-        status: "ACCEPTED", decisionNote: "تم التحقق من وصل التسديد وإدراج المعني في قائمة الجمعية العامة", createdAt: today()
-      }
-    );
-
-    S.associations.forEach((assoc, index) => {
-      if (index % 6 !== 0) return;
-      const dossier = S.dossiers.filter(d => d.assocId === assoc.id).slice(-1)[0];
-      const status = ["PENDING", "APPROVED", "REJECTED"][index % 3];
-      S.candidates.push({
-        id: `CND-DEMO-${assoc.wilaya}-${index + 1}`, wilaya: assoc.wilaya, dossierId: dossier?.id || "", assocId: assoc.id,
-        assocName: assoc.name, name: `مترشح تجريبي ${index + 1}`, nin: `198${assoc.wilaya}${String(index + 1).padStart(11, "0")}`,
-        position: index % 2 ? "الأمين العام" : "رئيس الجمعية", status, decisionNote: status === "PENDING" ? "" : "سجل تجريبي لاختبار الحالات", driveUrl: ""
-      });
-      if (index % 12 === 0) {
-        const appealStatus = ["PENDING", "ACCEPTED", "REJECTED"][Math.floor(index / 12) % 3];
-        S.appeals.push({
-          id: `APP-DEMO-${assoc.wilaya}-${index + 1}`, wilaya: assoc.wilaya, dossierId: dossier?.id || "", assocId: assoc.id,
-          assocName: assoc.name, appellant: `طاعن تجريبي ${index + 1}`, nin: `199${assoc.wilaya}${String(index + 1).padStart(11, "0")}`,
-          email: `appeal.${assoc.wilaya}.${index + 1}@sports.gov.dz`, appealType: "CANDIDACY", position: "رئيس الجمعية",
-          subject: "طعن تجريبي لاختبار دورة الترشيحات والطعون", status: appealStatus,
-          decisionNote: appealStatus === "PENDING" ? "" : "قرار تجريبي", createdAt: today()
-        });
-      }
-    });
-
-    S.representatives.push(
-      ...seedWilayas.map(([w, name], wi) => ({
-        id: `REP-${w}-1`, wilaya: w, fullName: `ممثل المديرية لولاية ${name}`,
-        nin: `199${w}${String(wi + 1).padStart(11, "0")}`, grade: wi % 2 ? "مفتش رئيسي" : "مفتش شباب ورياضة",
-        email: `rep.${w}@sports.gov.dz`, address: `مديرية الشباب والرياضة — ولاية ${name}`,
-        status: "APPROVED", accessCode: `REP-${w}-${String(wi + 1).padStart(2, "0")}`,
-        proposalReason: "", proposedAt: ""
-      }))
-    );
-
-    // ضمان وجود مفتشية مستقلة لكل ولاية
-    seedWilayas.forEach(([code, name]) => {
-      if (!S.entities.some(e => e.type === "INSPECTION" && e.wilaya === code)) {
-        addEntity("INSPECTION", code, `المفتشية لولاية ${name}`, `inspection.${code}@sports.gov.dz`, `INS-${code}`, `INS-${code}-5555`);
-      }
-    });
-
-    S.auditLogs.push(
-      { id: uid("AUD"), timestamp: "2026-12-01 10:15", wilaya: "04", actor: "مكتب الجمعيات - أم البواقي", action: "رفض ترشح", details: "سمير منصوري: نقص في شهادة السوابق العدلية", sensitive: true },
-      { id: uid("AUD"), timestamp: "2026-12-01 11:00", wilaya: "04", actor: "المفتشية لولاية أم البواقي", action: "اعتماد المفتشية بعد المراقبة", details: "النادي الرياضي الهاوي أم البواقي 01 — INS-04-2026-1", sensitive: false }
-    );
-
-    return S;
+  function build(modelId = "MODEL_1",mail) {
+    return buildDemoModel(Object.hasOwn(DEMO_MODELS,modelId)?modelId:"MODEL_1",mail);
   }
 
-  return { build, DEMO_MODELS, CASES };
+  // Restrict cosmetic migration to generated records. Signed minutes and archive remain immutable.
+  function cleanDemoNames(s){
+    const names=new Map();
+    for(const a of s.associations||[]){
+      const m=/^ASS-MODEL_\d+-(\d{2})-(\d{2})$/.exec(a.id);
+      if(!m||!a.modelCase)continue;
+      const short="ASS/"+m[1]+"/"+m[2];
+      if(a.name===short+" — "+CASES[a.modelCase]?.title)a.name=short;
+      if(a.name===short)names.set(a.id,short);
+    }
+    for(const rows of [s.accounts,s.dossiers,s.candidates,s.appeals,s.results]){
+      for(const row of rows||[]){
+        if(row.accredited || row.inspectionVisa)continue;
+        const short=names.get(row.assocId);
+        if(!short)continue;
+        const field=row.role==="CLUB"?"name":"assocName";
+        if(row[field]?.startsWith(short+" — "))row[field]=short;
+      }
+    }
+    const groups=new Map();
+    for(const c of s.candidates||[]){
+      if(c.source!=="MODEL"||!names.has(c.assocId))continue;
+      if(!groups.has(c.dossierId))groups.set(c.dossierId,[]);
+      groups.get(c.dossierId).push(c);
+    }
+    for(const rows of groups.values()){
+      const rank=c=>c.id.includes("-EXTRA-")?2:c.candidateGroup==="PRESIDENT"?0:1;
+      rows.sort((a,b)=>rank(a)-rank(b)||a.id.localeCompare(b.id,"en",{numeric:true}));
+      rows.forEach((c,i)=>{
+        if(/^مترشح\/\d{2}\/\d{2}\/(PRESIDENT|EXECUTIVE)\/\d+$|^مترشح إضافي\/\d+$/.test(c.name))
+          c.name=names.get(c.assocId).replace("ASS/","مترشح/")+"/"+pad(i+1);
+      });
+    }
+    return s;
+  }
+
+  // Refresh only exact legacy placeholders when restoring a snapshot.
+  // Never rewrite addresses in a live assignment, signed report or custom record.
+  function refreshDemoMail(s,mail){
+    const model=s.meta.demoModelId||s.meta.demoModel;
+    const update=(r,kind,w,n)=>{
+      const old=kind+"."+model.toLowerCase()+"."+w+"."+n+"@example.invalid";
+      if(r.email===old)r.email=demoEmail(kind,w,n,model,mail);
+    };
+    for(const r of s.representatives||[]){
+      if(r.id?.startsWith("REP-"+model+"-"))update(r,"rep",r.wilaya,Number(r.id.slice(-2)));
+    }
+    for(const a of s.associations||[]){
+      if(!a.modelCase || !a.id.startsWith("ASS-"+model+"-"))continue;
+      const w=a.wilaya,tail=a.id.slice(-2);
+      update(a,"association",w,tail);
+      const members=rows=>Object.values(rows||{}).forEach(m=>{
+        const prefix="MEM-"+a.id+"-";
+        if(!m.mailId?.startsWith(prefix))return;
+        const index=Number(m.mailId.slice(prefix.length));
+        if(m.email==="member."+model.toLowerCase()+"."+w+"."+tail+"-"+(index-1)+"@example.invalid")
+          m.email=demoEmail("member",w,tail+"-"+index,model,mail);
+      });
+      members(a.members);
+      for(const d of s.dossiers||[])if(d.assocId===a.id && d.source==="MODEL" && !d.repSession && d.status!=="HELD")members(d.members);
+      for(const c of s.candidates||[])if(c.assocId===a.id && c.source==="MODEL")
+        update(c,"candidate",w,tail+"-"+c.id.slice(("CND-"+a.id+"-").length));
+      for(const r of s.appeals||[])if(r.assocId===a.id && r.source==="MODEL")update(r,"appeal",w,tail);
+    }
+  }
+
+  const virtual=r=>r.source==="MODEL" || /^REP-MODEL_\d+-\d{2}-\d+$/.test(r.id);
+  const activeRep=r=>r && !virtual(r) && r.status==="APPROVED" && !r.deleted && r.active!==false;
+  function practiceReps(s){return s.representatives.filter(r=>activeRep(r)&&r.wilaya==="04"&&r.nin&&r.accessCode);}
+  function carryDemoAccounts(prev,next,cloud,mail){
+    if(mail)refreshDemoMail(next,mail);
+    const reps=new Map(), accounts=new Map(), routes={...prev.settings.demoOfficeRoutes};
+    const collect=doc=>{
+      for(const r of Object.values(doc.representatives||{})){
+        if(!r?.id || virtual(r))continue;
+        const old=reps.get(r.id);
+        if(old && (old.deleted || old.status==="DELETED"))continue;
+        const stamp=x=>x.mailUpdatedAt||x.updatedAt||x.approvedAt||"";
+        if(!old || r.deleted || r.status==="DELETED" || stamp(r)>=stamp(old))reps.set(r.id,r);
+      }
+      for(const a of Object.values(doc.accounts||{}))if(a?.role==="REP")accounts.set(a.entityId,a);
+      for(const e of Object.values(doc.entities||{})){
+        if(!e?.notificationUpdatedAt)continue;
+        const key=e.type+"_"+e.wilaya;
+        if(!routes[key]||routes[key].notificationUpdatedAt<e.notificationUpdatedAt)
+          routes[key]={notificationEmail:e.notificationEmail||"",notificationUpdatedAt:e.notificationUpdatedAt};
+      }
+    };
+    collect(prev);
+    for(const doc of Object.values(cloud))if(doc)collect(doc);
+    const keep=[...reps.values()].filter(activeRep);
+    next.representatives=next.representatives.filter(virtual);
+    next.accounts=next.accounts.filter(a=>a.role!=="REP" || next.representatives.some(r=>r.id===a.entityId));
+    for(const r of keep){
+      if(!r.accessCode || next.representatives.some(x=>x.accessCode===r.accessCode || (r.nin && x.nin===r.nin)))
+        throw Error("REP_CONFLICT");
+      next.representatives.push({...r});
+      const a=accounts.get(r.id);
+      if(a)next.accounts.push({...a,code:r.accessCode});
+    }
+    for(const d of next.dossiers){
+      if(d.repSession && !next.representatives.some(x=>x.id===d.repId))throw Error("REP_CONFLICT");
+    }
+    if(Object.keys(routes).length)next.settings.demoOfficeRoutes=routes;
+    for(const e of next.entities)Object.assign(e,routes[e.type+"_"+e.wilaya]||{});
+    const eligible=keep.filter(r=>r.wilaya==="04" && r.nin);
+    return eligible.length===1 ? eligible[0] : null;
+  }
+
+  return { build, DEMO_MODELS, CASES, expected, demoEmail, cleanDemoNames, practiceReps, carryDemoAccounts };
 })();

@@ -355,7 +355,7 @@ window.AT_FLOWS = (() => {
     {id:"expiryDate",privateInput:true,label:"انتهاء صلاحية البطاقة (اختياري)",type:"date"}
   ];
   // Protect the entire identity. The separate name key cannot open the card.
-  async function memberIdentity_(d,nin,name,values){
+  async function makeIdentityProof_(nin,name,values){
     const n=idNin_(nin), c=idText_(values.cardNumber).replace(/[\s-]/g,"").toUpperCase();
     const b=dateField_(values.birthDate),e=dateField_(values.expiryDate);
     const full=[values.cardNumber,values.birthDate,values.expiryDate].some(x=>x!=null && x!=="");
@@ -370,10 +370,16 @@ window.AT_FLOWS = (() => {
     const key=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt,iterations:210000},
       source,{name:"AES-GCM",length:256},false,["encrypt"]);
     const box=await seal_(key,JSON.stringify([n,c,b,e,name]),"ATDZ-BOX2|"+mode+"|"+ninTag);
+    return {nin:maskMemberNin(n),ninTag,identityBox:{v:2,mode,salt:b64(salt),...box}};
+  }
+  async function memberIdentity_(d,nin,name,values){
+    const proof=await makeIdentityProof_(nin,name,values);
+    if(!proof)return null;
+    const {ninTag}=proof;
     let labelBox;
     try{labelBox=await seal_(await labelKey_(d),name,"ATDZ-NAME2|"+d.assocId+"|"+ninTag);}
     catch{return {error:"LABEL_KEY"};}
-    return {nin:maskMemberNin(n),ninTag,identityBox:{v:2,mode,salt:b64(salt),...box},labelBox};
+    return {...proof,labelBox};
   }
   function maskMemberNin(value){
     const n=idNin_(value);
@@ -1840,7 +1846,7 @@ window.AT_FLOWS = (() => {
             }
           }
         } else {
-          const existingCand = window.state.candidates.find(c => c.assocId === p.assocId && c.nin === p.nin);
+          const existingCand = window.state.candidates.find(c => c.assocId === p.assocId && (p.ninTag?c.ninTag===p.ninTag:c.nin===p.nin));
           if (existingCand) {
             existingCand.status = "APPROVED";
             existingCand.decisionNote = `مقبول آلياً بقرار المدير: ${note}`;
@@ -1848,6 +1854,7 @@ window.AT_FLOWS = (() => {
             window.state.candidates.push({
               id: U.uid("CND"), wilaya: p.wilaya, dossierId: p.dossierId, assocId: p.assocId,
               assocName: p.assocName, name: p.appellant, nin: p.nin,
+              ...(p.ninTag?{ninTag:p.ninTag,mailId:p.mailId,email:p.email}:{}),
               position: p.position || "رئيس الجمعية", status: "APPROVED",
               decisionNote: `أُدرج آلياً بعد قبول الطعن: ${note}`, driveUrl: ""
             });
@@ -3105,6 +3112,58 @@ window.AT_FLOWS = (() => {
     });
   }
 
+  async function bindPracticeMember(next,rep) {
+    const roles={PRESIDENT_CHECK:0,MULTI:0,ELIGIBLE:1,BIO_RESIGN:1,UNPAID:4};
+    for(const d of next.dossiers){
+      if(d.wilaya!=="04" || d.source!=="MODEL" || d.repSession ||
+        ["ABSENT","AUTO","APPEAL","CONFLICT"].includes(d.modelCase) ||
+        !(d.status==="APPROVED" || d.modelCase?.startsWith("BIO_")))continue;
+      const member=d.members[roles[d.modelCase]??3];
+      const proof=await makeIdentityProof_(rep.nin,rep.fullName,{});
+      if(!proof || !member)throw Error("REP_CONFLICT");
+      Object.assign(member,proof,{name:rep.fullName});
+      d.practiceMemberId=member.mailId;
+      const club=next.associations.find(x=>x.id===d.assocId);
+      Object.assign(club.members.find(m=>m.mailId===member.mailId),member);
+      if(member.position==="رئيس الجمعية")club.presidentName=member.name;
+      if(["AGE","BIO_APPEAL"].includes(d.modelCase)){
+        const candidate=next.candidates.find(c=>c.dossierId===d.id && c.candidateGroup==="PRESIDENT");
+        Object.assign(candidate,{name:member.name,nin:proof.nin,ninTag:proof.ninTag,mailId:member.mailId,email:member.email});
+      }
+    }
+  }
+
+  async function prepareModelAccounts(prev,next,fresh,memberId,mail){
+    const fb=window.FB;
+    const snap=await fb.get(fb.ref(fb.db,window.AT_CONFIG.collections.governance));
+    if(!snap.exists())throw Error("MODEL_CHANGED");
+    const cloud=snap.val();
+    const remote=cloud.national_summary?.demoModelId;
+    if(remote && remote!==(prev.meta.demoModelId||prev.meta.demoModel))throw Error("MODEL_CHANGED");
+    const rep=window.AT_SEED.carryDemoAccounts(prev,next,cloud,mail);
+    if(!fresh)return false;
+    if(memberId){
+      if(!rep || memberId!==rep.id)throw Error("REP_CONFLICT");
+      await bindPracticeMember(next,rep);
+    }
+    if(!rep)return false;
+    const options=next.dossiers.filter(d=>d.wilaya===rep.wilaya && d.status==="APPROVED" && d.source==="MODEL" && !d.modelCase?.startsWith("BIO_") &&
+      !d.repSession && !next.appeals.some(a=>a.dossierId===d.id && a.status==="PENDING"));
+    for(const d of options){
+      // A fresh dossier ID keeps controls and device locks of older runs out of this session.
+      const old=d.id;
+      d.id=old+"-"+U.uid("RUN");
+      for(const row of [...next.candidates,...next.appeals])if(row.dossierId===old)row.dossierId=d.id;
+      d.repId=rep.id;
+      d.repName=rep.fullName;
+      d.submittedAt=U.algeriaDate();
+      d.time=new Intl.DateTimeFormat("en-GB",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:"Africa/Algiers"}).format(new Date());
+      S.ballotPlan(d,next.candidates,S.executiveVoteAllowed);
+      await prepareRepSession(d);
+    }
+    return options.length>0;
+  }
+
   async function installDemoModel(restore=false) {
     return runGuarded("installDemoModel", async () => {
       const actor=window.currentUser, prev=window.state, models=window.AT_SEED.DEMO_MODELS;
@@ -3112,6 +3171,13 @@ window.AT_FLOWS = (() => {
       const allowed=()=>actor && actor===window.currentUser && prev===window.state && P.hasPerm("settings.manage");
       if(!allowed() || !models[active])return window.UI.toast("تحقّق من النموذج وصلاحية إدارة الإعدادات.","err");
       const previous=restore===true && prev.meta.previousModel;
+      const practice=window.AT_SEED.practiceReps(prev);
+      const participant=actor.role==="ADMIN-ALL" && practice.length===1 ? practice[0] : null;
+      const mailKey="ATDZ_DEMO_MAIL_"+actor.username;
+      const mailFields={association:"الجمعيات",rep:"الممثلين الافتراضيين",member:"الأعضاء والمترشحين والطعون (يدعم +)"};
+      let savedMail={};
+      const showMail=!previous && actor.role==="ADMIN-ALL";
+      if(showMail)try{savedMail=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
       const v=await window.UI.formModal({
         title:previous?"استعادة النموذج السابق":"اختيار نموذج التجربة",
         desc:"يستبدل هذا الإجراء البيانات النشطة في Firebase للتطبيقين. تحفظ نسخة النموذج الحالي في هذا المتصفح مع إبقاء الإعدادات والصلاحيات.",
@@ -3119,12 +3185,16 @@ window.AT_FLOWS = (() => {
         fields:[
           ...(previous?[]:[
             {id:"model",label:"النموذج",type:"select",required:true,value:active,options:Object.entries(models).map(([id,m])=>[id,m.label])},
-            {id:"reset",type:"checkbox",checkLabel:"تصفير النموذج المختار فقط والبدء ببياناته الأولية",value:false}
+            {id:"reset",type:"checkbox",checkLabel:"تصفير النموذج المختار فقط والبدء ببياناته الأولية",value:false},
+            ...(showMail?Object.entries(mailFields).map(([key,label])=>({id:"demo_"+key,type:"email",label:"بريد تجربة "+label+" — اختياري، يُحفظ في هذا المتصفح وتظهر العناوين في سجلات التجربة",value:savedMail[key]||""})):[]),
+            ...(participant?[{id:"practice",type:"checkbox",checkLabel:"إدراج "+participant.fullName+" كعضو في حالات الاختبار داخل الجلسات التي يديرها وفي إجراءات الجمعية عند الإنشاء أو التصفير",value:true}]:[])
           ]),
           {id:"confirm",type:"checkbox",checkLabel:"أوافق على استبدال النموذج النشط في Firebase",value:false}
         ]
       });
       if(!v?.confirm || !allowed())return;
+      const mail=showMail?Object.fromEntries(Object.keys(mailFields).map(k=>[k,v["demo_"+k]||""])):null;
+      if(mail && Object.values(mail).some(x=>x && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(x)))return window.UI.toast("تحقّق من عناوين التجربة.","err");
       const id=previous||v.model;
       if(!models[id] || (!previous && id===active && !v.reset))return window.UI.toast("النموذج نشط بالفعل.","warn");
       if(!window.FB || window.AT_SYNC.isCloudLoading() || prev.sessionDirty?.count || window.AT_SYNC.getDataSyncQueue().length)
@@ -3132,7 +3202,7 @@ window.AT_FLOWS = (() => {
       try {
         const raw=previous?await modelSnapshot("previous"):v.reset?null:await modelSnapshot(id);
         if(previous && !raw)throw Error("NO_BACKUP");
-        const next=S.normalize(raw?JSON.parse(raw):window.AT_SEED.build(id));
+        const next=S.normalize(raw?JSON.parse(raw):window.AT_SEED.build(id,mail||{}));
         if((next.meta.demoModelId||next.meta.demoModel)!==id || next.meta.projectId!==window.AT_CONFIG.firebase.projectId)throw Error("WRONG_MODEL");
         const backup=S.serializeStateForLocal(prev);
         await modelSnapshot(active,backup);
@@ -3142,11 +3212,16 @@ window.AT_FLOWS = (() => {
         next.settings=P.getSettings(prev.settings);
         next.permissions=prev.permissions;
         next.meta={...next.meta,demoModel:id,demoModelId:id,demoModelLabel:models[id].label,previousModel:active,fallbackSeed:false};
+        await prepareModelAccounts(prev,next,!raw,v.practice?participant?.id:null,mail);
+        if(!allowed() || prev.sessionDirty?.count || backup!==S.serializeStateForLocal(prev))throw Error("MODEL_CHANGED");
         if(!await window.AT_SYNC.replaceDemoModel(next))
           return window.UI.toast("تعذّر تبديل النموذج. تحقّق من اتصال Firebase.","err");
-      } catch {
+      } catch (err) {
+        if(err.message==="REP_CONFLICT")return window.UI.toast("تعارض في سجل ممثل معتمد. لم يُستبدل النموذج.","err");
+        if(err.message==="MODEL_CHANGED")return window.UI.toast("راجع مزامنة النموذج النشط ثم أعد المحاولة.","warn");
         return window.UI.toast("تعذّر حفظ نسخة النموذج أو استرجاعها. تحقّق من مساحة المتصفح.","err");
       }
+      if(mail)try{localStorage.setItem(mailKey,JSON.stringify(mail));}catch{}
       window.UI.toast("تم تفعيل "+models[id].label+". اختر حسابك للدخول.","ok");
       await window.App.logout();
     });
