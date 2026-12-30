@@ -3578,50 +3578,73 @@ window.AT_FLOWS = (() => {
     return options.length>0;
   }
 
-  async function installDemoModel(empty=false) {
+  async function installDemoModel(empty=false,restore=false) {
     return runGuarded("installDemoModel", async () => {
       const actor=window.currentUser,prev=window.state,models=window.AT_SEED.DEMO_MODELS,D=window.AT_DEMO;
       const active=D.idOf(prev);
       const allowed=()=>actor===window.currentUser && prev===window.state && D.allowed();
       if(!allowed() || (!models[active] && !prev.meta.demoEmpty) || (empty && prev.meta.demoEmpty))return;
+      const previous=restore && prev.meta.previousModel;
+      if(restore && (!previous || !Object.hasOwn(models,previous)))return;
+      const practice=window.AT_SEED.practiceReps(prev);
+      const participant=practice.length===1 ? practice[0] : null;
       const mailKey="ATDZ_DEMO_MAIL_"+actor.username;
       const mailFields={association:"الجمعيات",rep:"الممثلين الافتراضيين",member:"الأعضاء والمترشحين والطعون (يدعم +)"};
-      let saved={};
-      try{saved=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
+      let savedMail={};
+      const showMail=!empty && !previous;
+      if(showMail)try{savedMail=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
       const v=await window.UI.formModal({
-        title:empty?"تصفير البيئة وتركها فارغة":"توليد نموذج جديد",
-        desc:"تُستبدل بيانات التجارب لكل الولايات بما فيها التكليفات والجلسات والمحاضر والإشعارات. تُحفظ نسخة استرجاع واحدة في هذا المتصفح قبل الاستبدال. تبقى الحسابات الإدارية والممثلون الحقيقيون المعتمدون والإعدادات والصلاحيات. أوقف المزامنة من الأجهزة الأخرى أولًا.",
-        ok:empty?"نسخ احتياطي وتصفير":"توليد من الصفر",
-        fields:[...(empty?[]:[
-          {id:"model",label:"النموذج",type:"select",required:true,value:active||"MODEL_1",options:Object.entries(models).map(([id,m])=>[id,m.option])},
-          ...Object.entries(mailFields).map(([k,label])=>({id:"demo_"+k,type:"email",label:"بريد تجربة "+label,value:saved[k]||""}))
-        ]),{id:"confirm",type:"checkbox",checkLabel:"أؤكد استبدال بيانات الاختبار النشطة في Firebase"}]
+        title:empty?"تصفير البيئة وتركها فارغة":previous?"استعادة النموذج السابق":"اختيار نموذج التجربة",
+        desc:empty?"تُحذف بيانات التجربة النشطة والنماذج المحفوظة في هذا المتصفح. تبقى نسخة استرجاع واحدة والحسابات والإعدادات والصلاحيات.":"يستبدل هذا الإجراء البيانات النشطة في Firebase للتطبيقين. تُحفظ نسخة النموذج الحالي في هذا المتصفح مع إبقاء الإعدادات والصلاحيات.",
+        ok:empty?"نسخ احتياطي وتصفير":previous?"استعادة":"تطبيق الاختيار",
+        fields:[
+          ...(showMail?[
+            {id:"model",label:"النموذج",type:"select",required:true,value:active||"MODEL_1",options:Object.entries(models).map(([id,m])=>[id,m.option])},
+            {id:"reset",type:"checkbox",checkLabel:"تصفير النموذج المختار فقط والبدء ببياناته الأولية",value:false},
+            ...Object.entries(mailFields).map(([key,label])=>({id:"demo_"+key,type:"email",label:"بريد تجربة "+label+" — اختياري، يُحفظ في هذا المتصفح وتظهر العناوين في سجلات التجربة",value:savedMail[key]||""})),
+            ...(participant?[{id:"practice",type:"checkbox",checkLabel:"إدراج "+participant.fullName+" كعضو في حالات الاختبار داخل الجلسات التي يديرها وفي إجراءات الجمعية عند الإنشاء أو التصفير",value:true}]:[])
+          ]:[]),
+          {id:"confirm",type:"checkbox",checkLabel:"أوافق على استبدال النموذج النشط في Firebase",value:false}
+        ]
       });
       if(!v?.confirm || !allowed())return;
-      const id=empty?"":v.model;
+      const id=empty?"":previous||v.model;
       if(!empty && !Object.hasOwn(models,id))return;
-      const mail=empty?null:Object.fromEntries(Object.keys(mailFields).map(k=>[k,v["demo_"+k]||""]));
+      if(!empty && !previous && id===active && !v.reset)return window.UI.toast("النموذج نشط بالفعل.","warn");
+      const mail=showMail?Object.fromEntries(Object.keys(mailFields).map(k=>[k,v["demo_"+k]||""])):null;
       if(mail && Object.values(mail).some(x=>x && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(x)))return window.UI.toast("تحقّق من عناوين التجربة.","err");
-      if(!window.FB || window.AT_SYNC.isCloudLoading() || prev.sessionDirty?.count)
-        return window.UI.toast("أكمل مزامنة التعديلات قبل المتابعة.","warn");
+      if(!window.FB || window.AT_SYNC.isCloudLoading() || prev.sessionDirty?.count || (!empty && window.AT_SYNC.getDataSyncQueue().length))
+        return window.UI.toast("أكمل مزامنة البيانات والملفات قبل تبديل النموذج.","warn");
       let committed=false;
       try{
         const local=S.serializeStateForLocal(prev);
         const data=await D.read();
         D.check(data,prev);
-        const practice=window.AT_SEED.practiceReps(prev);
-        const next=empty?D.blank(prev):S.normalize(window.AT_SEED.build(id,mail));
+        const raw=empty?null:previous?await modelSnapshot("previous"):v.reset?null:await modelSnapshot(id);
+        if(previous && !raw)throw Error("MODEL_STORAGE");
+        const snapshot=raw?JSON.parse(raw):null;
+        if(raw && (!snapshot?.meta || D.idOf(snapshot)!==id || snapshot.meta.projectId!==window.AT_CONFIG.firebase.projectId ||
+          !Array.isArray(snapshot.associations) || !snapshot.associations.length ||
+          snapshot.associations.some(a=>!a.id?.startsWith("ASS-"+id+"-"))))throw Error("MODEL_STORAGE");
+        const next=empty?D.blank(prev):S.normalize(snapshot||window.AT_SEED.build(id,mail));
+        if(!empty)next.meta.previousModel=active||"";
         next.settings=structuredClone(prev.settings);
         next.permissions=structuredClone(prev.permissions);
         next.meta={...next.meta,demoModel:id,demoModelId:id,demoEmpty:empty,
           demoModelLabel:empty?"لا يوجد نموذج نشط":models[id].label,fallbackSeed:false};
         if(next.meta.projectId!==window.AT_CONFIG.firebase.projectId)throw Error("MODEL_CHANGED");
-        await prepareModelAccounts(prev,next,!empty,practice.length===1?practice[0].id:null,mail);
+        await prepareModelAccounts(prev,next,!empty && !snapshot,v.practice?participant?.id:null,mail);
         D.preserve(prev,next,data.governance);
         // Unassigned files may be needed for verified identities or office administration.
-        next.files=Object.values(data.files||{}).filter(x=>!x.deleted && !x.assocId && x.file && !x.file.assocId).map(x=>x.file);
+        const retained=Object.values(data.files||{}).filter(x=>!x.deleted && !x.assocId && x.file && !x.file.assocId).map(x=>x.file);
+        next.files=[...retained,...next.files.filter(f=>f.assocId && !retained.some(r=>r.id===f.id))];
         let cleanup;
-        if(active){
+        // Switching keeps the outgoing model available. Only a full wipe retires bridge resources.
+        if(active && !empty){
+          await modelSnapshot(active,local);
+          if(await modelSnapshot(active)!==local)throw Error("MODEL_STORAGE");
+        }
+        if(active && empty){
           await D.saveBackup(data,local,modelSnapshot);
           if(M?.cleanupDemo){
             const rows=x=>Object.values(x||{}).filter(Boolean);
@@ -3644,8 +3667,14 @@ window.AT_FLOWS = (() => {
         committed=true;
         D.verify(await D.read(),next);
         if(cleanup && !(await M.cleanupDemo(cleanup)).ok)throw Error("CLEANUP");
+        if(!empty){
+          if(active)await modelSnapshot("previous",local);
+          if(mail)try{localStorage.setItem(mailKey,JSON.stringify(mail));}catch{}
+          window.UI.toast("تم تفعيل "+models[id].label+". اختر حسابك للدخول.","ok");
+          await window.App.logout();
+          return;
+        }
         await D.clearHistory(modelSnapshot);
-        if(mail)localStorage.setItem(mailKey,JSON.stringify(mail));
         window.App.render();
         window.UI.openModal("اكتملت المزامنة",(active?'<p>تأكد حفظ نسخة الاسترجاع المحلية قبل استبدال النموذج النشط.</p>':"")+'<p>'+
           U.esc(next.meta.demoModelLabel)+' · الولايات '+new Set(next.associations.map(a=>a.wilaya)).size+' · الجمعيات '+next.associations.length+' · التكليفات النشطة '+next.dossiers.filter(d=>d.repSession).length+
@@ -3655,7 +3684,7 @@ window.AT_FLOWS = (() => {
         const msg={CLEANUP:"تعذّر تأكيد صلاحية تنظيف بيانات التجربة في الجسر. لم يبدأ الاستبدال.",REP_CONFLICT:"تعارض في بيانات الممثل المعتمد.",NON_DEMO:"توجد سجلات لم يتأكد ارتباطها بنموذج تجريبي.",GOVERNANCE:"تعذّر التحقق من الحسابات والإعدادات.",
           MODEL_CHANGED:"تغيّرت بيانات المنصة. أعد المزامنة.",WRITE:"لم يتأكد تحديث Firebase.",CANDIDATES:"تعذّرت مطابقة المترشحين.",MODEL_STORAGE:"تعذّر حفظ نسخة الاسترجاع في المتصفح."};
         window.UI.openModal("مراجعة العملية",committed&&e.message==="CLEANUP"?"تم الاستبدال، ولم يكتمل تنظيف بيانات الجسر أو الملفات. احتفظ بنسخة الاسترجاع.":committed?"تم الاستبدال، وتعذّر إتمام التحقق اللاحق. احتفظ بنسخة الاسترجاع.":msg[e.message]||"تعذّر التحقق من بيانات المنصة والنسخة الاحتياطية. توقفت العملية.");
-      }finally{if(committed)window.AT_SYNC.attachRealtimeListeners?.();}
+      }finally{if(committed && actor===window.currentUser)window.AT_SYNC.attachRealtimeListeners?.();}
     });
   }
 
@@ -3738,6 +3767,6 @@ window.AT_FLOWS = (() => {
     registerRepresentative, approveRepresentativeRequest, rejectRepresentativeRequest,
     viewAssocAdminFile, registerEntity, toggleEntity, regenEntity, regenRepresentative, deleteRepresentative,
     sendNotice, refreshNoticeRecipients, toggleNoticeRecipient, selectAllNoticeRecipients, toggleNoticeAssociation, selectAllNoticeAssociations, changeNoticeCategory, changeNoticeAssociation, changeNoticeDelivery, submitNotice,
-    installDemoModel
+    installDemoModel, restorePreviousModel:()=>installDemoModel(false,true)
   };
 })();
