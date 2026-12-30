@@ -3069,7 +3069,7 @@ function clubMobile_(p){
   }
   if(op==="confirmRegistration"){
     if(!repList_(a.members).length)repFail_("EMPTY_REGISTER");
-    a.initialRegistrationConfirmed=true;a.initialRegistrationConfirmedAt ||= now;
+    a.initialRegistrationConfirmed=true;if(!a.initialRegistrationConfirmedAt)a.initialRegistrationConfirmedAt=now;
   }else if(op==="submitInstallation"){
     if(!b || !["INSTALLATION","DOCUMENTS"].includes(b.stage)||!b.mandateId||b.mandateId!==p.mandateId||
        b.reportId!==p.reportId||!repIdOk_(p.minutesId))repFail_("MANDATE_INVALID");
