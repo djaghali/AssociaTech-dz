@@ -4,7 +4,7 @@ const read=p=>fs.readFileSync(p,"utf8");
 const w={crypto:crypto.webcrypto,addEventListener(){},App:{role:()=>"ADMIN-ALL",isNat:()=>true}};
 const ctx=vm.createContext({window:w,TextEncoder,btoa,atob,document:{getElementById(){return null}},console,crypto:w.crypto,localStorage:{getItem(){return null},setItem(){}},setTimeout,clearTimeout});
 for(const p of ["config","permissions","seed","state","firebase-sync","workflows"])
-  vm.runInContext(read("js/"+p+".js").replace("    replaceDemoModel,","    mergeFieldReports,replaceDemoModel,").replace("return {\n    createAssoc","return {\n    prepareModelAccounts,memberIdentity_,createAssoc"),ctx);
+  vm.runInContext(read("js/"+p+".js").replace("    replaceDemoModel,","    mergeFieldReports,replaceDemoModel,").replace("return {\n    createAssoc","return {\n    prepareRepSession,prepareModelAccounts,memberIdentity_,createAssoc"),ctx);
 const seed=w.AT_SEED, S=w.AT_STATE, rep={id:"SAMPLE",wilaya:"04",fullName:"Sample Member",nin:"000000000000000001",status:"APPROVED",accessCode:"TEST"};
 w.currentUser={role:"ADMIN-ALL",username:"admin",wilaya:"00",code:"TEST"};
 const prev=w.state=S.normalize(seed.build("MODEL_3"));
@@ -42,6 +42,9 @@ ctx.fetch=async(_,req)=>{
   const s=S.normalize(seed.build("MODEL_16"));s.meta.demoModelId="MODEL_16";
   await w.AT_FLOWS.prepareModelAccounts(prev,s,true,rep.id);
   const d=s.dossiers.find(x=>x.modelCase==="ROUNDTRIP");
+  assert.ok(!d.repSession && !d.time && !d.submittedAt);
+  Object.assign(d,{submittedAt:new Date(Date.now()+3600000).toISOString().slice(0,10),time:new Date(Date.now()+3600000).toISOString().slice(11,16),appointmentConfirmed:true});
+  await w.AT_FLOWS.prepareRepSession(d);
   const fullName="عضو تجريبي Test", nin="000000000000000002";
   const proof=await w.AT_FLOWS.memberIdentity_(d,nin,fullName,{birthDate:"2001-01-01",cardNumber:"ABC1234"});
   assert.equal(proof.identityBox.mode,"FULL");
@@ -138,6 +141,8 @@ ctx.fetch=async(_,req)=>{
   assert.equal(mobile("emergencySession",{...pause,repCode:"wrong"}).error,"REP_ACCOUNT_INVALID");
   assert.equal(mobile("emergencySession",{...pause,reason:" "}).error,"REP_REASON_REQUIRED");
   assert.equal(mobile("emergencySession",pause).phase,"PAUSED");
+  assert.equal(live().emergencyReason,pause.reason);
+  assert.equal(live().emergencySnapshot.notes,"test-only");
   assert.equal(mobile("syncCheckpoint",{...cp,revision:2}).error,"REP_SESSION_PAUSED");
   assert.equal(mobile("confirmSessionEnd",{repCode:"TEST"}).error,"REP_SESSION_PAUSED");
   const move={...modern,deviceId:"DEVICE2",operation:"transferSession",requestId:"handover",revision:2,epoch:0,confirmTransfer:true};

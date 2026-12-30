@@ -58,7 +58,7 @@ async function tests(){
     w.currentUser=actor;await issue();
   }
   w.currentUser=bureau;
-  st.appeals=[{status:"PENDING",assocId:a.id}];await issue();st.appeals=[];
+  st.appeals=[{status:"PENDING",assocId:a.id,dossierId:d.id,appealType:"CANDIDACY"}];await issue();st.appeals=[];
   response.verified=false;await issue();response.verified=true;
   assert.equal(a.accessCode,prior);assert.equal(saves,0);
   await issue();

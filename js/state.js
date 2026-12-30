@@ -150,8 +150,9 @@ function quorumSentence(r) {
 }
 function eligibleGuest(m,d) {
   if (m.category!=="NON_VOTING") return true;
-  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^عضو\//.test(m.name)) return true;
-  return !!(m.name && m.nin && m.nin!=="—" && m.position && m.position!=="عضو جمعية عامة" &&
+  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^(عضو|ممثل الأنصار)\//.test(m.name)) return true;
+  if(m.guestOnly && m.identityBox && m.labelBox && m.ninTag && !d.guestProofRequired)return true;
+  return !!(m.name && ((m.nin && m.nin!=="—") || (m.identityBox && m.labelBox && m.ninTag)) && m.position && m.position!=="عضو جمعية عامة" &&
     m.position!=="حاضر دون تصويت" && m.proofFileId &&
     Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
 }
@@ -634,6 +635,9 @@ window.AT_STATE = (() => {
     const phase=record.documentKind==="NOT_HELD"?"NOT_HELD":record.phase;
     return {...record,phase,label:fieldLabels[phase],review:["NOT_HELD","EMERGENCY"].includes(phase)};
   }
+  function activeAppointment(d,state=window.state){
+    return d.status==="APPROVED" && !!d.submittedAt && !!d.time && !d.deleted && !fieldRecord(d,state)?.review;
+  }
   function fieldLock(aid,state=window.state){
     for(const d of state.dossiers||[]){
       if(d.assocId!==aid || d.deleted)continue;
@@ -784,9 +788,7 @@ window.AT_STATE = (() => {
       ? window.state.dossiers.find(x => x.id === dossierId)
       : window.state.dossiers.filter(x => x.assocId === assocId).slice(-1)[0];
     if (!d || d.type !== "AGE") return false;
-    return window.state.appeals.some(a =>
-      a.status === "PENDING" && (a.dossierId === d.id || (!a.dossierId && a.assocId === d.assocId) || a.assocId === assocId)
-    );
+    return window.state.appeals.some(a=>a.status==="PENDING"&&a.appealType==="CANDIDACY"&&a.assocId===assocId&&a.dossierId===d.id);
   }
 
   /* كشف تعدد العهدات عبر رقم التعريف الوطني (NIN) */
@@ -1128,7 +1130,7 @@ window.AT_STATE = (() => {
     getSyncQueue,
     markSessionDirty,
     saveState,
-    registrationClosed, clubRestricted, canManageRegister, canStrike, memberExit,
+    activeAppointment, registrationClosed, clubRestricted, canManageRegister, canStrike, memberExit,
     fieldRecord, fieldLock, calculateQuorum, registeredMembers, splitRoster, isGuest, meetingReport, canAmendMeeting, draftRoster,
     agendaPolicyKey, executiveVoteAllowed, eligibleAgendaVoters, candidateGroup, auditorNames, ballotPlan, evaluateBallot,
     normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,

@@ -3,7 +3,7 @@ const w={crypto:require("node:crypto").webcrypto,addEventListener(){},App:{role:
 const ctx=vm.createContext({window:w,structuredClone,TextDecoder,TextEncoder,btoa,atob,document:{getElementById(){return null}},console,crypto:require("node:crypto").webcrypto,localStorage:{getItem(){return null},setItem(){}},setTimeout,clearTimeout});
 const load=p=>fs.readFileSync("js/"+p+".js","utf8");
 for(const p of ["config","permissions","seed","state","demo","firebase-sync"]) vm.runInContext(load(p).replace("    replaceDemoModel,","    mergeGovDocs,mergeFieldReports,replaceDemoModel,"),ctx);
-vm.runInContext(load("workflows").replace("return {\n    createAssoc","return {\n    prepareModelAccounts,createAssoc"),ctx);
+vm.runInContext(load("workflows").replace("return {\n    createAssoc","return {\n    prepareRepSession,prepareModelAccounts,createAssoc"),ctx);
 const seed=w.AT_SEED, S=w.AT_STATE;
 const bridge=vm.createContext({console,PropertiesService:{getScriptProperties:()=>({getProperty:()=>null})}});
 vm.runInContext(fs.readFileSync("apps-script/Code.gs","utf8"),bridge);
@@ -90,7 +90,7 @@ async function test(){
   assert.equal(writes,1,modal);assert.ok(w.state.meta.demoEmpty);assert.equal(table.size,1);
   await w.AT_FLOWS.installDemoModel(false);
   assert.equal(writes,2,modal);assert.equal(w.state.meta.demoModelId,"MODEL_16");
-  assert.equal(w.state.dossiers.filter(d=>d.repSession).length,10);
+  assert.equal(w.state.dossiers.filter(d=>d.repSession).length,0);
   await w.AT_FLOWS.installDemoModel(false);
   assert.equal(writes,3,modal);assert.equal(table.size,1);
   console.log("PASS verified backup, corrupt backup refused, admin scope, empty reload, all 18 clean builds and election links");

@@ -159,8 +159,8 @@ window.AT_ADMIN_PAGES = (() => {
     const cases=model.cases.filter(c=>!rows.length || rows.some(a=>a.modelCase===c));
     const caseLabel=c=>{
       const club=rows.find(a=>a.modelCase===c);
-      const d=club && window.state.dossiers.find(d=>d.assocId===club.id && (d.repSession || d.practiceMemberId));
-      return [club?.name||"غير منشأة في هذه النسخة",window.AT_SEED.CASES[c].title,window.AT_SEED.expected[c],d?.repSession?"تكليف مهيأ • "+d.repName:"",d?.practiceMemberId?d.members.find(m=>m.mailId===d.practiceMemberId)?.name:""].filter(Boolean).join(" • ");
+      const d=club && window.state.dossiers.find(d=>d.assocId===club.id && (d.repId || d.practiceMemberId));
+      return [club?.name||"غير منشأة في هذه النسخة",window.AT_SEED.CASES[c].title,window.AT_SEED.expected[c],d?.repSession?"تكليف مهيأ • "+d.repName:d?.repId&&!d.submittedAt?"في انتظار تحديد الموعد • "+d.repName:"",d?.practiceMemberId?d.members.find(m=>m.mailId===d.practiceMemberId)?.name:""].filter(Boolean).join(" • ");
     };
     const v=await window.UI.formModal({title:"سجل نتائج التجربة — "+model.label,wide:true,ok:"حفظ التقرير محليًا",desc:"لا يتم إعلان النجاح تلقائيًا. سجّل النتيجة بعد تنفيذ الحالة والتحقق منها فعليًا. لا يُرفع هذا التقرير إلى Firebase.",
       alertHtml:`<div class="alert alert-info">لقطة حية لطابور العمليات: ${queue.length} عملية بيانات/ملف، ${notices.length} إشعار بريد غير مرسل. حالة الاتصال: ${U.esc(U.$("cloudStatus")?.textContent||"غير معروفة")}</div>`,

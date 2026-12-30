@@ -2,7 +2,7 @@
 window.AT_MAIL = (() => {
   const U = window.AT_UTILS;
 
-  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG?.centralEmail || "";
   const DEFAULT_TEST_ROUTING = {enabled:false};
 
   function settings() {
@@ -211,6 +211,12 @@ window.AT_MAIL = (() => {
   }
 
   async function postNotice(payload, noticeId, interactive = false) {
+    if(payload.meetingId){
+      const d=window.state.dossiers.find(x=>x.id===payload.meetingId);
+      if(!d || !window.AT_STATE.activeAppointment(d) || window.AT_STATE.fieldLock(d.assocId) ||
+        payload.schedule!==d.submittedAt+" "+d.time || (payload.stage==="initial"&&d.appointmentConfirmed))
+        return {ok:false,error:"MEETING_EXPIRED"};
+    }
     if (!window.currentUser || isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
     const sender=window.currentUser;
     if(bridgeConnected() && bridgeCanMail===false)return {ok:false,error:"mail: هذه الجلسة للملفات فقط"};
@@ -287,9 +293,10 @@ window.AT_MAIL = (() => {
       mode: options.mode,
       reportId: options.reportId, correctionId: options.correctionId, owner: options.owner
     };
+    if(options.meetingId)Object.assign(payload,{meetingId:options.meetingId,stage:options.stage,schedule:options.schedule});
     const noticeId = U.uid("MAIL-NOTICE");
     return postNotice(payload, noticeId, true).then(async res => {
-      if (!res.ok && !["CODE_SUPERSEDED","SESSION_CHANGED"].includes(res.error)) {
+      if (!res.ok && !["CODE_SUPERSEDED","SESSION_CHANGED","MEETING_EXPIRED"].includes(res.error)) {
         window.AT_STATE?.enqueueSyncOp?.({
           id: noticeId,
           kind: "EMAIL_NOTICE",
@@ -860,7 +867,11 @@ window.AT_MAIL = (() => {
           dirtyClubs.add(as.id);
           addedCands++;
         } else if (parsed.tagType === "APPEAL" && as && !window.state.appeals.some(ap => ap.emailMsgKey === msgKey)) {
+          const matched=window.state.candidates.filter(x=>x.assocId===as.id && x.dossierId===targetDossier?.id &&
+            x.status==="REJECTED" && parsed.nin && x.nin===parsed.nin);
+          if(targetDossier?.type!=="AGE" || matched.length!==1 || window.state.appeals.some(x=>x.candidateId===matched[0].id))return;
           window.state.appeals.push({
+            candidateId:matched[0].id,
             id: U.uid("APP"),
             wilaya: w,
             dossierId: targetDossier?.id || "",
@@ -912,6 +923,11 @@ window.AT_MAIL = (() => {
   }
 
   return {
+    cleanupDemo:async scope=>{
+      const actor=window.currentUser;
+      if(actor?.role!=="ADMIN-ALL"||!await ensureBridge()||actor!==window.currentUser)return {ok:false};
+      return bridgeRequest({...scope,action:"cleanupDemo",code:actor.code});
+    },
     effectiveMail,
     connectBridge,
     restoreBridge: ensureBridge, discardOldCodes,

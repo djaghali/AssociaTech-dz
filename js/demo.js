@@ -16,6 +16,10 @@ window.AT_DEMO=(()=>{
       if(d.status!=="PENDING")a.initialRegistrationConfirmed=true;
       for(const m of d.members)if(m.guestOnly)m.name="ممثل الأنصار/"+a.name.slice(4);
       if(d.type!=="AGE")continue;
+      for(const appeal of next.appeals.filter(x=>x.dossierId===d.id&&x.source==="MODEL")){
+        const candidate=next.candidates.find(x=>x.dossierId===d.id&&x.status==="REJECTED");
+        if(candidate)Object.assign(appeal,{candidateId:candidate.id,appellant:candidate.name,position:candidate.position});
+      }
       const pool=a.members.filter(m=>m.paid && m.mailId!==d.practiceMemberId);
       const reserved=next.candidates.filter(c=>c.dossierId===d.id && c.mailId).map(c=>c.mailId);
       const usable=pool.filter(m=>!reserved.includes(m.mailId));

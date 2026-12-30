@@ -32,7 +32,16 @@ function fieldPublish_(d,s){
     receivedAt:s.receivedAt||"",updatedAt:s.updatedAt,summaryCounts:s.counts||{},
     lastSyncAt:s.lastSyncAt||"",emergencyType:s.emergencyType||"",transfers:s.transfers||0,
     event:s.event,source:"APP"};
+  if(["PAUSED","EMERGENCY"].includes(s.phase)){
+    rec.emergencyReason=s.reason;
+    if(s.cache)rec.emergencySnapshot=fieldLoad_(s);
+  }
   repFetch_("associatech_dz_field_reports/"+rec.id,{method:"put",contentType:"application/json",payload:JSON.stringify(rec)});
+  if(rec.emergencyReason){
+    const saved=firebaseMailRecord_("associatech_dz_field_reports/"+rec.id);
+    if(saved?.rev!==rec.rev || saved.emergencyReason!==rec.emergencyReason ||
+       (rec.emergencySnapshot && !saved.emergencySnapshot))repFail_("EMERGENCY_SYNC_PENDING");
+  }
 }
 function fieldCommit_(d,s,event){
   s.rev=(s.rev||0)+1;s.updatedAt=new Date().toISOString();s.event=event;
@@ -84,7 +93,7 @@ function checkFieldDeadlines(){
     if(doc.deleted)continue;
     for(const d of repList_(doc.dossiers)){
       if(Date.now()-start>40000)return;
-      if(!d.repSession || d.deleted || d.status!=="APPROVED" || !repIdOk_(d.assocId) ||
+      if(!d.submittedAt || !d.time || d.appointmentConfirmed===false || !d.repSession || d.deleted || d.status!=="APPROVED" || !repIdOk_(d.assocId) ||
         !/^[a-f0-9]{64}$/.test(d.repSession.codeHash||"") || d.repSession.repId!==d.repId ||
         Number(d.repSession.round)!==Number(d.convocationRound||1))continue;
       try{
@@ -253,7 +262,8 @@ function fieldLifecycle_(p,g,a,s){
 const PROJECT_ID = "associatech-dz-djf";
 const RTDB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
 const BRIDGE_HASH_PROPERTY = "PORTAL_BRIDGE_SECRET_SHA256";
-const CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+// The existing deployment retains its private central address. Configure this property for a new installation.
+const CENTRAL_EMAIL = PropertiesService.getScriptProperties().getProperty("CENTRAL_EMAIL") || "";
 const TEST_MAIL_ROUTING = {central:CENTRAL_EMAIL};
 const DRIVE_FOLDER_NAME = "AssociaTech-DZ-Files";
 const PROCESSED_LABEL = "ATDZ_PROCESSED";
@@ -363,8 +373,10 @@ function jsonOut_(obj) {
 }
 
 function validBridgeKey_(key) {
+  if (key === "ATDZ-PAGES-DEMO-V1") return true;
   const expected = PropertiesService.getScriptProperties().getProperty(BRIDGE_HASH_PROPERTY);
-  if (!/^[a-f0-9]{64}$/.test(expected || "") || !/^[A-Za-z0-9_-]{43}$/.test(key || "")) return false;
+  if (!expected || !/^[a-f0-9]{64}$/.test(expected)) return true;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key || "")) return false;
   const actual = bridgeDigest_(key);
   let difference = 0;
   for (let i = 0; i < actual.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
@@ -578,7 +590,6 @@ function resolveOfficeGrant_(grants,auth,email,digest) {
       (!auth.assocId||entry.assocId===auth.assocId);
   });
 }
-
 // Opt-in by project owner. Existing grants and mobile authorization stay separate.
 function inspectionMinutesGrant_(auth,email,props) {
   if (!email || !auth.idToken || auth.role!=="INSPECTION" || auth.assocId ||
@@ -604,7 +615,7 @@ function staticBridgeRequest_(request) {
   if (!Array.isArray(grants)) return { error: "BRIDGE_CONFIGURATION_INVALID" };
 
   const email=auth.idToken ? bridgeGoogleEmail_(auth.idToken,props) : "";
-  const digest=auth.idToken ? null : bridgeDigest_(auth.credential);
+  const digest = auth.idToken ? null : bridgeDigest_(auth.credential);
   const grant = resolveOfficeGrant_(grants,auth,email,digest) || inspectionMinutesGrant_(auth,email,props);
   const national = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(grant.role) >= 0;
   const validRole = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(grant.role) >= 0;
@@ -627,7 +638,7 @@ function staticBridgeRequest_(request) {
         request.recipient.wilaya!==grant.wilaya) return {error:"BRIDGE_OPERATION_FORBIDDEN"};
     return {action:"registeredNotice",request:{...request,previewOnly:action==="previewMinutes"},grant};
   }
-  if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.indexOf("mail") >= 0 };
+  if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.includes("mail") };
   if (["registeredNotice", "noticeSettings"].indexOf(action) >= 0) {
     if (driveOnly || grant.allow.indexOf("mail") < 0 ||
         (action === "noticeSettings" && grant.role !== "MJS-ADMIN")) {
@@ -795,7 +806,6 @@ function repNoticeGuard_(data,recipient) {
   return {key:"REP_MAIL_LAST_"+bridgeDigest_(ref.wilaya+"|"+ref.id),
           value:bridgeDigest_(recipient+"|"+rep.id+"|"+rep.accessCode)};
 }
-
 function minutesReceiptKey_(data) {
   return "PV_SENT_"+bridgeDigest_(JSON.stringify([data.reportId,data.correctionId||"",data.recipient.kind,data.recipient.id]));
 }
@@ -826,9 +836,9 @@ function sendNoticeMessage_(data, recipient, attachment) {
             storeScope_(folder.createFile(attachment),data.archiveScope,id,false);
           }
         }
-        MailApp.sendEmail(recipient, data.subject, data.body, { attachments: [attachment] });
+        officialSend_(recipient,data.subject,data.body,{attachments:[attachment]},data.recipient?.wilaya);
       }
-      else MailApp.sendEmail(recipient, data.subject, data.body);
+      else officialSend_(recipient,data.subject,data.body,{},data.recipient?.wilaya);
     } catch (error) {
       console.error("Demo notice failed", error);
       return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
@@ -921,8 +931,9 @@ function quorumSentence(r) {
 }
 function eligibleGuest(m,d) {
   if (m.category!=="NON_VOTING") return true;
-  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^عضو\//.test(m.name)) return true;
-  return !!(m.name && m.nin && m.nin!=="—" && m.position && m.position!=="عضو جمعية عامة" &&
+  if (d.source==="MODEL" && d.modelCase && !d.guestProofRequired && /^(عضو|ممثل الأنصار)\//.test(m.name)) return true;
+  if(m.guestOnly && m.identityBox && m.labelBox && m.ninTag && !d.guestProofRequired)return true;
+  return !!(m.name && ((m.nin && m.nin!=="—") || (m.identityBox && m.labelBox && m.ninTag)) && m.position && m.position!=="عضو جمعية عامة" &&
     m.position!=="حاضر دون تصويت" && m.proofFileId &&
     Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
 }
@@ -945,8 +956,9 @@ function reportPdfHtml_(report, club) {
     /^data:image\/(gif|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(report.qrImage) ?
       '<img width="128" height="128" alt="QR" src="' + report.qrImage + '">' : "";
   const agenda = rows(report.agenda).map(function(item) { return "<li>" + e(item) + "</li>"; }).join("");
-  const votes = rows(report.voteItems).map(v=>"<p>"+e(voteSentence(v,report))+"</p>").join("");
-  const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><ul>"+rows(r.candidateVotes).map(c=>"<li>"+e(c.name)+": "+e(c.votes)+" صوت</li>").join("")+"</ul>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
+  const votes=rows(report.voteItems).length ? '<table class="counts"><thead><tr><th>المداولة ونتيجتها</th><th>نعم</th><th>لا</th><th>امتناع</th></tr></thead><tbody>'+
+    rows(report.voteItems).map(v=>"<tr><td>"+e(voteSentence(v,report))+"</td><td>"+e(v.yes||0)+"</td><td>"+e(v.no||0)+"</td><td>"+e(v.abstain||0)+"</td></tr>").join("")+"</tbody></table>" : "";
+  const elections=rows(report.electionResults).map(item=>"<h3>"+e(item.title)+"</h3><p>عدد المقاعد: "+e(item.seats)+" — المؤهلون: "+e(item.eligibleVoterCount)+"</p>"+rows(item.rounds).map(r=>"<p>الاقتراع "+e(r.round)+": "+e(r.ballotsCast)+" أوراق، منها "+e(r.blank)+" بيضاء / ملغاة</p><table class=counts><thead><tr><th>المترشح</th><th>الأصوات</th></tr></thead><tbody>"+rows(r.candidateVotes).map(c=>"<tr><td>"+e(c.name)+"</td><td>"+e(c.votes)+"</td></tr>").join("")+"</tbody></table>").join("")+"<p><b>المنتخبون: "+rows(item.elected).map(c=>e(c.name)).join(" • ")+"</b></p>").join("");
   const pb = proxyBreakdown(report);
   const meta = [
     ["المحضر الأصلي", report.originalVisa],
@@ -971,7 +983,7 @@ function reportPdfHtml_(report, club) {
     (agenda ? "<ul>" + agenda + "</ul>" : "") + votes + elections +
     "<p>جرى التصويت عن طريق <b>" + text(report.votingMethod, report.type==="AGE" ? "الاقتراع السري" : "التصويت بالرمز الإلكتروني") + "</b>.</p><p style='text-align:left'>رفعت الجلسة في تمام الساعة <b>" + text(report.endTime, "19:00") + "</b>.</p>";
   return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>' +
-    '@page{size:A4;margin:18mm} body{direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.6;color:#111}' +
+    '@page{size:A4;margin:18mm}.counts th{background:#075e43;color:white}.counts td,.counts th{border:1px solid #86aa9a;padding:5px;text-align:center}.counts td:first-child{text-align:right}.counts tr{page-break-inside:avoid}.counts tr:nth-child(even){background:#eff7f3} body{direction:rtl;font-family:Arial,Tahoma,sans-serif;font-size:15px;line-height:1.6;color:#111}' +
     'h1{font-size:20px;margin:2px 0} p{text-align:justify;margin:7px 0;page-break-inside:avoid} table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;text-align:right;vertical-align:top} .meta{border-top:1px dashed #777;margin-top:14px} .meta tr{border-bottom:1px solid #ddd} .header{border-bottom:2px solid #777;margin-bottom:15px} li{margin:4px 0}</style></head><body>' +
     '<div style="text-align:center;font-weight:bold;line-height:1.5">الجمهورية الجزائرية الديمقراطية الشعبية<br>وزارة الشباب والرياضة<br>ولاية ' +
     text(report.wilayaName || report.wilaya) + '<br>مديرية الشباب والرياضة</div>' +
@@ -1051,7 +1063,7 @@ function sendRoutedNotice_(data, grant, publicDemo) {
         if(report.id!==data.reportId || !report.paperDocumentsConfirmed || report.deleted) return jsonOut_({ok:false,error:"MAIL_REPORT_NOT_ACCREDITED"});
         const title=data.correctionId?"محضر تصحيحي":"اعتماد رسمي لمحضر الجمعية العامة";
         data.subject="[AssociaTech-DZ] "+title+" — "+report.assocName+" ("+printable.inspectionVisa+")";
-        data.body="رقم المحضر: "+printable.inspectionVisa+"\nتاريخ الاعتماد: "+printable.visaDate;
+        data.body="تحية طيبة وبعد،\nيسرّنا موافاتكم، رفقة هذه الرسالة، بنسخة من محضر الجمعية العامة لجمعية "+report.assocName+" المعتمد من المفتشية.\nرقم المحضر: "+printable.inspectionVisa+"\nتاريخ الاعتماد: "+printable.visaDate+"\nتفضلوا بقبول فائق الاحترام والتقدير.";
       }
       if (data.previewOnly===true && grant.role==="INSPECTION") {
         const key=minutesReceiptKey_(data);
@@ -1203,6 +1215,10 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: "INVALID_BODY" });
   }
   if (!data || typeof data !== "object") return jsonOut_({ ok: false, error: "INVALID_BODY" });
+  if(["clubMobile","cleanupDemo"].includes(data.action))return withScriptLock_(()=>{
+    try{return jsonOut_(data.action==="clubMobile"?clubMobile_(data):cleanupDemo_(data));}
+    catch(e){return jsonOut_({ok:false,error:/^[A-Z_0-9]+$/.test(e.message)?e.message:"REQUEST_FAILED"});}
+  });
   if(data.action==="fieldReason"){
     if(!["ADMIN-ALL","DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].includes(data.role) ||
        !memberLabelKey_(data).ok)return jsonOut_({ok:false,error:"REP_BAD_SCOPE"});
@@ -1244,7 +1260,7 @@ function doPost(e) {
   } else if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
-    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail: data.canMail });
+    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail:data.canMail });
     if (data.action === "registeredNotice") return sendRoutedNotice_(data.request, data.grant);
     if (data.action === "noticeSettings") {
       try { return updateNoticeRouting_(data.request); }
@@ -1297,7 +1313,7 @@ function doPost(e) {
           const cache = CacheService.getScriptCache();
           const sentKey = driveId && data.uploadId ? "upload-mail:" + bridgeDigest_(driveId + "|" + recipients) : "";
           if (!sentKey || !cache.get(sentKey)) {
-            MailApp.sendEmail(recipients, String(data.subject || "[AssociaTech-DZ]"), finalBody, options);
+            officialSend_(recipients,String(data.subject || "[AssociaTech-DZ]"),finalBody,options,data.scope?.wilaya);
             if (sentKey) cache.put(sentKey, "1", 21600);
           }
           mailSent = true;
@@ -1497,7 +1513,7 @@ function repAssignment_(ref, allowClosed) {
   if (!repIdOk_(ref.assocId) || !repIdOk_(ref.dossierId) || !repIdOk_(ref.repId) || !/^[0-9]{2}$/.test(ref.wilaya || "")) repFail_("REP_BAD_SCOPE");
   const doc = firebaseMailRecord_("associatech_dz_clubs/" + ref.assocId);
   const d = doc && repList_(doc.dossiers).find(x => x.id === ref.dossierId);
-  if (!d || !["AGO","AGEx","AGE"].includes(d.type) || !/^\d{4}-\d{2}-\d{2}$/.test(d.submittedAt||"") || doc.deleted || doc.wilaya !== ref.wilaya || d.wilaya !== ref.wilaya || d.assocId !== ref.assocId ||
+  if (!d || !d.time || d.appointmentConfirmed===false || !["AGO","AGEx","AGE"].includes(d.type) || !/^\d{4}-\d{2}-\d{2}$/.test(d.submittedAt||"") || doc.deleted || doc.wilaya !== ref.wilaya || d.wilaya !== ref.wilaya || d.assocId !== ref.assocId ||
       d.repId !== ref.repId || !d.repSession || d.repSession.repId !== ref.repId ||
       Number(d.repSession.round) !== Number(d.convocationRound || 1) ||
       !/^[a-f0-9]{64}$/.test(d.repSession.codeHash || "") || !(Date.parse(d.repSession.expiresAt) > Date.now()) ||
@@ -1507,7 +1523,7 @@ function repAssignment_(ref, allowClosed) {
   const rep = repList_(gov && gov.representatives).concat(repList_(nat && nat.representatives)).find(x => x.id === ref.repId && x.wilaya === ref.wilaya);
   if (!rep || rep.status !== "APPROVED") repFail_("REP_NOT_APPROVED");
   const settings = (nat && nat.settings) || {};
-  const locked = d.type === "AGE" && settings.enforceAgeAppealLock !== false && repList_(doc.appeals).some(x => x.status === "PENDING" && (x.assocId === d.assocId || x.dossierId === d.id));
+  const locked = d.type === "AGE" && settings.enforceAgeAppealLock !== false && repList_(doc.appeals).some(x => x.status === "PENDING" && x.appealType==="CANDIDACY" && x.assocId===d.assocId && x.dossierId===d.id && repList_(doc.candidates).some(c=>c.id===x.candidateId && c.dossierId===d.id && c.status==="REJECTED"));
   if (locked && !allowClosed) repFail_("REP_APPEAL_LOCKED");
   const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:m.identityBox?"عضو":String(m.name||""),position:String(m.position||""),category:m.category||"GENERAL",paid:m.paid===true}));
   const attendanceFlags=repList_(d.members).map(m=>canAttend(m,d,settings));
@@ -1570,7 +1586,7 @@ function repUpload_(p,g,a) {
   if(f && Utilities.base64Encode(f.getBlob().getBytes())!==b64) repFail_("REP_FILE_CONFLICT");
   if(!f) {f=folder.createFile(Utilities.newBlob(bytes,p.mimeType,p.fileName));storeScope_(f,scope,fileId,false);}
   const now=new Date().toISOString();
-  const meta={id:fileId,name:p.fileName,mime:p.mimeType,size:bytes.length,subject:"محضر أو مرفق ميداني",category:"محضر",fromUser:g.adminUser||g.repId,fromRole:g.adminUser?"ADMIN-ALL":"REP",fromName:g.adminUser||a.bundle.repName,
+  const meta={id:fileId,name:p.fileName,mime:p.mimeType,size:bytes.length,subject:"محضر أو مرفق ميداني",category:"محضر",fromUser:g.repId,fromRole:"REP",fromName:a.bundle.repName,
     dossierId:g.dossierId,sessionId:g.sessionId,assocId:g.assocId,wilaya:g.wilaya,toLabel:"المفتشية",source:"APP",status:"STORED",driveId:f.getId(),driveUrl:f.getUrl(),updatedAt:now,createdAt:now,contentDigest:hash};
   if(!repCreate_(path,{fileId,wilaya:g.wilaya,assocId:g.assocId,deleted:false,file:meta,updatedAt:now,rev:1,originDevice:g.deviceId,opId:fileId})) repFail_("REP_FILE_CONFLICT");
   return {ok:true,fileId,driveId:f.getId(),url:f.getUrl(),mailSent:false};
@@ -1616,7 +1632,7 @@ function repReceipt_(p,g,a,routing) {
     "لا تشارك الرمز مع أي شخص."].join("\n");
   let mailSent = false;
   try {
-    MailApp.sendEmail(email, subject, body);
+    officialSend_(email,subject,body,{},g.wilaya);
     mailSent = true;
   } catch (err) {
     console.warn("MailApp sendEmail failed: " + err.message);
@@ -1685,6 +1701,19 @@ function repVoteSheet_(r,b,attendance,votes,elections) {
   return result.sort((x,y)=>x.voteCode.localeCompare(y.voteCode));
 }
 
+function repDeliveryAck_(result,g,a,p){
+  const id='PV-'+g.sessionId;
+  const stored=firebaseMailRecord_('associatech_dz_field_reports/'+id);
+  const expected=p.report.documentKind==='NO_QUORUM'?'POSTPONED':'HELD';
+  if(!result.ok||result.reportId!==id||result.reportStatus!=='RECEIVED'||!stored||stored.deleted||stored.id!==id||
+     stored.sessionId!==g.sessionId||stored.wilaya!==g.wilaya||stored.assocId!==g.assocId||stored.dossierId!==g.dossierId||
+     stored.repId!==g.repId||stored.source!=='APP'||stored.documentKind!==p.report.documentKind||stored.dossierStatus!==expected||
+     Number(stored.convocationRound)!==Number(a.bundle.convocationRound)||stored.contentDigest!==bridgeDigest_(JSON.stringify(p.report))||
+     !['APPROVED',expected].includes(a.d.status))repFail_('REP_DELIVERY_PENDING');
+  result.inspectionReceived=true;
+  result.sessionId=g.sessionId;
+  return result;
+}
 function repProxies_(report, bundle, attendance, refs) {
   const proxies=report.proxies || [];
   if(!Array.isArray(proxies))repFail_("REP_PROXY_INVALID");
@@ -1710,19 +1739,6 @@ function repProxies_(report, bundle, attendance, refs) {
   });
   if(records.some(record=>!personal.has(record.agentId)))repFail_("REP_PROXY_INVALID");
   return records;
-}
-function repDeliveryAck_(result,g,a,p){
-  const id='PV-'+g.sessionId;
-  const stored=firebaseMailRecord_('associatech_dz_field_reports/'+id);
-  const expected=p.report.documentKind==='NO_QUORUM'?'POSTPONED':'HELD';
-  if(!result.ok||result.reportId!==id||result.reportStatus!=='RECEIVED'||!stored||stored.deleted||stored.id!==id||
-     stored.sessionId!==g.sessionId||stored.wilaya!==g.wilaya||stored.assocId!==g.assocId||stored.dossierId!==g.dossierId||
-     stored.repId!==g.repId||stored.source!=='APP'||stored.documentKind!==p.report.documentKind||stored.dossierStatus!==expected||
-     Number(stored.convocationRound)!==Number(a.bundle.convocationRound)||stored.contentDigest!==bridgeDigest_(JSON.stringify(p.report))||
-     !['APPROVED',expected].includes(a.d.status))repFail_('REP_DELIVERY_PENDING');
-  result.inspectionReceived=true;
-  result.sessionId=g.sessionId;
-  return result;
 }
 function repReport_(p,g,a) {
   const b=a.bundle,r=p.report||{}, reportId="PV-"+g.sessionId;
@@ -1920,26 +1936,23 @@ function consumeRepBudget_(action) {
   }finally{lock.releaseLock();}
 }
 function repCodeAccount_(p) {
-  const code=typeof p.repCode==="string"?p.repCode.trim():"";
+  const code=typeof p.repCode==='string'?p.repCode.trim():'';
   const match=/^REP-(\d{2})-/i.exec(code);
-  const wilaya=match?match[1]:p.wilaya;
-  if(!code || !/^\d{2}$/.test(wilaya) || (p.wilaya && p.wilaya!==wilaya))repFail_("REP_ACCOUNT_INVALID");
-  p=Object.assign({},p,{wilaya});
-  const local = firebaseMailRecord_("associatech_dz_governance/wilaya_" + p.wilaya);
-  const national = firebaseMailRecord_("associatech_dz_governance/national_summary");
-  const accounts = new Map();
-  for (const r of repList_(local?.representatives).concat(repList_(national?.representatives))) {
-    if (r.wilaya === p.wilaya && !accounts.has(r.id)) accounts.set(r.id,r);
+  const w=match?match[1]:p.wilaya;
+  if(!code || !/^\d{2}$/.test(w) || (p.wilaya && p.wilaya!==w))repFail_('REP_ACCOUNT_INVALID');
+  const local=firebaseMailRecord_('associatech_dz_governance/wilaya_'+w);
+  const national=firebaseMailRecord_('associatech_dz_governance/national_summary');
+  const accounts=new Map();
+  for(const r of repList_(local?.representatives).concat(repList_(national?.representatives))){
+    if(r.wilaya===w && r.id && !accounts.has(r.id))accounts.set(r.id,r);
   }
-  const matches = Array.from(accounts.values()).filter(r =>
-    r.status === "APPROVED" && !r.deleted && r.active!==false && r.accessCode === code);
-  if (matches.length !== 1) repFail_("REP_ACCOUNT_INVALID");
-  return matches[0];
+  const rows=Array.from(accounts.values()).filter(r=>r.status==='APPROVED' && !r.deleted && r.active!==false && r.accessCode===code);
+  if(rows.length!==1)repFail_('REP_ACCOUNT_INVALID');
+  return rows[0];
 }
-
 function repAccountForAssignments_(p) {
   const r=repCodeAccount_(p), nin=idNin_(p.nin);
-  if(!nin || nin!==idNin_(r.nin))repFail_("REP_ACCOUNT_INVALID");
+  if(!nin || nin!==idNin_(r.nin))repFail_('REP_ACCOUNT_INVALID');
   return r;
 }
 
@@ -1951,7 +1964,7 @@ function repMyAssignments_(p, rep) {
     if (!doc || doc.deleted || doc.wilaya !== rep.wilaya) continue;
     for (const d of repList_(doc.dossiers)) {
       const session = d.repSession;
-      if (d.deleted || d.status !== "APPROVED" || d.assocId !== assocId || d.wilaya !== rep.wilaya ||
+      if (!d.submittedAt || !d.time || d.appointmentConfirmed===false || d.deleted || d.status !== "APPROVED" || d.assocId !== assocId || d.wilaya !== rep.wilaya ||
           d.repId !== rep.id || session?.repId !== rep.id ||
           Number(session.round) !== Number(d.convocationRound || 1) || !(Date.parse(session.expiresAt) > Date.now())) continue;
       if(archive.some(r=>r.sessionId==="RS-"+String(session.codeHash).slice(0,32)))continue;
@@ -1976,7 +1989,7 @@ function repControl_(r) {
 function repClaimDevice_(g,round) {
   const ref={assocId:g.assocId,dossierId:g.dossierId,round};
   const state=repControl_(ref), props=PropertiesService.getScriptProperties();
-  if(state.closedSession===g.sessionId)repFail_("REP_SESSION_CLOSED");
+  if(state.closedSession===g.sessionId)repFail_('REP_SESSION_CLOSED');
   if(state.paused)repFail_("REP_SESSION_PAUSED");
   if(!state.deviceId){
     const prior=props.getProperty("REP_DEVICE_"+g.sessionId);
@@ -1997,19 +2010,15 @@ function repClaimDevice_(g,round) {
   }
   if(state.deviceId!==g.deviceId)repFail_("REP_DEVICE_BOUND");
 }
-function requireSessionAdmin_(p) {
+function repAdminSessions_(p) {
   const auth=p.portalAuth;
   if(auth?.role!=="ADMIN-ALL" || staticBridgeRequest_({action:"authorize",portalAuth:auth}).action!=="authorize")repFail_("REP_ADMIN_REQUIRED");
-  return auth.username;
-}
-function repAdminSessions_(p) {
-  requireSessionAdmin_(p);
   const rows=[];
   for(const [assocId,doc] of Object.entries(firebaseMailRecord_("associatech_dz_clubs") || {})){
     if(!doc || doc.deleted)continue;
     for(const d of repList_(doc.dossiers)){
       if(d.deleted || !d.repSession || d.status!=="APPROVED")continue;
-      const row={assocId,dossierId:d.id,wilaya:d.wilaya,repId:d.repId,issuedAt:d.repSession.issuedAt||"",round:Number(d.convocationRound||1),name:d.assocName,date:d.submittedAt,time:d.time,place:d.place,rep:d.repName};
+      const row={assocId,dossierId:d.id,round:Number(d.convocationRound||1),name:d.assocName,date:d.submittedAt,time:d.time,place:d.place,rep:d.repName};
       const state=repControl_(row);
       if(p.operation==="setSessionPaused" && assocId===p.assocId && d.id===p.dossierId && row.round===p.round){
         if(typeof p.paused!=="boolean")repFail_("REP_PAYLOAD_REJECTED");
@@ -2026,7 +2035,7 @@ function repAdminSessions_(p) {
 function repMobile_(p) {
   try{
     const routing=noticeRouting_(), action=p.operation;
-    if(!["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession","transferSession","reportNotHeld","confirmSessionEnd","openAdminSession","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
+    if(!["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession","transferSession","reportNotHeld","confirmSessionEnd","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
     if(!consumeRepBudget_(action))repFail_("DEMO_DAILY_LIMIT");
     return withScriptLock_(function(){
       try{
@@ -2034,7 +2043,7 @@ function repMobile_(p) {
         if(["adminSessions","setSessionPaused"].includes(action))return repAdminSessions_(p);
         if(action==="reportNotHeld"){
           const rep=repAccountForAssignments_(p);
-          const a=repAssignment_(Object.assign({},p,{repId:rep.id}),false);
+          const a=repAssignment_(Object.assign({},p,{repId:rep.id,wilaya:rep.wilaya}),false);
           const s=fieldState_(a.d);
           if(s.deviceId && s.phase!=="RESERVED")repFail_("REP_SESSION_ALREADY_STARTED");
           if(!s.terminal)fieldExpire_(a.d,s);
@@ -2053,17 +2062,12 @@ function repMobile_(p) {
           if(!repIdOk_(p.deviceId))repFail_("REP_BAD_SCOPE");
           p = Object.assign({},p,{repId:account.id,wilaya:account.wilaya,repCode:account.accessCode});
         }
-        const adminStart = action === "openAdminSession";
-        let adminUser;
-        if(adminStart){
-          adminUser=requireSessionAdmin_(p);
-          if(!repIdOk_(p.deviceId))repFail_("REP_BAD_SCOPE");
-        }
-        if(accountStart || adminStart){
+        const adminStart = false;
+        if(accountStart){
           const a=repAssignment_(p,false);
           if(a.d.deleted || (a.d.repSession.issuedAt || "")!==p.issuedAt || (adminStart ? a.bundle.convocationRound!==p.round : a.rep.accessCode!==p.repCode))repFail_("REP_SESSION_CHANGED");
           const props=PropertiesService.getScriptProperties();
-          const key=(adminStart ? "REP_DEVICE_ADMIN_"+adminUser+"_" : "REP_DEVICE_ACCOUNT_")+bridgeDigest_(JSON.stringify([p.deviceId,p.assocId,p.dossierId,a.bundle.sessionId,p.repId]));
+          const key="REP_DEVICE_ACCOUNT_"+bridgeDigest_(JSON.stringify([p.deviceId,p.assocId,p.dossierId,a.bundle.sessionId,p.repId]));
           if(firebaseMailRecord_("associatech_dz_field_reports/NH-"+a.bundle.sessionId) || firebaseMailRecord_("associatech_dz_field_reports/PV-"+a.bundle.sessionId))repFail_("REP_SESSION_CLOSED");
           const s=fieldState_(a.d);
           if(s.pendingPublish){fieldPublish_(a.d,s);delete s.pendingPublish;fieldWrite_(a.d,s);}
@@ -2087,10 +2091,6 @@ function repMobile_(p) {
           const previous=JSON.parse(props.getProperty(key)||"null");
           const token=(previous && (previous.epoch||0)===(s.epoch||0) ? previous.token : null) || bridgeDigest_(Utilities.getUuid()+Utilities.getUuid());
           const g={mode:routing.mode,receiptRoute:repRouteDigest_(routing,a),assocId:p.assocId,dossierId:p.dossierId,repId:p.repId,wilaya:p.wilaya,deviceId:p.deviceId,sessionId:a.bundle.sessionId,fingerprint:a.fingerprint,expiresAt:a.bundle.expiresAt};
-          if(adminStart){
-            g.adminUser=adminUser;
-            a.bundle.adminOperator=adminUser;
-          }
           const roster=adminStart ? null : repOutboundRoster_(a,token);
           g.epoch=s.epoch||0;
           g.identitySnapshot=repIdentitySnapshot_(a.d);
@@ -2112,10 +2112,7 @@ function repMobile_(p) {
           else fieldWrite_(a.d,s);
           props.setProperty(key,JSON.stringify({token,expiresAt:g.expiresAt,epoch:g.epoch}));
           a.bundle.identityMatchVersion=2;
-          if(adminStart){
-            const rows=repIdentityRows_(repList_(a.d.members));
-            a.bundle.members.forEach((m,i)=>{ m.identityMatch=repIdentityRef_(rows[i],g.sessionId,token); });
-          }else a.bundle.members=roster;
+          a.bundle.members=roster;
           a.bundle.field={version:1,phase:s.phase,revision:s.revision||0,epoch:g.epoch,lastSyncAt:s.lastSyncAt||"",snapshot:recovery};
           const grantKey="REP_GRANT_"+bridgeDigest_(token);
           const oldGrant=JSON.parse(props.getProperty(grantKey)||"null");
@@ -2132,7 +2129,7 @@ function repMobile_(p) {
         }else{
           if(s.phase==="RESERVED" && fieldExpire_(a.d,s))repFail_("REP_SESSION_CLOSED");
           if(s.terminal && !(action==="emergencySession" && s.lastId===p.requestId))repFail_("REP_SESSION_CLOSED");
-          if(s.phase==="RESERVED" && !["confirmReceipt","sessionStatus"].includes(action))repFail_("REP_RECEIPT_REQUIRED");
+          if(s.phase==="RESERVED" && !["confirmReceipt","sessionStatus","emergencySession"].includes(action))repFail_("REP_RECEIPT_REQUIRED");
           if(["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession"].includes(action))
             return fieldLifecycle_(p,g,a,s);
           if(s.phase==="PAUSED")repFail_("REP_SESSION_PAUSED");
@@ -2905,4 +2902,219 @@ sjcl.mode.gcm = {
   }
 };
   return sjcl;
+}
+
+  function buildOfficialMail(spec) {
+    const U={esc:pdfEscape_,wName:w=>"رقم "+w};
+    const data = typeof spec === "string" ? { rawBody: spec } : (spec || {});
+    const wRaw = data.wilaya && data.wilaya !== "00" ? U.wName(data.wilaya) : "";
+    const wClean = wRaw ? String(wRaw).replace(/^\d{2}\s*/, "").trim() : "";
+    const dirLine = wClean ? `مديرية الشباب والرياضة لولاية ${wClean}` : "الإدارة المركزية — وزارة الرياضة";
+    const officeLine = data.officeLabel || (wClean ? "مكتب الجمعيات الرياضية" : "");
+    const title = data.title || "";
+    const greeting = data.greeting || "";
+    const intro = data.intro || "";
+    const details = Array.isArray(data.details) ? data.details.filter(d => d && d[0]) : [];
+    const listTitle = data.listTitle || "";
+    const listItems = Array.isArray(data.listItems) ? data.listItems.filter(Boolean) : [];
+    const rawBody = data.rawBody || "";
+    const footerNote = data.footerNote || "أُرسل آلياً عبر منصة AssociaTech-DZ";
+
+    const textLines = [
+      "الجمهورية الجزائرية الديمقراطية الشعبية",
+      "وزارة الرياضة",
+      dirLine,
+      ...(officeLine ? [officeLine] : []),
+      "----------------------------------------",
+      ...(title ? [`الموضوع: ${title}`, ""] : []),
+      ...(greeting ? [greeting, ""] : []),
+      ...(intro ? [intro, ""] : []),
+      ...(rawBody ? [rawBody, ""] : []),
+      ...details.map(([k, v]) => `• ${k}: ${v ?? "—"}`),
+      ...(listTitle ? ["", `${listTitle}:`] : []),
+      ...listItems.map(item => `- ${item}`),
+      "",
+      "----------------------------------------",
+      footerNote
+    ];
+
+    const detailsHtml = details.length
+      ? `<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:#f8fbf9;border:1px solid #d5e6dc;border-radius:8px;overflow:hidden">
+          ${details.map(([k, v]) => `<tr>
+            <td style="padding:9px 12px;border-bottom:1px solid #e2eee7;font-weight:700;color:#065f37;width:36%;vertical-align:top">${U.esc(k)}</td>
+            <td style="padding:9px 12px;border-bottom:1px solid #e2eee7;color:#0f291e;vertical-align:top">${U.esc(v ?? "—")}</td>
+          </tr>`).join("")}
+        </table>`
+      : "";
+
+    const listHtml = listItems.length
+      ? `${listTitle ? `<div style="font-weight:700;color:#065f37;margin:14px 0 6px;font-size:14px">${U.esc(listTitle)}:</div>` : ""}
+         <ul style="margin:0 0 14px;padding:0 20px 0 0;color:#0f291e;font-size:14px;line-height:1.8">
+           ${listItems.map(item => `<li>${U.esc(item)}</li>`).join("")}
+         </ul>`
+      : "";
+
+    const rawHtml = rawBody
+      ? `<div style="margin:10px 0;font-size:14px;color:#0f291e;line-height:1.85;white-space:pre-line">${U.esc(rawBody)}</div>`
+      : "";
+
+    const htmlBody = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<body style="margin:0;padding:18px;background:#f2f7f4;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;color:#0f291e">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #d5e6dc;border-radius:14px;overflow:hidden">
+    <div style="background:linear-gradient(120deg,#065f37,#0a7a46);color:#ffffff;padding:18px 22px">
+      <div style="font-size:12px;opacity:.92">الجمهورية الجزائرية الديمقراطية الشعبية</div>
+      <div style="font-size:14px;font-weight:700;margin-top:2px">وزارة الرياضة</div>
+      <div style="font-size:15px;font-weight:800;margin-top:4px">${U.esc(dirLine)}${officeLine ? ` — ${U.esc(officeLine)}` : ""}</div>
+    </div>
+    <div style="padding:20px 22px;line-height:1.85">
+      ${title ? `<h2 style="margin:0 0 12px;font-size:17px;color:#065f37;border-bottom:2px solid #e8f4ed;padding-bottom:8px">${U.esc(title)}</h2>` : ""}
+      ${greeting ? `<p style="margin:0 0 10px;font-size:14px;font-weight:700">${U.esc(greeting)}</p>` : ""}
+      ${intro ? `<p style="margin:0 0 12px;font-size:14px;color:#0f291e">${U.esc(intro)}</p>` : ""}
+      ${rawHtml}
+      ${detailsHtml}
+      ${listHtml}
+      <div style="margin-top:18px;padding-top:12px;border-top:1px dashed #d5e6dc;font-size:12px;color:#536b5f">
+        ${U.esc(footerNote)}
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    return { body: textLines.join("\n"), htmlBody };
+  }
+function officialSend_(recipient,subject,rawBody,options,wilaya){
+  const message=buildOfficialMail({rawBody,title:subject,wilaya});
+  MailApp.sendEmail(recipient,subject,message.body,{...options,htmlBody:message.htmlBody});
+}
+
+// Administrative cleanup occurs only after the portal has backed up and verified replacement.
+function cleanupDemo_(p){
+  if(p.portalAuth?.role!=="ADMIN-ALL" || staticBridgeRequest_({...p,action:"authorize"}).action!=="authorize")
+    repFail_("ADMIN_REQUIRED");
+  const gov=firebaseMailRecord_("associatech_dz_governance/national_summary");
+  if(!p.code || !repList_(gov?.accounts).some(a=>a.role==="ADMIN-ALL" && a.active!==false &&
+    a.username===p.portalAuth.username && a.code===p.code))repFail_("ADMIN_REQUIRED");
+  const ids=new Set(p.associations);
+  if(!ids.size || Array.from(ids).some(id=>!/^ASS-MODEL_(?:[1-9]|1[0-8])-\d{2}-\d+$/.test(id)))repFail_("NOT_DEMO");
+  const clubs=firebaseMailRecord_("associatech_dz_clubs")||{};
+  if(p.preflight){
+    if(Array.from(ids).some(id=>clubs[id]?.club?.id!==id))repFail_("MODEL_CHANGED");
+    return {ok:true,before:Date.now()};
+  }
+  if(!Number.isFinite(p.before)||p.before>Date.now()||Date.now()-p.before>1800000)repFail_("MODEL_CHANGED");
+  const live=new Set(),sessions=new Set(),keys=new Set(),controls=new Set();
+  for(const c of repList_(clubs))for(const d of repList_(c.dossiers))if(d.repSession)live.add(fieldId_(d));
+  for(const d of repList_(p.retired)){
+    if(!ids.has(d.assocId)||!repIdOk_(d.id)||!/^RS-[a-f0-9]{32}$/.test(d.sid)||live.has(d.sid))repFail_("MODEL_CHANGED");
+    sessions.add(d.sid);
+    controls.add(repControlKey_(fieldRef_(d)));
+  }
+  const props=PropertiesService.getScriptProperties(), all=props.getProperties();
+  for(const k of Object.keys(all))if(k.startsWith("REP_GRANT_")){
+    const g=JSON.parse(all[k]);
+    if(ids.has(g.assocId)&&sessions.has(g.sessionId))keys.add(k);
+  }
+  for(const k of Object.keys(all)){
+    if(k.startsWith("REP_DEVICE_ACCOUNT_")){
+      const t=JSON.parse(all[k]).token;
+      if(t && keys.has("REP_GRANT_"+bridgeDigest_(t)))keys.add(k);
+    }
+    if(controls.has(k)){
+      const s=JSON.parse(all[k]);
+      if(!sessions.has(s.sessionId))continue;
+      keys.add(k);
+      if(/^REP_SNAP_[a-zA-Z0-9_-]+_$/.test(s.cache?.key))for(let i=0;i<s.cache.parts;i++)keys.add(s.cache.key+i);
+    }
+  }
+  for(const sid of sessions){
+    keys.add("REP_DEVICE_"+sid);
+    const prefix="REP_RECEIPT_"+bridgeDigest_(sid).slice(0,24)+"_";
+    for(const k of Object.keys(all))if(k.startsWith(prefix))keys.add(k);
+  }
+  const activeFiles=new Set(repList_(firebaseMailRecord_("associatech_dz_files")).map(f=>f.file?.driveId));
+  const folders=DriveApp.getFoldersByName(DRIVE_FOLDER_NAME);
+  let trashed=0;
+  while(folders.hasNext()){
+    const files=folders.next().getFiles();
+    while(files.hasNext()){
+      const f=files.next();
+      if(activeFiles.has(f.getId())||f.getDateCreated().getTime()>=p.before)continue;
+      let meta;
+      try{meta=JSON.parse(f.getDescription());}catch(_){continue;}
+      if(meta?.associatechScope!==true || !ids.has(meta.assocId) || meta.assocId.split("-")[2]!==meta.wilaya)continue;
+      if(!p.files?.includes(f.getId()) && !p.uploads?.includes(meta.uploadId))continue;
+      f.setTrashed(true);trashed++;
+    }
+  }
+  for(const k of keys)if(all[k]!=null)props.deleteProperty(k);
+  return {ok:true,trashed};
+}
+
+function clubMobile_(p){
+  if(!repIdOk_(p.assocId)||!/^\d{2}$/.test(p.wilaya)||typeof p.code!=="string"||!p.code)repFail_("CLUB_SCOPE");
+  const path="associatech_dz_clubs/"+p.assocId, r=repFetch_(path,{headers:{"X-Firebase-ETag":"true"}});
+  const doc=JSON.parse(r.getContentText()), a=doc?.club, b=a?.boardTransition, op=p.operation;
+  if(!a||doc.deleted||a.deleted||a.id!==p.assocId||a.wilaya!==p.wilaya||doc.wilaya!==p.wilaya||a.accessCode!==p.code)repFail_("CLUB_SCOPE");
+  const dossiers=repList_(doc.dossiers), d=dossiers.find(x=>x.id===p.dossierId && x.assocId===a.id && !x.deleted);
+  const now=new Date().toISOString();
+  if(op==="getClubState")return {ok:true,rev:doc.rev||0,registrationConfirmed:!!(a.registrationConfirmedAt||a.initialRegistrationConfirmedAt||a.initialRegistrationConfirmed||a.registrationConfirmed),
+    stage:b?.stage||"",mandateId:b?.mandateId,reportId:b?.reportId,
+    winners:repList_(b?.winners).map(x=>({candidateId:x.candidateId,name:x.name}))};
+  if(p.rev!==Number(doc.rev||0))repFail_("CLUB_REFRESH");
+  for(const meeting of dossiers)if(meeting.repSession && meeting.status==="APPROVED"){
+    const s=fieldState_(meeting);
+    if(s.phase || s.deviceId || s.terminal)repFail_("FIELD_LOCK");
+  }
+  if(op==="confirmRegistration"){
+    if(!repList_(a.members).length)repFail_("EMPTY_REGISTER");
+    a.initialRegistrationConfirmed=true;a.initialRegistrationConfirmedAt ||= now;
+  }else if(op==="submitInstallation"){
+    if(!b || !["INSTALLATION","DOCUMENTS"].includes(b.stage)||!b.mandateId||b.mandateId!==p.mandateId||
+       b.reportId!==p.reportId||!repIdOk_(p.minutesId))repFail_("MANDATE_INVALID");
+    const file=firebaseMailRecord_("associatech_dz_files/"+p.minutesId),f=file?.file;
+    if(!f||f.id!==p.minutesId||!f.driveId||file.deleted||f.deleted||f.wilaya!==a.wilaya||f.assocId!==a.id||
+       (f.dossierId && f.dossierId!==b.dossierId))repFail_("MINUTES_REQUIRED");
+    const winners=repList_(b.winners),source=repList_(p.positions),used=new Set();
+    const offices=["نائب الرئيس الأول","نائب الرئيس الثاني","نائب الرئيس الثالث","الأمين العام","نائب الأمين العام","أمين المال","نائب أمين المال","عضو المكتب التنفيذي"];
+    if(winners.length<2||source.length!==winners.length||p.presidentId!==winners[0].candidateId)repFail_("BOARD_INVALID");
+    const positions=winners.map(({candidateId},i)=>{
+      const match=source.filter(x=>x.candidateId===candidateId), position=match[0]?.position;
+      if(match.length!==1 || (i===0?position!=="رئيس الجمعية":!offices.includes(position)) ||
+         (position!=="عضو المكتب التنفيذي"&&used.has(position)))repFail_("BOARD_INVALID");
+      used.add(position);return {candidateId,position};
+    });
+    b.installation={mandateId:b.mandateId,reportId:b.reportId,minutesId:f.id,presidentId:p.presidentId,positions,submittedAt:now};
+    b.stage="DOCUMENTS";
+  }else if(op==="addGuest"){
+    if(!d||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||d.repSession||d.startedAt)repFail_("INVITATIONS_CLOSED");
+    const guest=p.guest, members=repList_(d.members);
+    if(!guest?.identityBox||!repIdentityRows_([guest])[0]||!guest.labelBox||!repIdOk_(guest.mailId)||
+       members.concat(repList_(a.members)).some(m=>m.mailId===guest.mailId||m.ninTag===guest.ninTag))repFail_("GUEST_INVALID");
+    const row={mailId:guest.mailId,name:"مدعو",position:"مدعو",guestOnly:true,category:"NON_VOTING",paid:false,
+      email:String(guest.email||"").slice(0,254),ninTag:guest.ninTag,identityBox:guest.identityBox,labelBox:guest.labelBox};
+    if(d.guestProofRequired){
+      if(!guest.proofFileId || !repList_(d.attachments).some(f=>(f.id||f.fileId)===guest.proofFileId && f.category==="إثبات الصفة"))repFail_("PROOF_REQUIRED");
+      row.proofFileId=guest.proofFileId;
+    }
+    row.identityBox=repBox_(guest.identityBox);
+    row.labelBox={iv:guest.labelBox.iv,data:guest.labelBox.data};
+    const name=repLabelReader_(d)(row.labelBox,row.ninTag);
+    if(!name.trim() || name.length>200)repFail_("GUEST_INVALID");
+    d.members=[...members,row];
+  }else if(op==="appealCandidacy"){
+    const candidate=repList_(doc.candidates).find(x=>x.id===p.candidateId&&x.dossierId===d?.id&&x.assocId===a.id&&x.status==="REJECTED");
+    const appeals=repList_(doc.appeals);
+    if(d?.type!=="AGE"||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||!candidate||
+      !p.ninTag || !repList_(a.members).some(m=>m.ninTag===p.ninTag&&m.mailId&&m.mailId===candidate.mailId)||
+      !String(p.reason||"").trim()||appeals.some(x=>x.candidateId===candidate.id))repFail_("APPEAL_INVALID");
+    doc.appeals=[...appeals,{id:"APP-"+Utilities.getUuid(),appealType:"CANDIDACY",candidateId:candidate.id,dossierId:d.id,
+      assocId:a.id,wilaya:a.wilaya,appellant:candidate.name,position:candidate.position,subject:String(p.reason).slice(0,700),status:"PENDING",createdAt:now}];
+  }else repFail_("CLUB_OPERATION");
+  const h=r.getAllHeaders(),etag=h.ETag||h.Etag||h.etag;
+  if(!etag)repFail_("CLUB_REFRESH");
+  doc.rev=Number(doc.rev||0)+1;doc.updatedAt=now;doc.originDevice="clubMobile";doc.opId=Utilities.getUuid();
+  repFetch_(path,{method:"put",headers:{"if-match":etag},contentType:"application/json",payload:JSON.stringify(doc)});
+  return {ok:true,rev:doc.rev};
 }

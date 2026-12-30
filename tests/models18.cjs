@@ -3,7 +3,7 @@ const w={crypto:require("node:crypto").webcrypto,addEventListener(){},App:{role:
 const ctx=vm.createContext({window:w,TextEncoder,btoa,atob,document:{getElementById(){return null}},console,crypto:require("node:crypto").webcrypto,localStorage:{getItem(){return null},setItem(){}},setTimeout,clearTimeout});
 const load=p=>fs.readFileSync("js/"+p+".js","utf8");
 for(const p of ["config","permissions","seed","state","firebase-sync"]) vm.runInContext(load(p).replace("    replaceDemoModel,","    mergeFieldReports,replaceDemoModel,"),ctx);
-vm.runInContext(load("workflows").replace("return {\n    createAssoc","return {\n    prepareModelAccounts,createAssoc"),ctx);
+vm.runInContext(load("workflows").replace("return {\n    createAssoc","return {\n    prepareRepSession,prepareModelAccounts,createAssoc"),ctx);
 const seed=w.AT_SEED, S=w.AT_STATE;
 const bridge=vm.createContext({console,PropertiesService:{getScriptProperties:()=>({getProperty:()=>null})}});
 vm.runInContext(fs.readFileSync("apps-script/Code.gs","utf8"),bridge);
@@ -67,6 +67,11 @@ w.FB={db:{},ref:(db,path)=>path,get:async()=>({exists:()=>true,val:()=>({nationa
    assert.equal(s.representatives.filter(x=>x.id===rep.id).length,1);
    assert.equal(JSON.stringify(s.representatives.find(x=>x.id===rep.id)),JSON.stringify(rep));
    assert.equal(s.entities[0].notificationEmail,"test@example.org");
+   for(const item of s.dossiers.filter(x=>["PENDING","APPROVED"].includes(x.status))){
+     assert.ok(!item.submittedAt && !item.time && !item.repSession,id+" "+item.modelCase);
+     Object.assign(item,{submittedAt:new Date().toISOString().slice(0,10),time:"12:00",appointmentConfirmed:true});
+     await w.AT_FLOWS.prepareRepSession(item);
+   }
    const d=s.dossiers.find(d=>d.repSession);
    assert.equal(d.repSession.repId,rep.id);
    assert.equal(d.repSession.codeHash.length,64);

@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const read=p=>fs.readFileSync(p,'utf8');
 const stored=[],sent=[], props=new Map(), queue=new Map();
+props.set("CENTRAL_EMAIL","central@example.invalid");
 const user={role:'INSPECTION',username:'INS-MODEL_3-04',wilaya:'04'};
 const grant={role:user.role,wilaya:'04',loginEmail:'owner@example.org',allow:['minutesOnly']};
 const arc={id:'ARC-1',assocId:'A',assocName:'Club',repId:'R',dossierId:'D',wilaya:'04',inspectionVisa:'INS/04/1',visaDate:'2026-12-28',accreditedAt:'2026-12-28',paperDocumentsConfirmed:true};
@@ -28,9 +29,9 @@ client.findA=()=>club;
   props.set('INSPECTION_MINUTES_OWNER_SHA256',grant.loginEmail);
   for (const kind of ['inspection','bureau','directorate']) {
     const t={email:'old@example.org',notificationEmail:'office@example.org'};
-    assert.equal(srv.officialAddress_({kind},t,false),'djaghalifateh@gmail.com');
+    assert.equal(srv.officialAddress_({kind},t,false),'central@example.invalid');
     assert.equal(srv.officialAddress_({kind},t,true),t.notificationEmail);
-    assert.equal(srv.officialAddress_({kind},{email:t.email},true),'djaghalifateh@gmail.com');
+    assert.equal(srv.officialAddress_({kind},{email:t.email},true),'central@example.invalid');
   }
   for (const kind of ['representative','association','members']) {
     assert.equal(srv.officialAddress_({kind},{email:'own@example.org'},true),'own@example.org');

@@ -80,8 +80,15 @@ window.AT_SYNC = (() => {
     return window.AT_STATE.getSyncQueue().filter(op => op.kind !== "EMAIL_NOTICE");
   }
 
+  function currentNotice(op){
+    const p=op.payload;
+    if(op.kind!=="EMAIL_NOTICE"||!p?.meetingId)return true;
+    const d=window.state.dossiers.find(x=>x.id===p.meetingId);
+    return !!d && window.AT_STATE.activeAppointment(d) && !window.AT_STATE.fieldLock(d.assocId) &&
+      p.schedule===d.submittedAt+" "+d.time && (p.stage==="final")===!!d.appointmentConfirmed;
+  }
   function getNoticeQueue() {
-    return window.AT_STATE.getSyncQueue().filter(op => op.kind === "EMAIL_NOTICE");
+    return window.AT_STATE.getSyncQueue().filter(op => op.kind === "EMAIL_NOTICE" && currentNotice(op));
   }
 
   function setCloud(ok, label = "") {
@@ -141,7 +148,7 @@ window.AT_SYNC = (() => {
         associations: state.associations.length,
         activeAssociations: state.associations.filter(a => a.status === "نشطة").length,
         dossiersPending: state.dossiers.filter(d => d.status === "PENDING").length,
-        dossiersApproved: state.dossiers.filter(d => d.status === "APPROVED").length,
+        dossiersApproved: state.dossiers.filter(d => window.AT_STATE.activeAppointment(d,state)).length,
         resultsAccredited: state.results.filter(r => r.accredited).length,
         archiveTotal: (state.archive || []).length,
         appealsPending: state.appeals.filter(a => a.status === "PENDING").length,
@@ -744,6 +751,7 @@ window.AT_SYNC = (() => {
 
     if (changed) {
       window.state.fieldReports = Array.from(fieldReportsMap.values());
+      if(window.state.pendingQueue?.length)window.state.pendingQueue=window.state.pendingQueue.filter(currentNotice);
       window.state.results = Array.from(results.values());
       window.state.dossiers = Array.from(dossiers.values());
     }
@@ -978,7 +986,7 @@ window.AT_SYNC = (() => {
         if (user !== window.currentUser || !window.AT_MAIL.canRetryNotices()) break;
         const result = await window.AT_MAIL.postNotice(op.payload, op.id, true);
         if (user !== window.currentUser) return;
-        if(result.error==="CODE_SUPERSEDED"){
+        if(["CODE_SUPERSEDED","MEETING_EXPIRED"].includes(result.error)){
           window.AT_STATE.dequeueSyncOp(op.id);
           continue;
         }

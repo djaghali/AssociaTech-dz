@@ -187,6 +187,7 @@ window.AT_SEED = (() => {
         }
         if(key==="AUDITOR")d.auditorCandidates=Array.from({length:4},(_,j)=>"محافظ/"+w+"/"+tail+"/"+pad(j+1));
         if(["REVIEW","ARCHIVE","POSTPONED"].includes(cs.history||key))historical(d,cs.history||key);
+        if(["APPROVED","PENDING"].includes(d.status)){d.submittedAt="";d.time="";}
         S.dossiers.push(d);
       });
     });

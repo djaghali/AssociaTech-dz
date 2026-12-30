@@ -6,7 +6,7 @@ window.AT_PAGES = (() => {
   const M = window.AT_MAIL;
 
   let assembliesViewMode = "table";
-  let calendarMonth = "2026-12";
+  let calendarMonth = window.AT_UTILS.algeriaDate().slice(0,7);
   const DEFAULT_ADMIN_OVERVIEW_WILAYA = "04";
   let adminOverviewWilaya = DEFAULT_ADMIN_OVERVIEW_WILAYA;
   let selectedOverviewCard = null;
@@ -102,13 +102,13 @@ window.AT_PAGES = (() => {
       );
     } else if (cardKey === "pending_dos" || cardKey === "approved_dos") {
       const stTarget = cardKey === "pending_dos" ? "PENDING" : "APPROVED";
-      const list = sortByW(D.filter(d => d.status === stTarget));
+      const list = sortByW(D.filter(d => stTarget==="APPROVED"?S.activeAppointment(d):d.status===stTarget));
       title = cardKey === "pending_dos" ? `طلبات الجمعيات العامة قيد الدراسة (${list.length})` : `الجمعيات العامة المبرمجة للميدان (${list.length})`;
       tableHtml = window.UI.table(
         ["الولاية", "الجمعية", "النوع", "التاريخ والمكان", "الممثل", "النصاب"],
         list.map(d => {
           const q = S.calculateQuorum(d);
-          const dateVal = d.date || d.submittedAt || "—";
+          const dateVal = d.date || d.submittedAt || "";
           return `<tr><td>${U.esc(U.wName(d.wilaya))}</td><td><b>${U.esc(d.assocName)}</b></td><td>${U.esc(U.gaType(d.type))}</td><td>${U.esc(dateVal)} — ${U.esc(d.place || "—")}</td><td>${U.esc(d.repName || "—")}</td><td>${q.quorumRequired} (${q.paidVotingCount}/${q.votingCount})</td></tr>`;
         })
       );
@@ -211,6 +211,7 @@ window.AT_PAGES = (() => {
   }
 
   function renderCalendar(dossiers) {
+    dossiers=dossiers.filter(d=>S.activeAppointment(d));
     const [y, m] = calendarMonth.split("-").map(Number);
     const firstDay = new Date(y, m - 1, 1).getDay();
     const daysInMonth = new Date(y, m, 0).getDate();
@@ -467,7 +468,7 @@ window.AT_PAGES = (() => {
           ${card("all_assocs", A.length, "جمعية مسجلة")}
           ${card("active_assocs", A.filter(a => a.status === "نشطة").length, "جمعية نشطة")}
           ${card("pending_dos", D.filter(d => d.status === "PENDING").length, "طلبات قيد الدراسة", "warn")}
-          ${card("approved_dos", D.filter(d => d.status === "APPROVED").length, "مبرمجة للميدان", "blue")}
+          ${card("approved_dos", D.filter(d => S.activeAppointment(d)).length, "مبرمجة للميدان", "blue")}
           ${card("pending_pv", pendPV, "محاضر بانتظار المفتشية", "purple")}
           ${card("archived_pv", `${Arc.length} (${accreditedPct}%)`, "محاضر معتمدة ومؤرشفة")}
           ${card("pending_appeals", Ap.filter(a => a.status === "PENDING").length, "طعون قيد الانتظار", "dang")}
@@ -544,10 +545,10 @@ window.AT_PAGES = (() => {
       const allVis = window.App.vis(window.state.dossiers);
       const list = allVis.filter(d => !["ARCHIVED", "CANCELED"].includes(d.status));
       const rows = list.map(d => {
-        const [sl, sc] = U.gaStatus(d.status);
+        const [sl, sc] = S.fieldRecord(d)?.review?[S.fieldRecord(d).label,"danger"]:d.status==="APPROVED"&&!d.submittedAt?["مقبولة","blue"]:U.gaStatus(d.status);
         const q = S.calculateQuorum(d);
         const ageLocked = S.hasPendingAgeAppeal(d.assocId, d.id);
-        const dateVal = d.date || d.submittedAt || "—";
+        const dateVal = d.date || d.submittedAt || "";
         return `<tr>
           <td>
             <b>${U.esc(d.assocName)}</b>
@@ -555,7 +556,7 @@ window.AT_PAGES = (() => {
             ${ageLocked ? `<div style="margin-top:3px">${U.badge("طعن معلّق", "danger")}</div>` : ""}
           </td>
           <td>${U.esc(U.gaType(d.type))}</td>
-          <td>${U.badge(sl, sc)}${S.fieldRecord(d)?`<div style="margin-top:5px">${U.badge(S.fieldRecord(d).label,S.fieldRecord(d).review?"danger":"info")}</div>`:""}</td>
+          <td>${U.badge(sl, sc)}${S.fieldRecord(d)&&!S.fieldRecord(d).review?`<div style="margin-top:5px">${U.badge(S.fieldRecord(d).label,S.fieldRecord(d).review?"danger":"info")}</div>`:""}</td>
           <td>${U.esc(dateVal)} ${U.esc(d.time || "")}</td>
           <td class="small">النصاب: <b>${q.quorumRequired}</b> (${q.paidVotingCount}/${q.votingCount})</td>
           <td>${U.esc(d.place || "—")}</td>
@@ -664,7 +665,7 @@ window.AT_PAGES = (() => {
     disputes() {
       const isInsp = window.App.role() === "INSPECTION";
       const canDecide = P.hasPerm("appeal.decide");
-      const rows = window.App.vis(window.state.appeals).map(a => {
+      const rows = window.App.vis(window.state.appeals).filter(a=>a.appealType==="CANDIDACY").map(a => {
         const [sl, sc] = U.decStatus(a.status);
         const needsReview = a.verificationStatus === "needs_review";
         let actionHtml = "";
@@ -693,7 +694,7 @@ window.AT_PAGES = (() => {
       });
 
       return window.UI.head(
-        "الطعون والنزاعات",
+        "طعون رفض الترشح",
         "",
         P.hasPerm("appeal.register") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.addAppeal()"><i class="fas fa-plus"></i> تسجيل وإحالة طعن</button>` : ""
       ) + `<div class="panel">${window.UI.table(["الطاعن", "NIN", "الجمعية", "الموضوع", "الحالة والتعليل", "إجراء"], rows)}</div>`;
@@ -763,13 +764,13 @@ window.AT_PAGES = (() => {
         <td><b>${U.esc(r.fullName)}</b></td>
         <td>${U.esc(r.grade || "—")}</td>
         <td>${U.esc(U.wName(r.wilaya))}</td>
-        <td class="ltr">${U.esc(r.email || "—")}</td>
+        <td class="ltr">${U.esc(r.email || "—")}<br><bdi>${U.esc(r.phone||r.mobile||r.telephone||"")}</bdi></td>
         <td class="ltr">${hideRepCodes ? U.badge("مخفي", "gray") : `<code>${U.esc(r.accessCode || "—")}</code>`}</td>
         <td>${U.badge("معتمد للتطبيق", "ok")}</td>
         ${canManageReps ? `<td><div class="row-actions">
           <button type="button" class="btn btn-sm btn-blue" onclick="AT_FLOWS.regenRepresentative('${U.esc(r.id)}')">إعادة توليد الكود</button>
           <button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.deleteRepresentative('${U.esc(r.id)}')">حذف الممثل</button>
-          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('representative','${U.esc(r.id)}')">تعديل البريد</button>
+          <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('representative','${U.esc(r.id)}')">تعديل البريد والهاتف</button>
         </div></td>` : ""}
       </tr>`);
       const rejectedRows = rejectedReps.map(r => `<tr>
@@ -806,7 +807,7 @@ window.AT_PAGES = (() => {
         "الإشعارات",
         "",
         P.hasPerm("notices.send") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.sendNotice()"><i class="fas fa-paper-plane"></i> إشعار جديد</button>` : ""
-      ) + `<div class="panel">${mine.length ? mine.map(n => `<div class="alert alert-info"><b>${U.esc(U.maskSensitiveText(n.title))}</b> <span class="small muted">— ${U.esc(n.sentAt)} • ${U.esc(n.by || "")}</span><br>${U.esc(U.maskSensitiveText(n.body))}</div>`).join("") : `<div class="empty">لا توجد إشعارات.</div>`}</div>`;
+      ) + `<div class="panel">${mine.length ? mine.map(n => `<div class="alert alert-info" style="border-inline-start:4px solid #08734f;padding:16px;line-height:1.85;overflow-wrap:anywhere"><b style="display:block;color:#065f3b">${U.esc(U.maskSensitiveText(n.title))}</b> <span class="small muted">— ${U.esc(n.sentAt)} • ${U.esc(n.by || "")}</span><div style="white-space:pre-line">${U.esc(U.maskSensitiveText(n.body))}</div></div>`).join("") : `<div class="empty">لا توجد إشعارات.</div>`}</div>`;
     },
 
     files() {
