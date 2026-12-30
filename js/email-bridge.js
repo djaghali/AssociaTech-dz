@@ -277,7 +277,33 @@ window.AT_MAIL = (() => {
     }
   }
 
+  function sendPush(target, title, body, data = {}) {
+    const url = window.AT_CONFIG?.staticBridgeUrl;
+    if (!url || !target) return Promise.resolve({ ok: false, skipped: true });
+    const filter = {};
+    if (target.assocId || String(target.id || "").startsWith("club-")) filter.assocId = target.assocId || target.id;
+    if (target.repId || (routeKindFor(target) === "representative" && target.id)) filter.repId = target.repId || target.id;
+    if (target.wilaya && target.wilaya !== "00") filter.wilaya = target.wilaya;
+    if (!filter.assocId && !filter.repId && !filter.wilaya) return Promise.resolve({ ok: false, skipped: true });
+    return fetch(url, {
+      method: "POST",
+      credentials: "omit",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "sendPush",
+        demoKey: window.AT_CONFIG?.demoBridgeKey || "",
+        filter,
+        title: String(title || "AssociaTech-DZ").slice(0, 140),
+        body: String(body || "").slice(0, 240),
+        data
+      })
+    }).then(r => r.json()).catch(() => ({ ok: false, skipped: true }));
+  }
+
   function sendMail(subject, body, target, type = "NOTICE", options = {}) {
+    if (["REP_ASSIGN", "GA_REQUEST", "INVITES", "APPEAL_DECISION", "PV_ACCREDITED", "REP_APPROVED", "REP_REJECTED", "NOTICE"].includes(type)) {
+      void sendPush(target, subject, body, { noticeType: type });
+    }
     if (isDriveOnly()) return Promise.resolve({ ok: false, error: "MAIL_DISABLED" });
     const to = effectiveMail(target);
     const test = window.AT_CONFIG?.testMailRouting || DEFAULT_TEST_ROUTING;
@@ -946,6 +972,7 @@ window.AT_MAIL = (() => {
     clearDeliveredRecipient,
     bridgeGet,
     sendMail,
+    sendPush,
     recipients,
     resolveRecipient,
     visibleFiles,

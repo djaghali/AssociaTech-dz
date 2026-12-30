@@ -109,3 +109,14 @@ REP_DEMO_ONLY: لا تحاول تجاوز الوضع المسجل.
 - عالج تسجيل الحضور والتصويت في معاملة محلية متسلسلة، واقرأ الحالة المحفوظة داخلها. أضف المتأخر المخوّل قبل آخر صوت. بعد التحقق من الوجه والاختيارات احفظ الورقة المجهولة ونتيجة cast معًا. عند التعادل الذي يستلزم دورًا إضافيًا مرّر المؤهلين للدور الفاصل. احفظ مرحلة الجلسة ووقت الإقفال حتى بعد إعادة تشغيل الهاتف.
 - عند آخر صوت تنتقل الواجهة تلقائيًا إلى NOTES. أوقف التصويت وتسجيل مشاركين جدد وألغ أي عمليات مسح متزامنة. لا تعِد فتح التصويت، ولا تغلق الجلسة نيابة عن الممثل. اعرض الملاحظات الاختيارية وزر «تأكيد نهاية الجلسة» فقط.
 - عند التأكيد وحده استدعِ confirmEnd واحفظ QUEUED مع التقرير النهائي في نفس المعاملة. أرسل submitFieldReport فورًا مع summary ولو فارغًا وsessionConfirmed=true وvotingClosed=true وvotingClosedAt بصيغة UTC ISO-8601 من closedAt. أعد إرسال الحمولة ذاتها عبر WorkManager إذا انقطع الاتصال، واحذف النسخة المؤقتة بعد الإقرار. لا ترسل سجل المشاركين المحلي مع أي رموز أو اختيارات. في حالة NO_QUORUM يبقى مسار التعليل دون تصويت.
+
+
+## المزامنة الآنية (`onChild*`) وإشعارات الهاتف المجانية (FCM — خطة Spark)
+
+- **الاستماع اللحظي منخفض الاستهلاك:**
+  - تستمع المنصة وتطبيقات الهاتف على المجموعات الكبيرة (`associatech_dz_clubs`, `associatech_dz_files`, `associatech_dz_archive`, `associatech_dz_field_reports`) عبر `onChildAdded` / `onChildChanged` / `onChildRemoved` المقيّدة بالولاية (`orderByChild("wilaya").equalTo(wilaya)`) أو بالجمعية (`assocId`) لتجنب إعادة تنزيل كامل المجموعة عند كل تعديل.
+- **تسجيل رمز إشعارات الهاتف (FCM Token):**
+  - في تطبيق الممثل (`action: "repMobile"`): أرسل `operation: "registerFcmToken"` مع `token` وبيانات الاعتماد (`repCode` / `deviceId`).
+  - في تطبيق الجمعية (`action: "clubMobile"`): أرسل `operation: "registerFcmToken"` مع `token`, `assocId`, `wilaya`, `code`.
+  - أو في وضع التجربة السريع عبر `action: "fcmRegister"` مع `{ token, role, wilaya, assocId, repId, deviceId }`.
+  - تُحفظ الرموز في عقدة `associatech_dz_fcm_tokens` وتُرسل التنبيهات عبر **FCM HTTP v1** من `Code.gs` مجاناً دون الحاجة إلى Cloud Functions أو خطة مدفوعة (يكفي تفعيل نطاق `https://www.googleapis.com/auth/firebase.messaging` في `appsscript.json` إذا طُلب عند إعادة النشر).

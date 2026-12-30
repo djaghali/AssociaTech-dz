@@ -845,8 +845,91 @@ function sendNoticeMessage_(data, recipient, attachment) {
     }
     if(guard)props.setProperty(guard.key,guard.value);
     cache.put(key, "1", 21600);
+    try {
+      const rec = data.recipient || {};
+      const pushFilter = {};
+      if (rec.assocId) pushFilter.assocId = String(rec.assocId);
+      if (rec.repId || (rec.kind === "representative" && rec.id)) pushFilter.repId = String(rec.repId || rec.id);
+      if (rec.wilaya) pushFilter.wilaya = String(rec.wilaya);
+      if (pushFilter.assocId || pushFilter.repId || pushFilter.wilaya) {
+        sendFcmPush_(pushFilter, String(data.subject || "[AssociaTech-DZ]").replace("[AssociaTech-DZ] ", ""), String(data.body || "").slice(0, 180), {
+          noticeType: String(data.noticeType || "NOTICE"),
+          assocId: pushFilter.assocId || "",
+          wilaya: pushFilter.wilaya || ""
+        });
+      }
+    } catch (pushErr) {}
     return jsonOut_({ ok: true, mailSent: true });
   });
+}
+
+/* ===================== إشعارات الهاتف المجانية (FCM HTTP v1) ===================== */
+function fcmRegisterToken_(info) {
+  const token = String(info?.token || "").trim();
+  if (token.length < 20 || token.length > 4096) return { ok: false, error: "FCM_TOKEN_INVALID" };
+  const tokenKey = bridgeDigest_(token).slice(0, 48);
+  const record = {
+    token: token,
+    role: String(info?.role || "CLUB").slice(0, 32),
+    wilaya: /^\d{2}$/.test(String(info?.wilaya || "")) ? String(info.wilaya) : "00",
+    assocId: String(info?.assocId || "").slice(0, 120),
+    repId: String(info?.repId || "").slice(0, 120),
+    deviceId: String(info?.deviceId || "").slice(0, 80),
+    updatedAt: new Date().toISOString()
+  };
+  repPut_("associatech_dz_fcm_tokens/" + tokenKey, record);
+  return { ok: true, tokenKey: tokenKey };
+}
+
+function sendFcmPush_(filter, title, body, extraData) {
+  try {
+    const allTokens = firebaseMailRecord_("associatech_dz_fcm_tokens");
+    if (!allTokens || typeof allTokens !== "object") return { ok: false, skipped: true, reason: "NO_TOKENS" };
+    const f = filter || {};
+    const targets = Object.entries(allTokens).filter(([, row]) => {
+      if (!row || typeof row.token !== "string" || row.token.length < 20) return false;
+      if (f.repId && row.repId !== f.repId) return false;
+      if (f.assocId && row.assocId !== f.assocId) return false;
+      if (f.wilaya && f.wilaya !== "00" && row.wilaya !== f.wilaya) return false;
+      if (f.role && row.role !== f.role) return false;
+      return true;
+    });
+    if (!targets.length) return { ok: true, sent: 0, matched: 0 };
+
+    const oauthToken = ScriptApp.getOAuthToken();
+    const endpoint = "https://fcm.googleapis.com/v1/projects/" + PROJECT_ID + "/messages:send";
+    let sent = 0;
+    targets.slice(0, 40).forEach(([key, row]) => {
+      try {
+        const res = UrlFetchApp.fetch(endpoint, {
+          method: "post",
+          contentType: "application/json",
+          headers: { Authorization: "Bearer " + oauthToken },
+          muteHttpExceptions: true,
+          payload: JSON.stringify({
+            message: {
+              token: row.token,
+              notification: {
+                title: String(title || "AssociaTech-DZ").slice(0, 140),
+                body: String(body || "").slice(0, 240)
+              },
+              data: Object.assign({ source: "AssociaTech-DZ" }, extraData || {}),
+              android: { priority: "high" }
+            }
+          })
+        });
+        const code = res.getResponseCode();
+        if (code >= 200 && code < 300) {
+          sent++;
+        } else if (code === 404 || String(res.getContentText() || "").indexOf("UNREGISTERED") >= 0) {
+          repPut_("associatech_dz_fcm_tokens/" + key, null);
+        }
+      } catch (e) {}
+    });
+    return { ok: true, sent: sent, matched: targets.length };
+  } catch (err) {
+    return { ok: false, skipped: true, reason: String(err) };
+  }
 }
 
 function pdfEscape_(value) {
@@ -1238,6 +1321,14 @@ function doPost(e) {
   if (data.action === "overviewTotals") {
     try { return jsonOut_(overviewTotals_()); }
     catch (error) { return jsonOut_({ok:false,error:"OVERVIEW_UNAVAILABLE"}); }
+  }
+  if (data.action === "fcmRegister") {
+    return jsonOut_(fcmRegisterToken_(data));
+  }
+  if (data.action === "sendPush") {
+    const allowedDemo = data.demoKey === "ATDZ-PAGES-DEMO-V1" || validBridgeKey_(data.key) || Boolean(data.portalAuth);
+    if (!allowedDemo) return jsonOut_({ ok: false, error: "BRIDGE_CREDENTIAL_REJECTED" });
+    return jsonOut_(sendFcmPush_(data.filter || {}, data.title || "AssociaTech-DZ", data.body || "", data.data || {}));
   }
   if (data.action === "repMobile") return repMobile_(data);
   if (data.action === "noticeRouting") {
@@ -2035,11 +2126,15 @@ function repAdminSessions_(p) {
 function repMobile_(p) {
   try{
     const routing=noticeRouting_(), action=p.operation;
-    if(!["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession","transferSession","reportNotHeld","confirmSessionEnd","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
+    if(!["confirmReceipt","syncCheckpoint","readCheckpoint","sessionStatus","resumeSession","emergencySession","transferSession","reportNotHeld","confirmSessionEnd","adminSessions","setSessionPaused","checkRepCode","listMyAssignments","startMyAssignment","sendVoteReceipt","uploadRepAttachment","retrieveRepAttachment","submitFieldReport","registerFcmToken"].includes(action))repFail_("REP_OPERATION_FORBIDDEN");
     if(!consumeRepBudget_(action))repFail_("DEMO_DAILY_LIMIT");
     return withScriptLock_(function(){
       try{
         if(routing.mode!==noticeRouting_().mode)repFail_("REP_RECEIPT_SCOPE");
+        if(action==="registerFcmToken"){
+          const rep=repAccountForAssignments_(p);
+          return jsonOut_(fcmRegisterToken_({token:p.token,role:"REP",wilaya:rep.wilaya,repId:rep.id,deviceId:p.deviceId||""}));
+        }
         if(["adminSessions","setSessionPaused"].includes(action))return repAdminSessions_(p);
         if(action==="reportNotHeld"){
           const rep=repAccountForAssignments_(p);
@@ -3368,6 +3463,9 @@ function clubWrite_(ctx){
       appointmentConfirmed:false,initialInviteSent:false,convocationRound:1,guestProofRequired:true,members:members.map(m=>({...m}))};
     clubAgenda_(p,a,meeting);link(meeting,Object.values(p.fileIds||{}));
     doc.dossiers=[...repList_(doc.dossiers),meeting];return meeting.id;
+  }
+  if(op==="registerFcmToken"){
+    return fcmRegisterToken_({token:p.token,role:"CLUB",wilaya:a.wilaya,assocId:a.id,deviceId:p.deviceId||""});
   }
   if(!open(d))repFail_("MEETING_CLOSED");
   if(op==="updateAgenda"){

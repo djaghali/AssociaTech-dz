@@ -38,6 +38,11 @@
       ".read": true,
       ".write": true,
       ".indexOn": ["wilaya", "assocId"]
+    },
+    "associatech_dz_fcm_tokens": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["wilaya", "assocId", "repId", "role"]
     }
   }
 }

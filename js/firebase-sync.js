@@ -851,6 +851,75 @@ window.AT_SYNC = (() => {
     overviewRequest = null;
   }
 
+  function wrapSingleChildSnap(childSnap) {
+    return {
+      exists: () => Boolean(childSnap && childSnap.exists()),
+      key: childSnap?.key || "",
+      val: () => childSnap?.val?.(),
+      forEach: cb => { if (childSnap && childSnap.exists()) cb(childSnap); }
+    };
+  }
+
+  function removeClubByKey(clubId) {
+    if (!clubId || !window.state) return false;
+    const prev = window.state.associations.length;
+    window.state.associations = window.state.associations.filter(a => a.id !== clubId && sanitizeKey(a.id, "club") !== clubId);
+    if (window.state.associations.length === prev) return false;
+    const keep = x => x.assocId !== clubId && sanitizeKey(x.assocId, "club") !== clubId;
+    window.state.dossiers = window.state.dossiers.filter(keep);
+    window.state.candidates = window.state.candidates.filter(keep);
+    window.state.appeals = window.state.appeals.filter(keep);
+    window.state.results = window.state.results.filter(keep);
+    seenDocMeta.delete(`club:${clubId}`);
+    return true;
+  }
+
+  function removeFileByKey(fileKey) {
+    if (!fileKey || !window.state) return false;
+    const prev = window.state.files.length;
+    window.state.files = window.state.files.filter(f => f.id !== fileKey && sanitizeKey(f.id, "file") !== fileKey);
+    seenDocMeta.delete(`file:${fileKey}`);
+    return window.state.files.length !== prev;
+  }
+
+  function removeArchiveByKey(arcKey) {
+    if (!arcKey || !window.state) return false;
+    const prev = (window.state.archive || []).length;
+    window.state.archive = (window.state.archive || []).filter(a => a.id !== arcKey && sanitizeKey(a.id, "arc") !== arcKey);
+    seenDocMeta.delete(`arc:${arcKey}`);
+    return (window.state.archive || []).length !== prev;
+  }
+
+  function removeFieldReportByKey(reportKey) {
+    if (!reportKey || !window.state) return false;
+    const prev = (window.state.fieldReports || []).length;
+    window.state.fieldReports = (window.state.fieldReports || []).filter(r => r.id !== reportKey && sanitizeKey(r.id, "rep") !== reportKey);
+    seenDocMeta.delete(`field-report:${reportKey}`);
+    return (window.state.fieldReports || []).length !== prev;
+  }
+
+  function listenCollectionChanges(targetRef, mergeFn, onRemoveFn, onRemoteChange) {
+    const canChild = typeof window.FB.onChildAdded === "function" && typeof window.FB.onChildChanged === "function";
+    if (!canChild) {
+      unsubscribers.push(window.FB.onValue(targetRef, snap => {
+        if (mergeFn(snap)) onRemoteChange();
+      }));
+      return;
+    }
+    const handleChild = childSnap => {
+      if (mergeFn(wrapSingleChildSnap(childSnap))) onRemoteChange();
+    };
+    unsubscribers.push(
+      window.FB.onChildAdded(targetRef, handleChild),
+      window.FB.onChildChanged(targetRef, handleChild)
+    );
+    if (typeof window.FB.onChildRemoved === "function" && typeof onRemoveFn === "function") {
+      unsubscribers.push(window.FB.onChildRemoved(targetRef, childSnap => {
+        if (onRemoveFn(childSnap?.key)) onRemoteChange();
+      }));
+    }
+  }
+
   function attachRealtimeListeners() {
     stopListeners();
     if (!window.FB) return;
@@ -882,48 +951,28 @@ window.AT_SYNC = (() => {
       );
 
       if (scope.isNat) {
-        unsubscribers.push(
-          window.FB.onValue(window.FB.ref(window.FB.db, COLS.clubs), snap => {
-            if (mergeClubSnapshot(snap)) onRemoteChange();
-          }),
-          window.FB.onValue(window.FB.ref(window.FB.db, COLS.governance), snap => {
-            if (mergeGovDocs([snap])) onRemoteChange();
-          }),
-          window.FB.onValue(window.FB.ref(window.FB.db, COLS.files), snap => {
-            if (mergeFilesSnapshot(snap)) onRemoteChange();
-          }),
-          window.FB.onValue(window.FB.ref(window.FB.db, COLS.archive), snap => {
-            if (mergeArchiveSnapshot(snap)) onRemoteChange();
-          }),
-          window.FB.onValue(window.FB.ref(window.FB.db, COLS.fieldReports), snap => {
-            if (mergeFieldReports(snap)) onRemoteChange();
-          })
-        );
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.clubs), mergeClubSnapshot, removeClubByKey, onRemoteChange);
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.governance), snap => mergeGovDocs([snap]), null, onRemoteChange);
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.files), mergeFilesSnapshot, removeFileByKey, onRemoteChange);
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.archive), mergeArchiveSnapshot, removeArchiveByKey, onRemoteChange);
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.fieldReports), mergeFieldReports, removeFieldReportByKey, onRemoteChange);
       } else {
         const w = scope.wilaya;
+        listenCollectionChanges(scopedCollectionRef(COLS.clubs, w), mergeClubSnapshot, removeClubByKey, onRemoteChange);
         unsubscribers.push(
-          window.FB.onValue(scopedCollectionRef(COLS.clubs, w), snap => {
-            if (mergeClubSnapshot(snap)) onRemoteChange();
-          }),
           window.FB.onValue(window.FB.ref(window.FB.db, `${COLS.governance}/national_summary`), snap => {
             if (mergeGovDocs([snap])) onRemoteChange();
           }),
           window.FB.onValue(window.FB.ref(window.FB.db, `${COLS.governance}/wilaya_${sanitizeKey(w, "00")}`), snap => {
             if (mergeGovDocs([snap])) onRemoteChange();
-          }),
-          window.FB.onValue(scopedCollectionRef(COLS.files, w), snap => {
-            if (mergeFilesSnapshot(snap)) onRemoteChange();
-          }),
-          window.FB.onValue(scopedCollectionRef(COLS.archive, w), snap => {
-            if (mergeArchiveSnapshot(snap)) onRemoteChange();
-          }),
-          window.FB.onValue(scopedCollectionRef(COLS.fieldReports, w), snap => {
-            if (mergeFieldReports(snap)) onRemoteChange();
           })
         );
+        listenCollectionChanges(scopedCollectionRef(COLS.files, w), mergeFilesSnapshot, removeFileByKey, onRemoteChange);
+        listenCollectionChanges(scopedCollectionRef(COLS.archive, w), mergeArchiveSnapshot, removeArchiveByKey, onRemoteChange);
+        listenCollectionChanges(scopedCollectionRef(COLS.fieldReports, w), mergeFieldReports, removeFieldReportByKey, onRemoteChange);
       }
     } catch (e) {
-      console.warn("تعذر تشغيل المستمع اللحظي onValue:", e);
+      console.warn("تعذر تشغيل المستمعات اللحظية:", e);
     }
   }
 

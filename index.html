@@ -107,7 +107,7 @@
   <script type="module">
     import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import {
-      getDatabase, ref, child, get, set, update, remove, runTransaction, onValue, off, query, orderByChild, equalTo
+      getDatabase, ref, child, get, set, update, remove, runTransaction, onValue, onChildAdded, onChildChanged, onChildRemoved, off, query, orderByChild, equalTo
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
     import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -133,7 +133,7 @@
         const dbUrl = cfg.databaseURL || "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
         const db = getDatabase(app, dbUrl);
         window.FB = {
-          db, ref, child, get, set, update, remove, runTransaction, onValue, off, query, orderByChild, equalTo,
+          db, ref, child, get, set, update, remove, runTransaction, onValue, onChildAdded, onChildChanged, onChildRemoved, off, query, orderByChild, equalTo,
           dbUrl,
           stateRef: ref(db, "associatech_dz/portal_state")
         };
