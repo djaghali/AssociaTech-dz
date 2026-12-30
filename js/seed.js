@@ -105,13 +105,21 @@ window.AT_SEED = (() => {
     m.option=id.slice(6)+" · "+m.label+" ("+m.wilayaLimit+" ولاية، "+m.clubCount+" جمعية)";
   }
   const pad=n=>String(n).padStart(2,"0");
-  function demoEmail(kind,w,index,modelId,mail={}){
-    const fallback=kind+"."+modelId.toLowerCase()+"."+w+"."+index+"@example.invalid";
-    if(kind==="association" || kind==="rep")return mail[kind]||fallback;
+  // Only generated demo records use these defaults. Never redirect registered mail.
+  const demoDefaults=Object.freeze({
+    association:"champdetirainmlila@gmail.com",
+    rep:"billallouaar81@gmail.com",
+    member:"popip0001000@gmail.com"
+  });
+  function demoMailbox(key,mail){
+    const value=String(mail?.[key]||"").trim();
+    return value && !/\.invalid$/i.test(value) ? value : demoDefaults[key];
+  }
+  function demoEmail(kind,w,index,modelId,mail){
+    if(kind==="association" || kind==="rep")return demoMailbox(kind,mail);
     if(["member","candidate","appeal"].includes(kind)){
-      if(!mail.member)return fallback;
       const tag=[modelId.slice(6),w,kind[0],index].join("-").toLowerCase().replace(/[^a-z0-9-]/g,"");
-      return mail.member.replace(/(\+[^@]*)?@/,"+"+tag+"@");
+      return demoMailbox("member",mail).replace(/(\+[^@]*)?@/,"+"+tag+"@");
     }
     return DEFAULT_CENTRAL_EMAIL;
   }
@@ -268,32 +276,54 @@ window.AT_SEED = (() => {
     return s;
   }
 
-  // Refresh only exact legacy placeholders when restoring a snapshot.
-  // Never rewrite addresses in a live assignment, signed report or custom record.
-  function refreshDemoMail(s,mail){
+  // A +tag is still the same inbox. Keep practice membership separate from the real mandate.
+  const inbox=value=>String(value||"").trim().toLowerCase().replace(/\+[^@]*@/,"@");
+  function practiceEmail(member,rep,model,w,index){
+    return inbox(member.email)===inbox(rep.email) ? demoEmail("member",w,index,model) : member.email;
+  }
+
+  // Repair generated contacts without rewriting active assignments or signed reports.
+  function refreshDemoMail(s,mail,realReps){
     const model=s.meta.demoModelId||s.meta.demoModel;
+    if(!Object.hasOwn(DEMO_MODELS,model))return;
+    const missing=r=>!String(r.email||"").trim() || /\.invalid\s*$/i.test(r.email);
+    const repAddresses=new Set(realReps.map(r=>inbox(r.email)).filter(Boolean));
     const update=(r,kind,w,n)=>{
-      const old=kind+"."+model.toLowerCase()+"."+w+"."+n+"@example.invalid";
-      if(r.email===old)r.email=demoEmail(kind,w,n,model,mail);
+      if(missing(r))r.email=demoEmail(kind,w,n,model,mail);
     };
     for(const r of s.representatives||[]){
       if(r.id?.startsWith("REP-"+model+"-"))update(r,"rep",r.wilaya,Number(r.id.slice(-2)));
     }
     for(const a of s.associations||[]){
-      if(!a.modelCase || !a.id.startsWith("ASS-"+model+"-"))continue;
+      if(!a.id?.startsWith("ASS-"+model+"-"))continue;
       const w=a.wilaya,tail=a.id.slice(-2);
       update(a,"association",w,tail);
-      const members=rows=>Object.values(rows||{}).forEach(m=>{
-        const prefix="MEM-"+a.id+"-";
-        if(!m.mailId?.startsWith(prefix))return;
-        const index=Number(m.mailId.slice(prefix.length));
-        if(m.email==="member."+model.toLowerCase()+"."+w+"."+tail+"-"+(index-1)+"@example.invalid")
-          m.email=demoEmail("member",w,tail+"-"+index,model,mail);
+      const roster=new Map(), prefix="MEM-"+a.id+"-";
+      const dossiers=s.dossiers.filter(d=>d.assocId===a.id && d.source==="MODEL");
+      const practice=new Set(dossiers.map(d=>d.practiceMemberId).filter(Boolean));
+      const shared=m=>practice.has(m.mailId) && repAddresses.has(inbox(m.email));
+      const repair=m=>missing(m) || shared(m);
+      const members=(rows,register)=>Object.values(rows||{}).forEach(m=>{
+        const id=m.mailId||"";
+        if(id==="GUEST-"+a.id+"-1"){
+          update(m,"member",w,tail+"-"+(roster.size+1));
+          return;
+        }
+        if(!id.startsWith(prefix) || !/^\d+$/.test(id.slice(prefix.length)))return;
+        // The same person may hold a real assignment and a demo membership.
+        if(repair(m)){
+          const index=tail+"-"+id.slice(prefix.length);
+          m.email=roster.get(id)||demoEmail("member",w,index,model,mail);
+          if(shared(m))m.email=demoEmail("member",w,index,model);
+        }
+        if(register)roster.set(id,m.email);
       });
-      members(a.members);
-      for(const d of s.dossiers||[])if(d.assocId===a.id && d.source==="MODEL" && !d.repSession && d.status!=="HELD")members(d.members);
-      for(const c of s.candidates||[])if(c.assocId===a.id && c.source==="MODEL")
-        update(c,"candidate",w,tail+"-"+c.id.slice(("CND-"+a.id+"-").length));
+      members(a.members,true);
+      for(const d of dossiers)if(!d.repSession && d.status!=="HELD")members(d.members,false);
+      for(const c of s.candidates||[])if(c.assocId===a.id && c.source==="MODEL"){
+        if(roster.has(c.mailId) && repair(c))c.email=roster.get(c.mailId);
+        else update(c,"candidate",w,tail+"-"+c.id.slice(("CND-"+a.id+"-").length));
+      }
       for(const r of s.appeals||[])if(r.assocId===a.id && r.source==="MODEL")update(r,"appeal",w,tail);
     }
   }
@@ -302,7 +332,6 @@ window.AT_SEED = (() => {
   const activeRep=r=>r && !virtual(r) && r.status==="APPROVED" && !r.deleted && r.active!==false;
   function practiceReps(s){return s.representatives.filter(r=>activeRep(r)&&r.wilaya==="04"&&r.nin&&r.accessCode);}
   function carryDemoAccounts(prev,next,cloud,mail){
-    if(mail)refreshDemoMail(next,mail);
     const reps=new Map(), accounts=new Map(), routes={...prev.settings.demoOfficeRoutes};
     const collect=doc=>{
       for(const r of Object.values(doc.representatives||{})){
@@ -323,6 +352,7 @@ window.AT_SEED = (() => {
     collect(prev);
     for(const doc of Object.values(cloud))if(doc)collect(doc);
     const keep=[...reps.values()].filter(activeRep);
+    refreshDemoMail(next,mail,keep);
     next.representatives=next.representatives.filter(virtual);
     next.accounts=next.accounts.filter(a=>a.role!=="REP" || next.representatives.some(r=>r.id===a.entityId));
     for(const r of keep){
@@ -341,5 +371,5 @@ window.AT_SEED = (() => {
     return eligible.length===1 ? eligible[0] : null;
   }
 
-  return { build, DEMO_MODELS, CASES, expected, demoEmail, cleanDemoNames, practiceReps, carryDemoAccounts };
+  return { build, DEMO_MODELS, CASES, expected, demoMailbox, demoEmail, practiceEmail, cleanDemoNames, practiceReps, carryDemoAccounts };
 })();

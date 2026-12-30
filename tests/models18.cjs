@@ -119,7 +119,7 @@ w.FB={db:{},ref:(db,path)=>path,get:async()=>({exists:()=>true,val:()=>({nationa
  v.archive=[{assocName:a.name}];const orig=a.name;seed.cleanDemoNames(v);
  assert.equal(a.name,"ASS/04/01");assert.equal(v.candidates[0].name,"مترشح/04/01/01");assert.equal(v.archive[0].assocName,orig);
  const no=seed.build("MODEL_1");
- assert.match(no.associations[0].email,/@example\.invalid$/);
+ assert.equal(no.associations[0].email,seed.demoMailbox("association"));
  assert.equal(seed.carryDemoAccounts(previous,no,{w:{representatives:[{...rep,status:"DELETED",deleted:true}]}}),null);
  assert.ok(!no.representatives.some(x=>x.id===rep.id));
  console.log("PASS");

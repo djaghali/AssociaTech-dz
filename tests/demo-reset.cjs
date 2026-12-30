@@ -25,6 +25,55 @@ const store=async(k,v)=>v===undefined?cache.get(k):v===null?cache.delete(k):cach
 const gov={national_summary:structuredClone(previous)};
 const data={governance:gov,clubs:previous.associations.map(club=>({club})),files:null};
 let written;
+// Only local doubles. Exercise the actual recipient lookup through MailApp.
+const sent=[];
+Object.assign(bridge,{
+  firebaseMailRecord_:path=>path.split("/").reduce((obj,key)=>obj?.[key],written),
+  withScriptLock_:fn=>fn(),jsonOut_:x=>x,
+  CacheService:{getScriptCache:()=>({get:()=>null,put(){}})},
+  MailApp:{sendEmail:to=>sent.push(to)}
+});
+function checkRoutes(s){
+  const d=s.dossiers.find(d=>d.practiceMemberId)||s.dossiers[0];
+  const m=d.members.find(m=>m.mailId===d.practiceMemberId)||d.members[0];
+  const virtual=s.representatives.find(r=>r.source==="MODEL" && r.status==="APPROVED");
+  assert.match(m.email,/^popip0001000\+.+@gmail\.com$/);
+  const routes=[
+    [{kind:"association",id:d.assocId,wilaya:d.wilaya},seed.demoMailbox("association")],
+    [{kind:"members",id:m.mailId,assocId:d.assocId,dossierId:d.id,wilaya:d.wilaya},m.email],
+    [{kind:"representative",id:virtual.id,wilaya:virtual.wilaya},seed.demoMailbox("rep")],
+    [{kind:"representative",id:rep.id,wilaya:rep.wilaya},rep.email]
+  ];
+  for(const [recipient,expected] of routes){
+    const n=sent.length;
+    const r=bridge.sendRoutedNotice_({recipient,mode:"registered",noticeType:"NOTICE",
+      subject:"[AssociaTech-DZ] Test",body:"Offline",noticeId:"MAIL-NOTICE-"+n},{wilaya:"*"},false);
+    assert.equal(r.mailSent,true,r.error);
+    assert.equal(sent.length,n+1);
+    assert.equal(sent[n],expected);
+  }
+}
+function checkRestore(s,prev){
+  const copy=structuredClone(s);
+  const mark=r=>{r.email="old@example.invalid";};
+  for(const a of copy.associations){
+    assert.equal(a.email,seed.demoMailbox("association"));
+    mark(a);
+    for(const m of a.members){
+      assert.match(m.email,/^popip0001000\+.+@gmail\.com$/);
+      mark(m);
+    }
+  }
+  for(const d of copy.dossiers)if(d.status!=="HELD")for(const m of d.members){
+    if(m.mailId===d.practiceMemberId)m.email="test+old@example.org";
+    else mark(m);
+  }
+  for(const r of [...copy.candidates,...copy.appeals,...copy.representatives])if(r.source==="MODEL")mark(r);
+  seed.carryDemoAccounts(prev,copy,gov,null);
+  for(const k of ["associations","dossiers","candidates","appeals","representatives","archive","settings","permissions"])
+    assert.ok(JSON.stringify(copy[k])===JSON.stringify(s[k]),s.meta.demoModelId+" restore "+k);
+  return copy;
+}
 w.FB={db:{},ref:(db,path)=>path,get:async()=>({exists:()=>true,val:()=>gov}),update:async(_,data)=>{written=data}};
 async function test(){
   w.state=previous;
@@ -74,7 +123,20 @@ async function test(){
     }
     assert.ok(await w.AT_SYNC.replaceDemoModel(s));
     D.verify(Object.fromEntries(Object.entries(w.AT_CONFIG.collections).map(([key,path])=>[key,written[path]])),s);
+    checkRoutes(s);
+    const restored=checkRestore(s,next);
+    assert.ok(await w.AT_SYNC.replaceDemoModel(restored));
+    checkRoutes(restored);
   }
+  assert.equal(sent.length,144);
+  const collision=S.normalize(seed.build("MODEL_16",{member:rep.email}));
+  await w.AT_FLOWS.prepareModelAccounts(next,collision,true,rep.id);
+  const meeting=collision.dossiers.find(d=>d.practiceMemberId);
+  const member=meeting.members.find(m=>m.mailId===meeting.practiceMemberId);
+  assert.match(member.email,/^popip0001000\+.+@gmail\.com$/);
+  assert.equal(collision.associations.find(a=>a.id===meeting.assocId).members.find(m=>m.mailId===member.mailId).email,member.email);
+  assert.equal(collision.representatives.find(r=>r.id===rep.id).email,rep.email);
+  console.log("PASS: 18 builds and 18 restores, 144 offline mail routes");
   // Drive the admin action with isolated IndexedDB and database doubles.
   let modal,db=structuredClone(written),writes=0;
   const table=new Map();
@@ -109,6 +171,9 @@ async function test(){
   assert.equal(writes,2,"active without reset must not replace");
   assert.equal(logouts,1);
   w.state.associations[0].testNote="saved in 16";
+  w.state.associations[0].email="association.model_16.04.01@example.invalid";
+  w.state.associations[0].members[0].email="member.model_16.04.01-1@example.invalid";
+  w.state.associations[0].members[1].email="custom@example.org";
   const permissions=JSON.stringify(w.state.permissions);
   choice.model="MODEL_18";
   await w.AT_FLOWS.installDemoModel();
@@ -119,6 +184,9 @@ async function test(){
   await w.AT_FLOWS.restorePreviousModel();
   assert.equal(writes,4,modal);
   assert.equal(w.state.associations[0].testNote,"saved in 16");
+  assert.equal(w.state.associations[0].email,seed.demoMailbox("association"));
+  assert.equal(w.state.associations[0].members[0].email,seed.demoEmail("member","04","01-1","MODEL_16"));
+  assert.equal(w.state.associations[0].members[1].email,"custom@example.org");
   await w.AT_FLOWS.installDemoModel();
   assert.equal(writes,5,modal);
   assert.equal(w.state.associations[0].testNote,"saved in 18");

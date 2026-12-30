@@ -3533,6 +3533,8 @@ window.AT_FLOWS = (() => {
       const proof=await makeIdentityProof_(rep.nin,rep.fullName,{});
       if(!proof || !member)throw Error("REP_CONFLICT");
       Object.assign(member,proof,{name:rep.fullName});
+      member.email=window.AT_SEED.practiceEmail(member,rep,next.meta.demoModelId||next.meta.demoModel,
+        d.wilaya,d.assocId.slice(-2)+"-"+member.mailId.split("-").pop());
       d.practiceMemberId=member.mailId;
       const club=next.associations.find(x=>x.id===d.assocId);
       Object.assign(club.members.find(m=>m.mailId===member.mailId),member);
@@ -3592,7 +3594,7 @@ window.AT_FLOWS = (() => {
       const mailFields={association:"الجمعيات",rep:"الممثلين الافتراضيين",member:"الأعضاء والمترشحين والطعون (يدعم +)"};
       let savedMail={};
       const showMail=!empty && !previous;
-      if(showMail)try{savedMail=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
+      if(!empty)try{savedMail=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
       const v=await window.UI.formModal({
         title:empty?"تصفير البيئة وتركها فارغة":previous?"استعادة النموذج السابق":"اختيار نموذج التجربة",
         desc:empty?"تُحذف بيانات التجربة النشطة والنماذج المحفوظة في هذا المتصفح. تبقى نسخة استرجاع واحدة والحسابات والإعدادات والصلاحيات.":"يستبدل هذا الإجراء البيانات النشطة في Firebase للتطبيقين. تُحفظ نسخة النموذج الحالي في هذا المتصفح مع إبقاء الإعدادات والصلاحيات.",
@@ -3601,7 +3603,7 @@ window.AT_FLOWS = (() => {
           ...(showMail?[
             {id:"model",label:"النموذج",type:"select",required:true,value:active||"MODEL_1",options:Object.entries(models).map(([id,m])=>[id,m.option])},
             {id:"reset",type:"checkbox",checkLabel:"تصفير النموذج المختار فقط والبدء ببياناته الأولية",value:false},
-            ...Object.entries(mailFields).map(([key,label])=>({id:"demo_"+key,type:"email",label:"بريد تجربة "+label+" — اختياري، يُحفظ في هذا المتصفح وتظهر العناوين في سجلات التجربة",value:savedMail[key]||""})),
+            ...Object.entries(mailFields).map(([key,label])=>({id:"demo_"+key,type:"email",label:"بريد تجربة "+label+" — عند تركه فارغًا يُستخدم البريد الافتراضي",value:window.AT_SEED.demoMailbox(key,savedMail)})),
             ...(participant?[{id:"practice",type:"checkbox",checkLabel:"إدراج "+participant.fullName+" كعضو في حالات الاختبار داخل الجلسات التي يديرها وفي إجراءات الجمعية عند الإنشاء أو التصفير",value:true}]:[])
           ]:[]),
           {id:"confirm",type:"checkbox",checkLabel:"أوافق على استبدال النموذج النشط في Firebase",value:false}
@@ -3611,7 +3613,9 @@ window.AT_FLOWS = (() => {
       const id=empty?"":previous||v.model;
       if(!empty && !Object.hasOwn(models,id))return;
       if(!empty && !previous && id===active && !v.reset)return window.UI.toast("النموذج نشط بالفعل.","warn");
-      const mail=showMail?Object.fromEntries(Object.keys(mailFields).map(k=>[k,v["demo_"+k]||""])):null;
+      const mail=empty?null:Object.fromEntries(Object.keys(mailFields).map(k=>[
+        k,window.AT_SEED.demoMailbox(k,showMail?{[k]:v["demo_"+k]}:savedMail)
+      ]));
       if(mail && Object.values(mail).some(x=>x && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(x)))return window.UI.toast("تحقّق من عناوين التجربة.","err");
       if(!window.FB || window.AT_SYNC.isCloudLoading() || prev.sessionDirty?.count || (!empty && window.AT_SYNC.getDataSyncQueue().length))
         return window.UI.toast("أكمل مزامنة البيانات والملفات قبل تبديل النموذج.","warn");
@@ -3669,7 +3673,7 @@ window.AT_FLOWS = (() => {
         if(cleanup && !(await M.cleanupDemo(cleanup)).ok)throw Error("CLEANUP");
         if(!empty){
           if(active)await modelSnapshot("previous",local);
-          if(mail)try{localStorage.setItem(mailKey,JSON.stringify(mail));}catch{}
+          if(showMail)try{localStorage.setItem(mailKey,JSON.stringify(mail));}catch{}
           window.UI.toast("تم تفعيل "+models[id].label+". اختر حسابك للدخول.","ok");
           await window.App.logout();
           return;
