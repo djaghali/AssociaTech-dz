@@ -3053,22 +3053,52 @@ function cleanupDemo_(p){
 }
 
 function clubMobile_(p){
+  if(["listWilayas","listClubs","resolveClub"].includes(p.operation))return clubDirectory_(p);
   if(!repIdOk_(p.assocId)||!/^\d{2}$/.test(p.wilaya)||typeof p.code!=="string"||!p.code)repFail_("CLUB_SCOPE");
   const path="associatech_dz_clubs/"+p.assocId, r=repFetch_(path,{headers:{"X-Firebase-ETag":"true"}});
   const doc=JSON.parse(r.getContentText()), a=doc?.club, b=a?.boardTransition, op=p.operation;
   if(!a||doc.deleted||a.deleted||a.id!==p.assocId||a.wilaya!==p.wilaya||doc.wilaya!==p.wilaya||a.accessCode!==p.code)repFail_("CLUB_SCOPE");
-  const dossiers=repList_(doc.dossiers), d=dossiers.find(x=>x.id===p.dossierId && x.assocId===a.id && !x.deleted);
-  const now=new Date().toISOString();
-  if(op==="getClubState")return {ok:true,rev:doc.rev||0,registrationConfirmed:!!(a.registrationConfirmedAt||a.initialRegistrationConfirmedAt||a.initialRegistrationConfirmed||a.registrationConfirmed),
+  const dossiers=repList_(doc.dossiers).filter(x=>!x.deleted&&x.assocId===a.id&&(!x.wilaya||x.wilaya===a.wilaya));
+  const d=dossiers.find(x=>x.id===p.dossierId),now=new Date().toISOString();
+  const closed=!!(a.registrationConfirmedAt||a.initialRegistrationConfirmedAt||a.initialRegistrationConfirmed||a.registrationConfirmed||b||
+    dossiers.some(x=>x.appointmentConfirmed||x.repSession||["HELD","ARCHIVED","ACCREDITED"].includes(x.status)));
+  const members=repList_(a.members!=null||a.registerEstablished?a.members:dossiers.slice(-1)[0]?.members).filter(x=>!clubGuest_(x));
+  const locked=dossiers.some(x=>{
+    if(!x.repSession||x.status!=="APPROVED")return false;
+    const s=fieldState_(x);return !!(s.phase||s.deviceId||s.terminal);
+  });
+  const h=r.getAllHeaders(),etag=h.ETag||h.Etag||h.etag;
+  if(!etag)repFail_("CLUB_REFRESH");
+  const rev=Number(doc.rev||0),stamp=bridgeDigest_(etag);
+  const ctx={p,a,doc,d,dossiers,members,closed,locked,stamp,now};
+  if(op==="getClubState")return {ok:true,rev,stamp,fieldLocked:locked,registrationConfirmed:closed,
     stage:b?.stage||"",mandateId:b?.mandateId,reportId:b?.reportId,
     winners:repList_(b?.winners).map(x=>({candidateId:x.candidateId,name:x.name}))};
-  if(p.rev!==Number(doc.rev||0))repFail_("CLUB_REFRESH");
-  for(const meeting of dossiers)if(meeting.repSession && meeting.status==="APPROVED"){
-    const s=fieldState_(meeting);
-    if(s.phase || s.deviceId || s.terminal)repFail_("FIELD_LOCK");
+  if(op==="syncClub"||op==="getClubProfile")return clubView_(ctx);
+  if(op==="listMinutes"||op==="getMinutesPdf")return clubArchive_(a,p);
+  if(op==="getDocument"){
+    const f=clubFile_(a,p.fileId,d?.id),file=DriveApp.getFileById(f.driveId);
+    if(!canReadFile_(file,{assocId:a.id,wilaya:a.wilaya}))repFail_("CLUB_FILE");
+    const dataBase64=Utilities.base64Encode(file.getBlob().getBytes());
+    if(bridgeDigest_(dataBase64)!==f.contentDigest)repFail_("CLUB_FILE_CONFLICT");
+    return {ok:true,fileId:f.id,fileName:f.name,mimeType:f.mime,dataBase64};
   }
+  const legacy=["confirmRegistration","submitInstallation","addGuest","appealCandidacy"].includes(op);
+  if(p.dossierId&&!d)repFail_("MEETING_CLOSED");
+  if(!legacy&&!repIdOk_(p.requestId))repFail_("CLUB_REQUEST_ID");
+  if(p.requestId && !repIdOk_(p.requestId))repFail_("CLUB_REQUEST_ID");
+  const digest=p.requestId?bridgeDigest_(JSON.stringify({...p,code:undefined})):"";
+  if(p.requestId&&doc.clubAck?.id===p.requestId){
+    if(digest!==doc.clubAck.digest)repFail_("CLUB_CONFLICT");
+    return {ok:true,duplicate:true,rev:doc.clubAck.rev,recordId:doc.clubAck.recordId};
+  }
+  if(p.rev!==rev||((!legacy||p.stamp!==undefined)&&p.stamp!==stamp))repFail_("CLUB_REFRESH");
+  if(locked)repFail_("FIELD_LOCK");
+  if(a.active===false||["معاقبة","متوقفة","SUSPENDED","INACTIVE"].includes(a.status))repFail_("CLUB_INACTIVE");
+  if(op==="uploadDocument")return {...clubUpload_(a,p,d,now),rev,stamp};
+  let recordId="";
   if(op==="confirmRegistration"){
-    if(!repList_(a.members).length)repFail_("EMPTY_REGISTER");
+    if(!members.length)repFail_("EMPTY_REGISTER");
     a.initialRegistrationConfirmed=true;if(!a.initialRegistrationConfirmedAt)a.initialRegistrationConfirmedAt=now;
   }else if(op==="submitInstallation"){
     if(!b || !["INSTALLATION","DOCUMENTS"].includes(b.stage)||!b.mandateId||b.mandateId!==p.mandateId||
@@ -3088,33 +3118,273 @@ function clubMobile_(p){
     b.installation={mandateId:b.mandateId,reportId:b.reportId,minutesId:f.id,presidentId:p.presidentId,positions,submittedAt:now};
     b.stage="DOCUMENTS";
   }else if(op==="addGuest"){
-    if(!d||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||d.repSession||d.startedAt)repFail_("INVITATIONS_CLOSED");
-    const guest=p.guest, members=repList_(d.members);
-    if(!guest?.identityBox||!repIdentityRows_([guest])[0]||!guest.labelBox||!repIdOk_(guest.mailId)||
-       members.concat(repList_(a.members)).some(m=>m.mailId===guest.mailId||m.ninTag===guest.ninTag))repFail_("GUEST_INVALID");
-    const row={mailId:guest.mailId,name:"مدعو",position:"مدعو",guestOnly:true,category:"NON_VOTING",paid:false,
-      email:String(guest.email||"").slice(0,254),ninTag:guest.ninTag,identityBox:guest.identityBox,labelBox:guest.labelBox};
+    if(!d||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||d.repSession||d.startedAt||d.sessionStarted||Number(d.convocationRound||1)>1)repFail_("INVITATIONS_CLOSED");
+    const guest=p.guest, attendees=repList_(d.members);
+    if(!guest?.identityBox||!guest.ninTag||!repIdentityRows_([guest])[0]||!guest.labelBox||!repIdOk_(guest.mailId)||
+       attendees.concat(members).some(m=>m.mailId===guest.mailId||clubTag_(m)===guest.ninTag))repFail_("GUEST_INVALID");
+    const row={...clubProof_(a,guest),mailId:guest.mailId,position:"مدعو",guestOnly:true,category:"NON_VOTING",paid:false};
     if(d.guestProofRequired){
       if(!guest.proofFileId || !repList_(d.attachments).some(f=>(f.id||f.fileId)===guest.proofFileId && f.category==="إثبات الصفة"))repFail_("PROOF_REQUIRED");
       row.proofFileId=guest.proofFileId;
     }
-    row.identityBox=repBox_(guest.identityBox);
-    row.labelBox={iv:guest.labelBox.iv,data:guest.labelBox.data};
-    const name=repLabelReader_(d)(row.labelBox,row.ninTag);
-    if(!name.trim() || name.length>200)repFail_("GUEST_INVALID");
-    d.members=[...members,row];
+    d.members=[...attendees,row];
   }else if(op==="appealCandidacy"){
     const candidate=repList_(doc.candidates).find(x=>x.id===p.candidateId&&x.dossierId===d?.id&&x.assocId===a.id&&x.status==="REJECTED");
     const appeals=repList_(doc.appeals);
-    if(d?.type!=="AGE"||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||!candidate||
-      !p.ninTag || !repList_(a.members).some(m=>m.ninTag===p.ninTag&&m.mailId&&m.mailId===candidate.mailId)||
-      !String(p.reason||"").trim()||appeals.some(x=>x.candidateId===candidate.id))repFail_("APPEAL_INVALID");
+    if(d?.type!=="AGE"||!["PENDING","APPROVED"].includes(d.status)||d.appointmentConfirmed||d.repSession||!candidate||
+      !p.ninTag || !members.some(m=>clubTag_(m)===p.ninTag&&m.mailId&&m.mailId===candidate.mailId)||
+      typeof p.reason!=="string"||!p.reason.trim()||p.reason.length>700||appeals.some(x=>x.candidateId===candidate.id))repFail_("APPEAL_INVALID");
     doc.appeals=[...appeals,{id:"APP-"+Utilities.getUuid(),appealType:"CANDIDACY",candidateId:candidate.id,dossierId:d.id,
-      assocId:a.id,wilaya:a.wilaya,appellant:candidate.name,position:candidate.position,subject:String(p.reason).slice(0,700),status:"PENDING",createdAt:now}];
-  }else repFail_("CLUB_OPERATION");
-  const h=r.getAllHeaders(),etag=h.ETag||h.Etag||h.etag;
-  if(!etag)repFail_("CLUB_REFRESH");
+      assocId:a.id,wilaya:a.wilaya,assocName:a.name,appellant:candidate.name,email:candidate.email||"",fileId:p.fileId?clubFile_(a,p.fileId,d.id).id:"",position:candidate.position,subject:String(p.reason).slice(0,700),status:"PENDING",createdAt:now}];
+  }else recordId=clubWrite_(ctx);
+  if(op==="addGuest")recordId=p.guest.mailId;
+  if(op==="appealCandidacy")recordId=doc.appeals[doc.appeals.length-1].id;
+  if(p.requestId)doc.clubAck={id:p.requestId,digest,recordId,rev:rev+1};
+  else delete doc.clubAck;
   doc.rev=Number(doc.rev||0)+1;doc.updatedAt=now;doc.originDevice="clubMobile";doc.opId=Utilities.getUuid();
   repFetch_(path,{method:"put",headers:{"if-match":etag},contentType:"application/json",payload:JSON.stringify(doc)});
-  return {ok:true,rev:doc.rev};
+  return {ok:true,rev:doc.rev,recordId};
+}
+
+// Club mobile additions. All writes use the same lock, scoped club and CAS as V40.
+function clubDirectory_(p){
+  const manager=p.operation==="listWilayas"||p.operation==="listClubs";
+  if(typeof p.code!=="string"||!p.code||(!/^\d{2}$/.test(p.wilaya||"")&&p.operation!=="listWilayas"))repFail_("CLUB_SCOPE");
+  if(manager){
+    const gov=firebaseMailRecord_("associatech_dz_governance/national_summary");
+    if(!p.username||!repList_(gov?.accounts).some(u=>u.role==="ADMIN-ALL"&&u.username===p.username&&u.active!==false&&!u.deleted&&u.code===p.code))repFail_("CLUB_SCOPE");
+    if(gov.demoEmpty)return {ok:true,wilayas:[],clubs:[],empty:true};
+  }
+  const rows=repList_(firebaseMailRecord_("associatech_dz_clubs")).filter(c=>!c.deleted&&c.club&&!c.club.deleted&&
+    c.wilaya===c.club.wilaya && (!c.clubId||c.clubId===c.club.id) && (manager||c.club.accessCode===p.code));
+  const wilayas=Array.from(new Set(rows.map(c=>c.wilaya))).sort();
+  if(p.operation==="listWilayas")return {ok:true,wilayas,empty:!wilayas.length};
+  const clubs=rows.filter(c=>c.wilaya===p.wilaya).map(c=>clubPick_(c.club,"id name wilaya status"));
+  if(!manager && clubs.length!==1)repFail_("CLUB_SCOPE");
+  return {ok:true,clubs,empty:!clubs.length};
+}
+function clubPick_(x,fields){
+  const out={};
+  for(const k of fields.split(" "))if(x[k]!=null && ["string","boolean","number"].includes(typeof x[k]))out[k]=x[k];
+  return out;
+}
+function clubText_(v,n){
+  if(typeof v!=="string"||!v.trim()||v.length>n||/[\u0000-\u0008]/.test(v))repFail_("CLUB_INPUT");
+  return v.trim();
+}
+function clubGuest_(m){
+  return m.guestOnly===true||m.category==="NON_VOTING"||/^(ممثل الأنصار|ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(m.position);
+}
+function clubTag_(m){
+  return m.ninTag || (idNin_(m.nin)?bridgeDigest_("ATDZ-NIN2|"+idNin_(m.nin)):"");
+}
+function clubName_(a,m){
+  return m.labelBox ? repLabelReader_({assocId:a.id,wilaya:a.wilaya})(m.labelBox,m.ninTag) : m.name;
+}
+function clubProof_(a,v){
+  const identityBox=repBox_(v?.identityBox),ninTag=v?.ninTag;
+  if(!identityBox||!v?.labelBox||!/^[a-f0-9]{64}$/.test(ninTag||""))repFail_("IDENTITY_INVALID");
+  const row={identityBox,ninTag,labelBox:{iv:v.labelBox.iv,data:v.labelBox.data},nin:"—",name:"عضو",email:""};
+  const name=clubText_(clubName_(a,row),200);
+  if(name==="عضو"||name==="مدعو")repFail_("IDENTITY_INVALID");
+  if(v.email){
+    row.email=clubText_(v.email,254);
+    if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(row.email))repFail_("CLUB_EMAIL");
+  }
+  return row;
+}
+function clubFile_(a,id,did){
+  if(!repIdOk_(id))repFail_("CLUB_FILE");
+  const rec=firebaseMailRecord_("associatech_dz_files/"+id),f=rec?.file;
+  if(!f||rec.deleted||f.deleted||f.id!==id||f.wilaya!==a.wilaya||f.assocId!==a.id||!f.driveId||
+     f.fromRole!=="CLUB"||f.source!=="CLUB_APP"||(f.dossierId&&f.dossierId!==did))repFail_("CLUB_FILE");
+  return f;
+}
+function clubUpload_(a,p,d,now){
+  const bytes=repBytes_(p),category=clubText_(p.category,100);
+  if(!/^CLF-[A-Za-z0-9_-]{8,96}$/.test(p.fileId)||p.dossierId&&!d)repFail_("CLUB_FILE");
+  const path="associatech_dz_files/"+p.fileId, scope={assocId:a.id,wilaya:a.wilaya};
+  const old=firebaseMailRecord_(path),hash=bridgeDigest_(p.dataBase64);
+  if(old){
+    const f=clubFile_(a,p.fileId,d?.id);
+    if(f.contentDigest!==hash||f.category!==category||f.name!==p.fileName||f.mime!==p.mimeType||(f.dossierId||"")!==(d?.id||""))repFail_("CLUB_FILE_CONFLICT");
+    return {ok:true,fileId:f.id,duplicate:true};
+  }
+  const settings=firebaseMailRecord_("associatech_dz_governance/national_summary/settings");
+  if(bytes.length>1024*(Number(settings?.maxFileKB)||700))repFail_("CLUB_FILE_SIZE");
+  const folder=getOrCreateFolder_();
+  let file=existingUpload_(folder,p.fileName,scope,p.fileId,false);
+  if(file&&bridgeDigest_(Utilities.base64Encode(file.getBlob().getBytes()))!==hash)repFail_("CLUB_FILE_CONFLICT");
+  if(!file){
+    file=folder.createFile(Utilities.newBlob(bytes,p.mimeType,p.fileName));
+    storeScope_(file,scope,p.fileId,false);
+  }
+  const local=firebaseMailRecord_("associatech_dz_governance/wilaya_"+a.wilaya+"/entities");
+  const bureau=repList_(local||firebaseMailRecord_("associatech_dz_governance/national_summary/entities"))
+    .filter(e=>e.type==="BUREAU"&&e.wilaya===a.wilaya&&e.id&&!e.deleted&&e.active!==false);
+  const f={...scope,toKey:"assoc:"+a.id,toLabel:a.name,sharedWith:bureau.map(e=>"ent:"+e.id),
+    id:p.fileId,dossierId:d?.id||"",category,name:p.fileName,mime:p.mimeType,size:bytes.length,
+    subject:category,fromRole:"CLUB",fromName:a.name,fromUser:a.id,source:"CLUB_APP",status:"STORED",driveId:file.getId(),
+    driveUrl:file.getUrl(),createdAt:now,updatedAt:now,contentDigest:hash};
+  if(!repCreate_(path,{...scope,fileId:f.id,file:f,updatedAt:now,rev:1,originDevice:"clubMobile",opId:f.id}))repFail_("CLUB_FILE_CONFLICT");
+  return {ok:true,fileId:f.id};
+}
+function clubArchive_(a,p){
+  const own=x=>x&&!x.deleted&&x.assocId===a.id&&x.wilaya===a.wilaya&&x.inspectionVisa&&x.accreditedAt;
+  const valid=(x,r)=>x?.originalArchiveId===r.id&&x.assocId===a.id&&x.wilaya===a.wilaya&&x.visaDate&&x.inspectionVisa&&!x.deleted;
+  if(p.operation==="listMinutes"){
+    const minutes=repList_(firebaseMailRecord_("associatech_dz_archive")).filter(own).map(r=>({
+      ...clubPick_(r,"id dossierId documentKind type heldAt inspectionVisa visaDate accreditedAt"),
+      corrections:repList_(r.corrections).filter(c=>valid(c,r)).map(c=>clubPick_(c,"id inspectionVisa visaDate"))}));
+    return {ok:true,minutes};
+  }
+  if(!repIdOk_(p.archiveId))repFail_("MINUTES_INVALID");
+  const r=firebaseMailRecord_("associatech_dz_archive/"+p.archiveId);
+  if(!own(r)||r.id!==p.archiveId)repFail_("MINUTES_INVALID");
+  let printable=r;
+  if(p.correctionId){
+    const c=repList_(r.corrections).find(x=>x.id===p.correctionId&&valid(x,r));
+    if(!c)repFail_("MINUTES_INVALID");
+    printable={...r,...clubPick_(c,"inspectionVisa visaDate place inspectionNote issuerRole qrImage"),originalVisa:r.inspectionVisa,correctionReason:c.reason||"مستند مؤيد محفوظ لدى المفتشية"};
+  }
+  const pdf=reportPdf_(printable,a,r.id);
+  return {ok:true,archiveId:r.id,mimeType:"application/pdf",fileName:pdf.getName(),dataBase64:Utilities.base64Encode(pdf.getBytes())};
+}
+function clubView_(ctx){
+  const {p,a,doc,dossiers,members,closed,locked,stamp}=ctx;
+  const person=m=>({...clubPick_(m,"mailId email position category paid guestOnly"),name:clubName_(a,m),ninTag:clubTag_(m),
+    paymentStatus:m.paid?"PAID":m.pendingPayment?.id?"PENDING":"UNPAID",receiptId:m.pendingPayment?.id||m.paymentReceipt?.id||""});
+  const decision=x=>clubPick_(x,"id dossierId name appellant candidateGroup position candidateId mailId status decisionNote createdAt submittedAt requestFileId fileId pvId visa");
+  const files=items=>repList_(items).map(x=>clubPick_(x,"id fileId category name size date dossierId mime"));
+  const result={ok:true,rev:Number(doc.rev||0),stamp,registrationConfirmed:closed,fieldLocked:locked,
+    club:clubPick_(a,"id name wilaya level status accreditation email address phone presidentName registerEstablished"),
+    members:members.map(person),applications:repList_(a.membershipApplications).map(x=>({...decision(x),name:clubName_(a,x)})),
+    resignations:repList_(a.resignationRequests).map(decision),
+    candidates:repList_(doc.candidates).filter(x=>x.assocId===a.id&&!x.deleted).map(decision),
+    appeals:repList_(doc.appeals).filter(x=>x.assocId===a.id&&x.appealType==="CANDIDACY"&&!x.deleted).map(decision),
+    dossiers:dossiers.map(x=>({...clubPick_(x,"id type status submittedAt time place fiscalYear fiscalPeriod executiveSeats convocationRound initialInviteIssued initialInviteSent appointmentConfirmed appointmentConfirmedAt finalInviteSent decisionNote guestProofRequired approvedArchiveId"),
+      phase:x.repSession?fieldState_(x).phase||"READY":"",agenda:Object.values(x.agenda||{}).filter(y=>typeof y==="string"),
+      auditorCandidates:Object.values(x.auditorCandidates||{}).filter(y=>typeof y==="string"),
+      attachments:files(x.attachments),guests:repList_(x.members).filter(clubGuest_).map(person)}))};
+  const b=a.boardTransition;
+  if(b)result.board={...clubPick_(b,"stage mandateId reportId dossierId"),winners:repList_(b.winners).map(x=>clubPick_(x,"candidateId name")),
+    minutesId:b.installation?.minutesId,positions:repList_(b.installation?.positions).map(x=>clubPick_(x,"candidateId position"))};
+  if(p.operation==="syncClub"){
+    result.minutes=clubArchive_(a,{operation:"listMinutes"}).minutes;
+    result.files=files(repList_(firebaseMailRecord_("associatech_dz_files")).filter(x=>!x.deleted).map(x=>x.file)
+      .filter(f=>f&&!f.deleted&&f.fromRole==="CLUB"&&f.source==="CLUB_APP"&&f.assocId===a.id&&f.wilaya===a.wilaya));
+  }
+  return result;
+}
+function clubAgenda_(p,a,d){
+  for(const key of ["applicationIds","resignationIds","fileIds","auditorCandidates"])if(p[key]!=null&&!Array.isArray(p[key]))repFail_("CLUB_INPUT");
+  const items=(value,n)=>Array.from(new Set(Object.values(value||{}).map(x=>clubText_(x,n))));
+  const agenda=items(p.agenda,500),auditors=items(p.auditorCandidates,200);
+  if(!Array.isArray(p.agenda)||agenda.length>100||agenda.some(x=>/^قبول\s+(استقالة|انخراط)/.test(x)))repFail_("AGENDA_INVALID");
+  if((auditors.length || agenda.some(x=>/(انتخاب|اختيار|تعيين|اقتراح).*محافظ.*الحسابات/.test(x)))&&auditors.length<3)repFail_("AUDITORS_INVALID");
+  if(auditors.length&&!agenda.some(x=>/محافظ.*الحسابات/.test(x)))agenda.push("انتخاب محافظ الحسابات");
+  if(d.type==="AGE"){
+    if(!Number.isInteger(p.executiveSeats)||p.executiveSeats<1||p.executiveSeats>100)repFail_("SEATS_INVALID");
+    d.executiveSeats=p.executiveSeats;
+    for(const title of ["انتخاب رئيس الجمعية","انتخاب أعضاء المكتب التنفيذي"])if(!agenda.includes(title))agenda.push(title);
+  }
+  const select=(ids,rows,title)=>items(ids,180).map(id=>{
+    const item=repList_(rows).find(x=>x.id===id&&x.status==="PENDING_GA");
+    if(!item)repFail_("REQUEST_INVALID");
+    const name=clubText_(clubName_(a,item),200);
+    if(agenda.includes(title+name))repFail_("AMBIGUOUS_REQUEST");
+    agenda.push(title+name);
+    return title==="قبول انخراط "?{applicationId:id,name,ninTag:item.ninTag}:
+      {requestId:id,name,ninTag:item.ninTag,mailId:item.mailId,position:item.position};
+  });
+  d.membershipApplicants=select(p.applicationIds,a.membershipApplications,"قبول انخراط ");
+  d.resignationRequests=select(p.resignationIds,a.resignationRequests,"قبول استقالة ");
+  if(!agenda.length)repFail_("AGENDA_INVALID");
+  d.agenda=agenda;d.auditorCandidates=auditors;
+}
+function clubWrite_(ctx){
+  const {p,doc,a,d,dossiers,members,closed,now}=ctx,op=p.operation;
+  const scope={wilaya:a.wilaya,assocId:a.id,assocName:a.name};
+  const uid=prefix=>prefix+"-"+Utilities.getUuid();
+  const match=()=>{
+    const r=members.filter(m=>m.mailId&&m.mailId===p.mailId&&p.ninTag&&clubTag_(m)===p.ninTag);
+    if(r.length!==1)repFail_("MEMBER_INVALID");
+    return r[0];
+  };
+  const open=x=>x&&["APPROVED","PENDING"].includes(x.status)&&!x.appointmentConfirmed&&!x.repSession&&!x.startedAt&&!x.sessionStarted&&
+    !x.sessionStartedAt&&!x.sessionClosed&&!x.cancelledAt&&!x.canceledAt&&!x.approvedReportId&&!x.noQuorumReportId&&!repList_(x.attendanceSheet).length&&Number(x.convocationRound||1)===1;
+  const link=(meeting,ids)=>{
+    const rows=repList_(meeting.attachments);
+    for(const id of ids){
+      const f=clubFile_(a,id,meeting.id);
+      if(!rows.some(r=>(r.id||r.fileId)===id))rows.push({id,name:f.name,size:f.size,category:f.category,date:now,source:"CLUB_APP"});
+    }
+    meeting.attachments=rows;
+  };
+  if(op==="registerMember"||op==="submitMembership"){
+    const row=clubProof_(a,p.person);
+    if(members.some(m=>clubTag_(m)===row.ninTag)||repList_(a.membershipApplications).some(x=>x.status==="PENDING_GA"&&x.ninTag===row.ninTag))repFail_("MEMBER_EXISTS");
+    if(op==="registerMember"){
+      if(closed||dossiers.some(x=>x.status==="APPROVED"))repFail_("REGISTRATION_CLOSED");
+      const position=p.position||"عضو جمعية عامة";
+      if(!["رئيس الجمعية","نائب الرئيس الأول","نائب الرئيس الثاني","نائب الرئيس الثالث","الأمين العام","نائب الأمين العام","أمين المال","نائب أمين المال","عضو المكتب التنفيذي","عضو جمعية عامة"].includes(position) ||
+        (!["عضو جمعية عامة","عضو المكتب التنفيذي"].includes(position)&&members.some(m=>m.position===position)))repFail_("POSITION_INVALID");
+      Object.assign(row,{mailId:uid("MEM"),paid:false,category:position==="عضو جمعية عامة"?"GENERAL":"EXECUTIVE",position});
+      a.members=[...members,row];a.registerEstablished=true;
+      for(const draft of dossiers.filter(x=>x.status==="PENDING"&&open(x))){
+        if(repList_(draft.members).some(m=>clubTag_(m)===row.ninTag))repFail_("MEMBER_EXISTS");
+        draft.members=[...repList_(draft.members),row];
+      }
+      return row.mailId;
+    }
+    const f=clubFile_(a,p.fileId);
+    const application={...row,id:uid("APP"),requestFileId:f.id,requestFileName:f.name,submittedAt:now,status:"PENDING_GA"};
+    a.membershipApplications=[...repList_(a.membershipApplications),application];
+    return application.id;
+  }
+  if(op==="submitPayment"){
+    const m=match();
+    if(m.paid||dossiers.some(x=>((x.status==="PENDING"||x.status==="APPROVED")&&!open(x))||(x.status==="POSTPONED"&&x.outcome==="NO_QUORUM")))repFail_("PAYMENT_CLOSED");
+    const f=clubFile_(a,p.fileId,d?.id);
+    if(!["application/pdf","image/jpeg","image/png"].includes(f.mime)||members.some(x=>x!==m&&(x.pendingPayment?.id===f.id||x.paymentReceipt?.id===f.id)))repFail_("CLUB_FILE");
+    m.pendingPayment={id:f.id,name:f.name,submittedAt:now};
+    a.members=members;a.registerEstablished=true;
+    return f.id;
+  }
+  if(op==="submitResignation"){
+    const m=match(),requests=repList_(a.resignationRequests);
+    if(requests.some(x=>x.status==="PENDING_GA"&&x.mailId===m.mailId))repFail_("REQUEST_EXISTS");
+    const item={id:uid("RES"),name:clubName_(a,m),mailId:m.mailId,ninTag:p.ninTag,position:m.position,
+      requestFileId:clubFile_(a,p.fileId).id,status:"PENDING_GA",submittedAt:now};
+    a.resignationRequests=[...requests,item];return item.id;
+  }
+  if(op==="requestGA"){
+    if(!["AGO","AGEx","AGE"].includes(p.type)||!members.length||dossiers.some(x=>["PENDING","APPROVED"].includes(x.status)||x.status==="POSTPONED"&&x.outcome==="NO_QUORUM"))repFail_("GA_UNAVAILABLE");
+    const date=p.date||"",time=p.time||"";
+    if((date||time)&&(!/^\d{4}-\d\d-\d\d$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||
+      !Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))repFail_("SCHEDULE_INVALID");
+    const meeting={...scope,id:uid("DOS"),source:"CLUB_APP",type:p.type,status:"PENDING",submittedAt:date,time,createdAt:now,
+      place:clubText_(p.place,300),fiscalYear:clubText_(p.fiscalYear,12),fiscalPeriod:clubText_(p.fiscalPeriod,120),
+      appointmentConfirmed:false,initialInviteSent:false,convocationRound:1,guestProofRequired:true,members:members.map(m=>({...m}))};
+    clubAgenda_(p,a,meeting);link(meeting,Object.values(p.fileIds||{}));
+    doc.dossiers=[...repList_(doc.dossiers),meeting];return meeting.id;
+  }
+  if(!open(d))repFail_("MEETING_CLOSED");
+  if(op==="updateAgenda"){
+    if(d.status!=="PENDING"||d.bureauReviewDate||Object.values(d.agenda||{}).some(t=>String(t).includes("[إلزامي]")))repFail_("AGENDA_LOCKED");
+    clubAgenda_(p,a,d);return d.id;
+  }
+  if(op==="attachDocument"){
+    link(d,[p.fileId]);return d.id;
+  }
+  if(op==="submitCandidacy"){
+    const m=match(),group=p.candidateGroup,rows=repList_(doc.candidates);
+    if(d.type!=="AGE"||!["PRESIDENT","EXECUTIVE"].includes(group)||!repList_(d.members).some(x=>!clubGuest_(x)&&x.mailId===m.mailId)||
+      rows.some(x=>x.dossierId===d.id&&x.candidateGroup===group&&(x.mailId===m.mailId||clubTag_(x)===p.ninTag)))repFail_("CANDIDACY_INVALID");
+    const candidate={...scope,id:uid("CND"),dossierId:d.id,mailId:m.mailId,ninTag:p.ninTag,name:clubName_(a,m),email:m.email||"",
+      position:group==="PRESIDENT"?"رئيس الجمعية":"عضو المكتب التنفيذي",candidateGroup:group,status:"PENDING",createdAt:now,source:"CLUB_APP",
+      fileId:p.fileId?clubFile_(a,p.fileId,d.id).id:""};
+    doc.candidates=[...rows,candidate];return candidate.id;
+  }
+  repFail_("CLUB_OPERATION");
 }

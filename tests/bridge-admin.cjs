@@ -3,6 +3,7 @@ const id="ASS-MODEL_16-04-01",sid="RS-"+"a".repeat(32);
 const props={REP_GRANT_old:JSON.stringify({assocId:id,sessionId:sid}),REP_GRANT_live:JSON.stringify({assocId:"else",sessionId:sid}),MEMBER_LABEL_ROOT_V2:"keep"};
 const box={Utilities:{getUuid:()=>"example"},PropertiesService:{getScriptProperties:()=>({getProperty:()=>null,getProperties:()=>({...props}),deleteProperty:k=>delete props[k]})}};
 vm.createContext(box);vm.runInContext(fs.readFileSync("apps-script/Code.gs","utf8"),box);
+box.bridgeDigest_=s=>require("node:crypto").createHash("sha256").update(s).digest("hex");
 const b={stage:"INSTALLATION",mandateId:"m",reportId:"r",winners:[{candidateId:"p"},{candidateId:"q"}]};
 let doc={club:{id,wilaya:"04",accessCode:"new",members:[{mailId:"member",ninTag:"tag"}],boardTransition:b},wilaya:"04",rev:1,
  dossiers:[{id:"d",assocId:id,type:"AGE",status:"PENDING"}],candidates:[{id:"c",mailId:"member",assocId:id,dossierId:"d",status:"REJECTED"}]};

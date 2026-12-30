@@ -338,7 +338,7 @@ window.AT_FLOWS = (() => {
           ${P.hasPerm("members.add") ? `<button type="button" class="btn btn-sm" onclick="AT_FLOWS.editMemberEmail('${U.esc(a.id)}',${index})">تعديل بيانات العضو</button>` : ""}</td>
         <td class="ltr">${U.esc(maskMemberNin(m.nin))}</td>
         <td>${U.esc(m.position)} ${U.badge(category.label.split("(")[0].trim(), category.badgeClass)}</td>
-        <td>${paid}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
+        <td>${paid}${!m.paid && /^CLF-[A-Za-z0-9_-]{8,96}$/.test(m.pendingPayment?.id||"") ? `<div class="small">وصل بانتظار الاعتماد ${P.hasPerm("members.paid")?`<button class="btn btn-sm" type="button" onclick="AT_MAIL.openFile('${m.pendingPayment.id}')">عرض الوصل</button>`:""}</div>`:""}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
       </tr>`;
     });
     const canApplyMembership = !S.clubRestricted() && (P.hasPerm("members.add") || P.hasPerm("ga.request") || window.App.role() === "CLUB");
@@ -753,12 +753,17 @@ window.AT_FLOWS = (() => {
       const nextPaid = !m.paid;
       const fields = [{ id: "reason", label: `تعليل تغيير حالة التسديد إلى «${nextPaid ? "مسدد" : "غير مسدد"}»`, type: "textarea", required: true }];
       if(assigned())fields.push({id:"beforeStart",type:"checkbox",checkLabel:"تأكدت من الممثل أن الجلسة لم تبدأ بعد"});
-      if (nextPaid) fields.push({ id: "receipt", label: "وصل التسديد (إجباري عند اعتماد التسديد)", type: "file", accept: ".pdf,.png,.jpg,.jpeg", required: true });
-      const v = await window.UI.formModal({ title: `تحديث تسديد العضو — ${m.name}`, desc: nextPaid ? "أرفق وصل التسديد حتى تُعتمد الحالة كمسدد." : "سيُحفظ التعليل في سجل التدقيق.", ok: "حفظ الحالة", fields });
+      const submitted=nextPaid && window.state.files.find(f=>f.id===m.pendingPayment?.id && f.assocId===did && f.wilaya===d.wilaya && f.driveId && !f.deleted && f.source==="CLUB_APP" && f.fromRole==="CLUB");
+      if(submitted)fields.push({id:"acceptReceipt",type:"checkbox",checkLabel:"راجعت وصل الجمعية وأعتمد تسديد الاشتراك"});
+      if (nextPaid && !submitted) fields.push({ id: "receipt", label: "وصل التسديد (إجباري عند اعتماد التسديد)", type: "file", accept: ".pdf,.png,.jpg,.jpeg", required: true });
+      const v = await window.UI.formModal({ title: `تحديث تسديد العضو — ${m.name}`, desc: submitted ? "راجع الوصل المرسل من الجمعية قبل الاعتماد." : nextPaid ? "أرفق وصل التسديد حتى تُعتمد الحالة كمسدد." : "سيُحفظ التعليل في سجل التدقيق.", ok: "حفظ الحالة", fields });
       if (!v || !v.reason?.trim()) return;
       if(assigned() && !v.beforeStart)return window.UI.toast("تحقق من الممثل قبل تعديل التسديد.","warn");
       let receipt = m.paymentReceipt || null;
-      if (nextPaid) {
+      if(submitted){
+        if(!v.acceptReceipt)return window.UI.toast("راجع الوصل قبل الاعتماد.","warn");
+        receipt={id:submitted.id,name:submitted.name,driveId:submitted.driveId};
+      }else if (nextPaid) {
         const up = await M.uploadCore(v.receipt, {
           subject: `وصل تسديد اشتراك — ${m.name} — ${d.assocName}`,
           category: "وصل تسديد اشتراك",
@@ -772,6 +777,7 @@ window.AT_FLOWS = (() => {
       }
       m.paid = nextPaid;
       m.paymentReceipt = nextPaid ? receipt : null;
+      delete m.pendingPayment;
       if(!P.hasPerm("members.paid") || !canEditPayment(d.club) || (assigned() && !v.beforeStart) || !commitRegister(d))return;
       // Approval can precede final confirmation. Only mirror the payment,
       // never rebuild an assigned list or copy new registrants into it.

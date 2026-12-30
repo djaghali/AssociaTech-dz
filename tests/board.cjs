@@ -101,6 +101,15 @@ async function tests(){
   a.resignationRequests[0].status="PENDING_GA";vote(3);
   assert.equal(a.resignationRequests[0].status,"APPROVED");assert.equal(a.members.length,old.length-1);
   assert.equal(a.membershipHistory.at(-1).source,"GA");
+  const unpaid=a.members.findIndex(x=>!x.paid);
+  const receipt={id:"CLF-12345678",name:"fee.pdf",assocId:a.id,wilaya:"04",driveId:"sample",source:"CLUB_APP",fromRole:"CLUB"};
+  a.members[unpaid].pendingPayment={id:receipt.id};
+  st.files.push(receipt);
+  response={reason:"test",acceptReceipt:true};
+  w.currentUser=account;await F.togglePaid(a.id,unpaid);assert.ok(!a.members[unpaid].paid);
+  w.currentUser=bureau;await F.togglePaid(a.id,unpaid);
+  assert.ok(a.members[unpaid].paid && !a.members[unpaid].pendingPayment);
+  assert.equal(a.members[unpaid].paymentReceipt.id,receipt.id);
   console.log("Board transition, code rotation, permissions, stale writes, installation and resignations OK");
 }
 tests().catch(e=>{console.error(e);process.exitCode=1});
