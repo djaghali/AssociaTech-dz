@@ -25,13 +25,13 @@ const store=async(k,v)=>v===undefined?cache.get(k):v===null?cache.delete(k):cach
 const gov={national_summary:structuredClone(previous)};
 const data={governance:gov,clubs:previous.associations.map(club=>({club})),files:null};
 let written;
-// Only local doubles. Exercise the actual recipient lookup through MailApp.
+// Only local doubles. Exercise the actual recipient lookup up to the transport.
 const sent=[];
 Object.assign(bridge,{
   firebaseMailRecord_:path=>path.split("/").reduce((obj,key)=>obj?.[key],written),
   withScriptLock_:fn=>fn(),jsonOut_:x=>x,
   CacheService:{getScriptCache:()=>({get:()=>null,put(){}})},
-  MailApp:{sendEmail:to=>sent.push(to)}
+  sendGmail_:to=>sent.push(to)
 });
 function checkRoutes(s){
   const d=s.dossiers.find(d=>d.practiceMemberId)||s.dossiers[0];

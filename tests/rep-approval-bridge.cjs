@@ -25,7 +25,6 @@ const gsCtx = vm.createContext({
   LockService: { getScriptLock: () => ({ tryLock() { if (lock) return false; lock = true; return true; }, releaseLock() { lock = false; } }) },
   CacheService: { getScriptCache: () => ({ get: k => cache.get(k), put: (k, v) => cache.set(k, v), remove: k => cache.delete(k) }) },
   DriveApp: { getFoldersByName: () => ({ hasNext: () => false }) },
-  MailApp: { sendEmail(...args) { mail.push(args); } },
   UrlFetchApp: {
     fetch: url => {
       const path = url.replace(/^.*app\//, "").replace(/\.json$/, "");
@@ -39,6 +38,7 @@ const gsCtx = vm.createContext({
   }
 });
 vm.runInContext(fs.readFileSync("apps-script/Code.gs", "utf8"), gsCtx);
+gsCtx.sendGmail_=(...args)=>mail.push(args);
 const send = p => gsCtx.doPost({ postData: { contents: JSON.stringify(p) } });
 
 const mailCred = "M".repeat(43);

@@ -20,7 +20,6 @@ const ctx = vm.createContext({
   LockService:{getScriptLock:()=>({tryLock(){if(lock)return false;lock=true;return true},releaseLock(){lock=false}})},
   CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
   DriveApp:{getFoldersByName:()=>it([folder]),getFileById:id=>files.find(f=>f.getId()===id)},
-  MailApp:{sendEmail(...args){if(mailFailure)throw Error('mock mail failure');mail.push(args)}},
   UrlFetchApp:{fetch:(url,opt={})=>{
     const path=url.replace(/^.*app\//,'').replace(/\.json$/,'');
     if(opt.method==='put') records[path]=JSON.parse(opt.payload);
@@ -30,6 +29,7 @@ const ctx = vm.createContext({
   Utilities:{getUuid:()=>crypto.randomUUID(),computeHmacSha256Signature:(s,key)=>Array.from(crypto.createHmac("sha256",key).update(s).digest()),newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
 });
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
+ctx.sendGmail_=(...args)=>{if(mailFailure)throw Error('mock mail failure');mail.push(args)};
 const send = (p) => ctx.doPost({postData:{contents:JSON.stringify(p)}});
 const code='AGO7K2', hash=crypto.createHash('sha256').update(code).digest('hex');
 const scope={assocId:'club-rep',dossierId:'DOS-REP',repId:'REP-TEST',wilaya:'04',deviceId:'DEVICE-1'};

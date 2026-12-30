@@ -9,8 +9,9 @@ const rep={id:'R',wilaya:'04',email:'rep@example.org',status:'APPROVED'};
 const club={id:'A',wilaya:'04',email:'club@example.org'};
 const records={'associatech_dz_archive/ARC-1':arc,'associatech_dz_clubs/A':{club,wilaya:'04',dossiers:[{id:'D',repId:'R',assocId:'A',wilaya:'04',approvedArchiveId:arc.id}]},'associatech_dz_governance/wilaya_04/representatives':[rep]};
 const srv=vm.createContext({console,PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
-  CacheService:{getScriptCache:()=>({get:()=>null,put(){}})},MailApp:{sendEmail:(...args)=>sent.push(args)}});
+  CacheService:{getScriptCache:()=>({get:()=>null,put(){}})}});
 vm.runInContext(read('apps-script/Code.gs'),srv);
+srv.sendGmail_=(...args)=>sent.push(args);
 Object.assign(srv,{jsonOut_:x=>x,withScriptLock_:fn=>fn(),bridgeGoogleEmail_:()=>grant.loginEmail,bridgeDigest_:v=>v,firebaseMailRecord_:k=>records[k],reportPdf_:()=>({pdf:true,getName:()=>"test.pdf"}),getOrCreateFolder_:()=>({createFile:b=>stored.push(b)}),storeScope_:()=>{},existingUpload_:()=>stored[0]});
 const call=d=>srv.doPost({postData:{contents:JSON.stringify(d)}});
 const auth={...user,idToken:'fake.token'};

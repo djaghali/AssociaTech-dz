@@ -616,7 +616,8 @@ function staticBridgeRequest_(request) {
 
   const email=auth.idToken ? bridgeGoogleEmail_(auth.idToken,props) : "";
   const digest = auth.idToken ? null : bridgeDigest_(auth.credential);
-  const grant = resolveOfficeGrant_(grants,auth,email,digest) || inspectionMinutesGrant_(auth,email,props);
+  const grant = resolveOfficeGrant_(grants,auth,email,digest) || inspectionMinutesGrant_(auth,email,props) ||
+    centralNoticeGrant_(grants,auth,email,request);
   const national = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(grant.role) >= 0;
   const validRole = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(grant.role) >= 0;
   const identifier = /^[A-Za-z0-9_-]{1,180}$/;
@@ -840,8 +841,9 @@ function sendNoticeMessage_(data, recipient, attachment) {
       }
       else officialSend_(recipient,data.subject,data.body,{},data.recipient?.wilaya);
     } catch (error) {
-      console.error("Demo notice failed", error);
-      return jsonOut_({ ok: false, error: "BRIDGE_MAIL_SEND_FAILED" });
+      const reason = /^GMAIL_(API_DISABLED|SCOPE|QUOTA|REJECTED|UNCONFIRMED)$/.test(error.message) ? error.message : "BRIDGE_MAIL_SEND_FAILED";
+      console.error("Notice failed", reason);
+      return jsonOut_({ ok: false, error: reason });
     }
     if(guard)props.setProperty(guard.key,guard.value);
     cache.put(key, "1", 21600);
@@ -3081,7 +3083,62 @@ sjcl.mode.gcm = {
   }
 function officialSend_(recipient,subject,rawBody,options,wilaya){
   const message=buildOfficialMail({rawBody,title:subject,wilaya});
-  MailApp.sendEmail(recipient,subject,message.body,{...options,htmlBody:message.htmlBody});
+  return sendGmail_(recipient,subject,message,options);
+}
+
+// Reuse the existing national mail grant only for verified, registered notices.
+function centralNoticeGrant_(grants,auth,email,request) {
+  // Match the portal's existing centralEmail when no script override is set.
+  const owner=CENTRAL_EMAIL.trim().toLowerCase() || "djaghalifateh@gmail.com";
+  if (!auth.idToken || !email || email!==owner ||
+      auth.role!=="MJS-ADMIN" || auth.username!==auth.role || auth.wilaya!=="00" || auth.assocId) return null;
+  if (request.action!=="authorize" && !(request.action==="registeredNotice" &&
+      request.mode==="registered" && request.noticeType==="NOTICE" && !request.reportId)) return null;
+  return grants.find(g=>g && g.role===auth.role && g.username===auth.username && g.wilaya==="*" &&
+    !g.assocId && !g.loginEmail && !g.driveOnly && Array.isArray(g.allow) && g.allow.includes("mail") &&
+    (!g.expiresAt || Date.parse(g.expiresAt)>Date.now()));
+}
+
+// Gmail API uses the existing gmail.send scope. Preserve plain text, HTML and PDF.
+function sendGmail_(recipient,subject,message,options) {
+  if (!recipient || /[\r\n]/.test(recipient) || /[\r\n]/.test(subject)) throw new Error("GMAIL_REJECTED");
+  const utf8=Utilities.Charset.UTF_8;
+  const encode=s=>Utilities.base64Encode(String(s),utf8);
+  const wrap=b=>(b.match(/.{1,76}/g)||[]).join("\r\n");
+  const chars=Array.from(String(subject)), words=[];
+  for(let i=0;i<chars.length;i+=11) words.push("=?UTF-8?B?"+encode(chars.slice(i,i+11).join(""))+"?=");
+  const mix="mix_"+Utilities.getUuid(), alt="alt_"+Utilities.getUuid();
+  const lines=["To: "+recipient,"Subject: "+words.join("\r\n "),"MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="'+mix+'"',"","--"+mix,
+    'Content-Type: multipart/alternative; boundary="'+alt+'"',""];
+  for(const [type,value] of [["plain",message.body],["html",message.htmlBody]]) {
+    lines.push("--"+alt,"Content-Type: text/"+type+"; charset=UTF-8",
+      "Content-Transfer-Encoding: base64","",wrap(encode(value)));
+  }
+  lines.push("--"+alt+"--");
+  for(const blob of options?.attachments||[]) {
+    const name=String(blob.getName()||"attachment").replace(/[\r\n]/g,"_");
+    const type=blob.getContentType()||"";
+    const safeType=/^[\w.+-]+\/[\w.+-]+$/.test(type)?type:"application/octet-stream";
+    const fileName=encodeURIComponent(name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16));
+    lines.push("--"+mix,"Content-Type: "+safeType,"Content-Transfer-Encoding: base64",
+      "Content-Disposition: attachment; filename*=UTF-8''"+fileName,"",wrap(Utilities.base64Encode(blob.getBytes())));
+  }
+  lines.push("--"+mix+"--","");
+  const response=UrlFetchApp.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{
+    method:"post",contentType:"application/json",muteHttpExceptions:true,
+    headers:{Authorization:"Bearer "+ScriptApp.getOAuthToken()},
+    payload:JSON.stringify({raw:Utilities.base64EncodeWebSafe(lines.join("\r\n"),utf8)})
+  });
+  const status=response.getResponseCode(), text=response.getContentText();
+  if (status===403 && /SERVICE_DISABLED|accessNotConfigured/.test(text)) throw new Error("GMAIL_API_DISABLED");
+  if (status===403 && /ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions/.test(text)) throw new Error("GMAIL_SCOPE");
+  if (status===429 || /rateLimitExceeded|dailyLimitExceeded/.test(text)) throw new Error("GMAIL_QUOTA");
+  if (status<200 || status>=300) throw new Error(status>=500?"GMAIL_UNCONFIRMED":"GMAIL_REJECTED");
+  let receipt;
+  try { receipt=JSON.parse(text); } catch (_) {}
+  if (!receipt?.id) throw new Error("GMAIL_UNCONFIRMED");
+  return receipt.id;
 }
 
 // Administrative cleanup occurs only after the portal has backed up and verified replacement.

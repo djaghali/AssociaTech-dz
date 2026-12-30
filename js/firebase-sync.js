@@ -851,15 +851,6 @@ window.AT_SYNC = (() => {
     overviewRequest = null;
   }
 
-  function wrapSingleChildSnap(childSnap) {
-    return {
-      exists: () => Boolean(childSnap && childSnap.exists()),
-      key: childSnap?.key || "",
-      val: () => childSnap?.val?.(),
-      forEach: cb => { if (childSnap && childSnap.exists()) cb(childSnap); }
-    };
-  }
-
   function removeClubByKey(clubId) {
     if (!clubId || !window.state) return false;
     const prev = window.state.associations.length;
@@ -898,16 +889,32 @@ window.AT_SYNC = (() => {
     return (window.state.fieldReports || []).length !== prev;
   }
 
-  function listenCollectionChanges(targetRef, mergeFn, onRemoveFn, onRemoteChange) {
+  function listenCollectionChanges(targetRef, mergeFn, onRemoveFn, schedule) {
     const canChild = typeof window.FB.onChildAdded === "function" && typeof window.FB.onChildChanged === "function";
     if (!canChild) {
       unsubscribers.push(window.FB.onValue(targetRef, snap => {
-        if (mergeFn(snap)) onRemoteChange();
+        if (mergeFn === mergeGovDocs ? mergeGovDocs([snap]) : mergeFn(snap)) schedule();
       }));
       return;
     }
+    // RTDB replays every existing child at startup. Merge a burst as one
+    // collection, retaining the latest value for each key, including re-adds.
+    const pending = new Map();
+    const removed = new Set();
+    const flush = () => {
+      let changed = false;
+      for (const key of removed) if (onRemoveFn(key)) changed = true;
+      removed.clear();
+      if (!pending.size) return changed;
+      const rows = Array.from(pending.values());
+      pending.clear();
+      const snapshot = {exists: () => true, forEach: fn => rows.forEach(fn)};
+      // Governance needs the individual document keys for scope/model changes.
+      return (mergeFn === mergeGovDocs ? mergeGovDocs(rows) : mergeFn(snapshot)) || changed;
+    };
     const handleChild = childSnap => {
-      if (mergeFn(wrapSingleChildSnap(childSnap))) onRemoteChange();
+      pending.set(childSnap.key, childSnap);
+      schedule(flush, mergeFn === mergeGovDocs);
     };
     unsubscribers.push(
       window.FB.onChildAdded(targetRef, handleChild),
@@ -915,7 +922,9 @@ window.AT_SYNC = (() => {
     );
     if (typeof window.FB.onChildRemoved === "function" && typeof onRemoveFn === "function") {
       unsubscribers.push(window.FB.onChildRemoved(targetRef, childSnap => {
-        if (onRemoveFn(childSnap?.key)) onRemoteChange();
+        pending.delete(childSnap.key);
+        removed.add(childSnap.key);
+        schedule(flush);
       }));
     }
   }
@@ -929,12 +938,41 @@ window.AT_SYNC = (() => {
     const scope = getActiveScope();
     if (scope.preLogin) return;
 
-    const onRemoteChange = () => {
+    const owner = window.currentUser;
+    const state = window.state;
+    const batches = new Set();
+    let timer = null, active = true, changed = false, governance = null;
+    unsubscribers.push(() => {
+      active = false;
+      if (timer !== null) clearTimeout(timer);
+      batches.clear();
+      governance = null;
+    });
+    const commitBatch = () => {
+      timer = null;
+      if (!active || window.currentUser !== owner || window.state !== state) return;
+      const work = Array.from(batches);
+      batches.clear();
+      // A model change can clear stale records, so process it before its clubs.
+      if (governance) work.unshift(governance);
+      governance = null;
+      for (const merge of work) if (merge()) changed = true;
+      if (!changed) return;
+      changed = false;
       lastSyncTime = new Date().toLocaleTimeString("fr-DZ");
       window.AT_STATE.persistLocal();
       setCloud(true);
       window.AT_STATE.emit("state:changed", { source: "remote" });
       void window.AT_FLOWS?.restoreMemberNames?.();
+    };
+    // Fixed window rather than a trailing debounce: a continuous stream
+    // cannot postpone a checkpoint or removal indefinitely.
+    const onRemoteChange = (merge, first = false) => {
+      if (!active) return;
+      if (first) governance = merge;
+      else if (merge) batches.add(merge);
+      else changed = true;
+      if (timer === null) timer = setTimeout(commitBatch, 32);
     };
 
     try {
@@ -951,8 +989,8 @@ window.AT_SYNC = (() => {
       );
 
       if (scope.isNat) {
+        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.governance), mergeGovDocs, null, onRemoteChange);
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.clubs), mergeClubSnapshot, removeClubByKey, onRemoteChange);
-        listenCollectionChanges(window.FB.ref(window.FB.db, COLS.governance), snap => mergeGovDocs([snap]), null, onRemoteChange);
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.files), mergeFilesSnapshot, removeFileByKey, onRemoteChange);
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.archive), mergeArchiveSnapshot, removeArchiveByKey, onRemoteChange);
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.fieldReports), mergeFieldReports, removeFieldReportByKey, onRemoteChange);
