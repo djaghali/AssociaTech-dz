@@ -71,6 +71,7 @@ window.AT_SEED = (() => {
     return key;
   });
   const mk=(label,wilayaLimit,cases,description)=>({label,wilayaLimit,cases,description:wilayaLimit+" ولاية — "+description});
+  const national=["AGO","APPEAL","REVIEW","ARCHIVE","POSTPONED"];
   const DEMO_MODELS = {
     MODEL_1: mk("أم البواقي: التسجيل والحضور",1,["REG","FIRST","ELIGIBLE"],"تسجيل الجمعيات والممثلين والأعضاء وأهلية الحضور"),
     MODEL_2: mk("الجمعيات العامة العادية والاستثنائية",1,["REG","AGO","AGEX","AUDITOR","REVIEW"],"طلبات وبنود واستدعاءات ومحاضر"),
@@ -89,9 +90,20 @@ window.AT_SEED = (() => {
     MODEL_15: mk("الحالات الاستثنائية أثناء الجلسة",1,["LATE","DEPART","NO_QUORUM","TIE","WITHDRAW","PAUSE","OFFLINE","DEVICE"],"سيناريوهات تُختبر يدويًا وفق القواعد الحالية"),
     MODEL_16: mk("التكامل بين المنصة والتطبيقين",1,["ROUNDTRIP","UNPAID","PRESIDENT_CHECK","ELIGIBLE","LATE","SECOND","BIO_CANDIDATE","BIO_APPEAL","BIO_RESIGN","ABSENT","AUTO","MULTI","REG","AGO","AGE","REVIEW","ARCHIVE"],"دورة كاملة وتكليف جاهز للاختبار السريع"),
     MODEL_17: mk("المحاضر والتصحيح والأرشفة",1,["REVIEW","EXTRA_PV","POSTPONED","ARCHIVE","CORRECTION","AGE"],"التدقيق والتصحيح والطباعة"),
-    MODEL_18: mk("الأحجام الكبيرة والأداء",1,loads,"من 10 إلى 200 عضو دون مراسلات تلقائية")
+    MODEL_18: mk("العرض الوطني الموسع والأداء",69,[...loads,...national],"ملفات وترشحات وطعون ومحاضر وأرشيف في كل ولاية، مع سجلات من 10 إلى 200 عضو في أم البواقي")
   };
 
+  function regionalCases(id,model,wi){
+    if(!wi)return model.cases;
+    if(id==="MODEL_18")return national;
+    if(id==="MODEL_5")return ["APPEAL",wi%2?"REVIEW":"ARCHIVE",["AGO","AGEX","POSTPONED","AGE","CANCELED"][wi%5]];
+    const count=id==="MODEL_3"?4:id==="MODEL_4"?5:3;
+    return Array.from({length:Math.min(count,model.cases.length)},(_,j)=>model.cases[(wi*count+j)%model.cases.length]);
+  }
+  for(const [id,m] of Object.entries(DEMO_MODELS)){
+    m.clubCount=Array.from({length:m.wilayaLimit},(_,wi)=>regionalCases(id,m,wi).length).reduce((a,b)=>a+b,0);
+    m.option=id.slice(6)+" · "+m.label+" ("+m.wilayaLimit+" ولاية، "+m.clubCount+" جمعية)";
+  }
   const pad=n=>String(n).padStart(2,"0");
   function demoEmail(kind,w,index,modelId,mail={}){
     const fallback=kind+"."+modelId.toLowerCase()+"."+w+"."+index+"@example.invalid";
@@ -142,7 +154,7 @@ window.AT_SEED = (() => {
       addEntity("DIRECTORATE",w,"مديرية/"+w,"DIR-"+w+"-7777");addEntity("BUREAU",w,"مكتب الجمعيات/"+w,"DJS-"+w+"-8821");addEntity("INSPECTION",w,"مفتشية/"+w,"INS-"+w+"-5555");
       [1,2].forEach(n=>S.representatives.push({source:"MODEL",id:"REP-"+modelId+"-"+w+"-0"+n,fullName:"ممثل/"+w+"/0"+n,email:safeEmail("rep",w,n),wilaya:w,status:n===1?"APPROVED":wi%2?"REJECTED":"PENDING",accessCode:"REP-"+w+"-"+(n===1?"MODEL":"02"),createdAt:today()}));
       // All selected cases in 04, and rotating cases in the remaining wilayas.
-      const cases=w==="04"?model.cases:Array.from({length:Math.min(3,model.cases.length)},(_,j)=>model.cases[(wi*3+j)%model.cases.length]);
+      const cases=regionalCases(modelId,model,wi);
       cases.forEach((key,i)=>{
         const c=i+1,cs=CASES[key],tail=String(c).padStart(2,"0"),assocId="ASS-"+modelId+"-"+w+"-"+tail,assocName="ASS/"+w+"/"+tail;
         // Keep the standard test roles at their original indices. Load models

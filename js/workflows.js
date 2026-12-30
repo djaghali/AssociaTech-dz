@@ -3593,7 +3593,7 @@ window.AT_FLOWS = (() => {
         desc:"تُستبدل بيانات التجارب لكل الولايات بما فيها التكليفات والجلسات والمحاضر والإشعارات. تُحفظ نسخة استرجاع واحدة في هذا المتصفح قبل الاستبدال. تبقى الحسابات الإدارية والممثلون الحقيقيون المعتمدون والإعدادات والصلاحيات. أوقف المزامنة من الأجهزة الأخرى أولًا.",
         ok:empty?"نسخ احتياطي وتصفير":"توليد من الصفر",
         fields:[...(empty?[]:[
-          {id:"model",label:"النموذج",type:"select",required:true,value:active||"MODEL_1",options:Object.entries(models).map(([id,m])=>[id,m.label])},
+          {id:"model",label:"النموذج",type:"select",required:true,value:active||"MODEL_1",options:Object.entries(models).map(([id,m])=>[id,m.option])},
           ...Object.entries(mailFields).map(([k,label])=>({id:"demo_"+k,type:"email",label:"بريد تجربة "+label,value:saved[k]||""}))
         ]),{id:"confirm",type:"checkbox",checkLabel:"أؤكد استبدال بيانات الاختبار النشطة في Firebase"}]
       });
@@ -3648,7 +3648,7 @@ window.AT_FLOWS = (() => {
         if(mail)localStorage.setItem(mailKey,JSON.stringify(mail));
         window.App.render();
         window.UI.openModal("اكتملت المزامنة",(active?'<p>تأكد حفظ نسخة الاسترجاع المحلية قبل استبدال النموذج النشط.</p>':"")+'<p>'+
-          U.esc(next.meta.demoModelLabel)+' · الجمعيات '+next.associations.length+' · التكليفات النشطة '+next.dossiers.filter(d=>d.repSession).length+
+          U.esc(next.meta.demoModelLabel)+' · الولايات '+new Set(next.associations.map(a=>a.wilaya)).size+' · الجمعيات '+next.associations.length+' · التكليفات النشطة '+next.dossiers.filter(d=>d.repSession).length+
           ' · المحاضر '+next.results.length+' · الأرشيف '+next.archive.length+' · الإشعارات '+next.notifications.length+
           ' · الممثلون '+next.representatives.length+'</p><p>تم التحقق من بقاء حسابات الممثلين وصلاحيات المنصة.</p>');
       }catch(e){

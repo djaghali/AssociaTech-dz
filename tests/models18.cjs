@@ -21,7 +21,15 @@ w.FB={db:{},ref:(db,path)=>path,get:async()=>({exists:()=>true,val:()=>({nationa
  for(const id of Object.keys(seed.DEMO_MODELS)){
    w.state=previous;
    const s=S.normalize(seed.build(id,{association:"club@example.org",rep:"rep@example.org",member:"member@example.org"}));s.meta.demoModelId=id;
-   if(id==="MODEL_18")assert.equal(s.associations.map(x=>x.members.length).join(","),"10,30,50,100,200");
+   const model=seed.DEMO_MODELS[id];
+   assert.equal(s.associations.length,model.clubCount);
+   assert.equal(new Set(s.associations.map(a=>a.wilaya)).size,model.wilayaLimit);
+   if(id==="MODEL_18"){
+     assert.equal(s.associations.length,350);
+     assert.equal(s.associations.slice(0,5).map(x=>x.members.length).join(","),"10,30,50,100,200");
+     for(const list of [s.archive,s.appeals,s.candidates,s.results.filter(r=>r.documentKind==="NO_QUORUM"),s.results.filter(r=>!r.accredited && r.documentKind==="PV")])
+       assert.equal(new Set(list.map(x=>x.wilaya)).size,69);
+   }
    for(const c of s.associations){
      assert.match(c.name,/^ASS\/\d\d\/\d\d$/);
      assert.equal(c.email,"club@example.org");
@@ -69,7 +77,8 @@ w.FB={db:{},ref:(db,path)=>path,get:async()=>({exists:()=>true,val:()=>({nationa
    assert.equal(s.entities[0].notificationEmail,"test@example.org");
    for(const item of s.dossiers.filter(x=>["PENDING","APPROVED"].includes(x.status))){
      assert.ok(!item.submittedAt && !item.time && !item.repSession,id+" "+item.modelCase);
-     Object.assign(item,{submittedAt:new Date().toISOString().slice(0,10),time:"12:00",appointmentConfirmed:true});
+     const local=new Date(Date.now()+3600000).toISOString();
+     Object.assign(item,{submittedAt:local.slice(0,10),time:local.slice(11,16),appointmentConfirmed:true});
      await w.AT_FLOWS.prepareRepSession(item);
    }
    const d=s.dossiers.find(d=>d.repSession);

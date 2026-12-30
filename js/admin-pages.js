@@ -91,8 +91,8 @@ window.AT_ADMIN_PAGES = (() => {
         </div>
         <details style="margin-top:12px">
           <summary>دليل الحالات والنطاق الجغرافي</summary>
-          <div class="table-wrap"><table><thead><tr><th>النموذج</th><th>الولايات</th><th>الحالات في أم البواقي</th></tr></thead><tbody>
-          ${Object.values(window.AT_SEED.DEMO_MODELS).map(m=>`<tr><td><b>${U.esc(m.label)}</b><div class="small muted">${U.esc(m.description)}</div></td><td>${m.wilayaLimit}</td><td>${m.cases.map(k=>U.esc(window.AT_SEED.CASES[k].title)).join(" • ")}</td></tr>`).join("")}
+          <div class="table-wrap"><table><thead><tr><th>النموذج</th><th>الولايات</th><th>الجمعيات</th><th>الحالات في أم البواقي</th></tr></thead><tbody>
+          ${Object.values(window.AT_SEED.DEMO_MODELS).map(m=>`<tr><td><b>${U.esc(m.label)}</b><div class="small muted">${U.esc(m.description)}</div></td><td>${m.wilayaLimit}</td><td>${m.clubCount}</td><td>${m.cases.map(k=>U.esc(window.AT_SEED.CASES[k].title)).join(" • ")}</td></tr>`).join("")}
           </tbody></table></div>
         </details>
       </div>
