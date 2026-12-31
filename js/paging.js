@@ -66,15 +66,27 @@ window.AT_GRID=(()=>{
     const visible=print?hits:hits.slice(offset,offset+v.size);
     const rendered=visible.map(i=>v.draw(v.list[i],i));
     const result=v.cards?rendered.join("")||'<div class="empty">لا توجد إشعارات مطابقة.</div>':v.table(v.headers,rendered,v.empty);
-    if(print)return result;
-    const nav=`<div class="toolbar no-print" style="margin-block:10px;gap:8px;flex-wrap:wrap">
-      <label>حجم الصفحة <select aria-label="حجم الصفحة" data-grid-size>${sizes.map(n=>`<option ${v.size===n?"selected":""}>${n}</option>`).join("")}</select></label>
-      <span role="status">عرض ${count?offset+1:0} إلى ${offset+visible.length} من ${count}</span>
-      <button type="button" class="btn btn-sm" data-grid-step="-1" ${v.number<=1?"disabled":""}>السابق</button>
-      <span>صفحة ${v.number} من ${last}</span>
-      <button type="button" class="btn btn-sm" data-grid-step="1" ${v.number>=last?"disabled":""}>التالي</button>
+    if(!print){
+      v.last=last;
+      v.info=`عرض ${count?offset+1:0} إلى ${offset+visible.length} من ${count} · صفحة ${v.number} من ${last}`;
+    }
+    return result;
+  }
+  function footer(v){
+    return `<div class="at-grid-foot no-print">
+      <label class="at-grid-label" for="${v.id}-size">حجم الصفحة</label>
+      <div class="at-grid-scale" dir="ltr">
+        <input type="range" id="${v.id}-size" data-grid-size min="0" max="3" step="1" value="${sizes.indexOf(v.size)}"
+          aria-valuetext="${v.size}" aria-controls="${v.id}-rows">
+        <div class="at-grid-values">${sizes.map(n=>`<button type="button" data-grid-value="${n}" aria-pressed="${n===v.size}" aria-label="حجم الصفحة ${n}">${n}</button>`).join("")}</div>
+      </div>
+      <span class="at-grid-info" role="status">${v.info}</span>
     </div>`;
-    return nav+result;
+  }
+  function showSize(slider,n){
+    slider.setAttribute("aria-valuetext",String(n));
+    for(const b of slider.parentElement.querySelectorAll("[data-grid-value]"))
+      b.setAttribute("aria-pressed",String(Number(b.dataset.gridValue)===n));
   }
   function render(headers,source,empty,table){
     begin(page);
@@ -83,7 +95,16 @@ window.AT_GRID=(()=>{
       size:old?.size||options.size||25,number:old?.number||1,query:options.query??old?.query??""};
     views.set(key,v);
     const input=options.external?"":`<input type="search" data-grid-query class="form-input no-print" style="max-width:360px" autocomplete="off" placeholder="بحث في جميع النتائج…" aria-label="بحث في ${U.esc(headers?.[0]||"الإشعارات")}" value="${U.esc(v.query)}">`;
-    return `<section id="${v.id}" data-grid>${input}<div data-grid-body>${body(v)}</div></section>`;
+    const content=body(v);
+    return `<section id="${v.id}" data-grid>
+      <div class="at-grid-head no-print">${input}
+        <div class="at-grid-nav">
+          <button type="button" class="btn btn-sm" data-grid-step="-1" aria-controls="${v.id}-rows" ${v.number<=1?"disabled":""}>السابق</button>
+          <button type="button" class="btn btn-sm" data-grid-step="1" aria-controls="${v.id}-rows" ${v.number>=v.last?"disabled":""}>التالي</button>
+        </div>
+      </div>
+      <div id="${v.id}-rows" data-grid-body>${content}</div>${footer(v)}
+    </section>`;
   }
   function update(key,query,step=0,size){
     const v=views.get(key);
@@ -94,6 +115,16 @@ window.AT_GRID=(()=>{
     if(sizes.includes(size)){v.size=size;v.number=1;}
     v.number+=step;
     panel.innerHTML=body(v);
+    const root=panel.parentElement;
+    if(root){
+      root.querySelector('[data-grid-step="-1"]').disabled=v.number<=1;
+      root.querySelector('[data-grid-step="1"]').disabled=v.number>=v.last;
+      root.querySelector(".at-grid-info").textContent=v.info;
+      const slider=root.querySelector("[data-grid-size]");
+      slider.value=String(sizes.indexOf(v.size));
+      slider.defaultValue=slider.value;
+      showSize(slider,v.size);
+    }
     return true;
   }
   function handle(e){
@@ -102,7 +133,14 @@ window.AT_GRID=(()=>{
     const v=[...views.values()].find(item=>item.id===id);
     if(!v)return;
     if(e.type==="input"&&el.hasAttribute("data-grid-query"))update(v.key,el.value);
-    if(e.type==="change"&&el.hasAttribute("data-grid-size"))update(v.key,undefined,0,Number(el.value));
+    // Preview while dragging. Resize once on release so the thumb stays under the pointer.
+    if(el.hasAttribute("data-grid-size")){
+      const size=sizes[Number(el.value)];
+      if(e.type==="input")showSize(el,size);
+      if(e.type==="change"&&size!==v.size)update(v.key,undefined,0,size);
+    }
+    if(e.type==="click"&&el.hasAttribute("data-grid-value")&&Number(el.dataset.gridValue)!==v.size)
+      update(v.key,undefined,0,Number(el.dataset.gridValue));
     if(e.type==="click"&&el.hasAttribute("data-grid-step"))update(v.key,undefined,Number(el.dataset.gridStep));
   }
   for(const event of ["input","change","click"])document.addEventListener(event,handle);

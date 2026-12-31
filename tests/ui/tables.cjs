@@ -25,7 +25,24 @@ w.AT_PAGES.filterAssocs("ASS/04/٠١");assert.equal(count(),1);
 w.dispatchEvent(new w.Event("beforeprint"));assert.equal(count(),1);w.dispatchEvent(new w.Event("afterprint"));assert.equal(count(),1);
 w.AT_PAGES.filterAssocs("no-such-record");assert.equal(count(),0);
 w.AT_PAGES.filterAssocs("");assert.equal(count(),25);
-for(const n of [10,50,100,25]){const select=q("[data-grid-size]");select.value=String(n);select.dispatchEvent(new w.Event("change",{bubbles:true}));assert.equal(count(),n)}
+const slider=q("[data-grid-size]");
+assert.equal(slider.type,"range");
+assert.ok(q(".at-grid-head").compareDocumentPosition(q("table")) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+assert.ok(q("table").compareDocumentPosition(slider) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+for(const i of [0,2,3,1]){
+ const n=[10,25,50,100][i];
+ slider.value=String(i);slider.dispatchEvent(new w.Event("input",{bubbles:true}));
+ assert.equal(slider.getAttribute("aria-valuetext"),String(n));
+ slider.dispatchEvent(new w.Event("change",{bubbles:true}));
+ assert.equal(count(),n);assert.equal(q("[data-grid-size]"),slider);
+}
+q('[data-grid-value="100"]').click();next();next();next();
+assert.equal(count(),50);assert.ok(q('[data-grid-step="1"]').disabled);
+q('[data-grid-step="-1"]').click();assert.equal(count(),100);
+w.AT_STATE.emit("state:changed",{source:"remote"});
+assert.equal(q("[data-grid-size]").value,"3");
+assert.match(q(".at-grid-info").textContent,/صفحة 3 من 4/);
+q('[data-grid-value="25"]').click();
 for(const page of ["assemblies","candidacies","audit","archive","rep-requests","notifications","logs","files"]){
  go(page);console.log(page,count());
  if(page==="archive"){assert.equal(count(),25);next();next();assert.equal(count(),19)}
