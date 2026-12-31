@@ -3597,7 +3597,7 @@ window.AT_FLOWS = (() => {
       if(!empty)try{savedMail=JSON.parse(localStorage.getItem(mailKey)||"{}")||{};}catch{}
       const v=await window.UI.formModal({
         title:empty?"تصفير البيئة وتركها فارغة":previous?"استعادة النموذج السابق":"اختيار نموذج التجربة",
-        desc:empty?"تُحذف بيانات التجربة النشطة والنماذج المحفوظة في هذا المتصفح. تبقى نسخة استرجاع واحدة والحسابات والإعدادات والصلاحيات.":"يستبدل هذا الإجراء البيانات النشطة في Firebase للتطبيقين. تُحفظ نسخة النموذج الحالي في هذا المتصفح مع إبقاء الإعدادات والصلاحيات.",
+        desc:empty?"تُحذف بيانات التجربة النشطة ونسختها المحفوظة في هذا المتصفح فقط. تبقى نسخة استرجاع واحدة والحسابات والإعدادات والصلاحيات.":"يستبدل هذا الإجراء البيانات النشطة في Firebase للتطبيقين. تُحفظ نسخة النموذج الحالي في هذا المتصفح مع إبقاء الإعدادات والصلاحيات.",
         ok:empty?"نسخ احتياطي وتصفير":previous?"استعادة":"تطبيق الاختيار",
         fields:[
           ...(showMail?[
@@ -3678,7 +3678,7 @@ window.AT_FLOWS = (() => {
           await window.App.logout();
           return;
         }
-        await D.clearHistory(modelSnapshot);
+        await D.clearHistory(modelSnapshot,active);
         window.App.render();
         window.UI.openModal("اكتملت المزامنة",(active?'<p>تأكد حفظ نسخة الاسترجاع المحلية قبل استبدال النموذج النشط.</p>':"")+'<p>'+
           U.esc(next.meta.demoModelLabel)+' · الولايات '+new Set(next.associations.map(a=>a.wilaya)).size+' · الجمعيات '+next.associations.length+' · التكليفات النشطة '+next.dossiers.filter(d=>d.repSession).length+

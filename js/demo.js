@@ -108,9 +108,15 @@ window.AT_DEMO=(()=>{
     await verify("recovery");
     await store("recovery.tmp",null);
   }
-  async function clearHistory(store){
-    for(const k of Object.keys(reports()))localStorage.removeItem(k);
-    for(const k of ["previous",...Object.keys(models)])await store(k,null);
+  async function clearHistory(store,active){
+    if(!Object.hasOwn(models,active))return;
+    localStorage.removeItem("ATDZ_Q3_TEST_REPORT_"+active);
+    await store(active,null);
+    const previous=await store("previous");
+    if(!previous)return;
+    let saved;
+    try{saved=JSON.parse(previous)}catch{return}
+    if(saved?.meta && idOf(saved)===active)await store("previous",null);
   }
   // RTDB removes empty nodes and can return arrays as objects. Compare retained values.
   function retained(source,target){

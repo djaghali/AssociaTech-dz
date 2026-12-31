@@ -205,6 +205,10 @@ async function test(){
   assert.ok(table.has("MODEL_16"));
   assert.ok(table.has("previous"));
   // Simulate a saved local copy of the original five-club performance model.
+  const snapshots=new Map([["MODEL_13","active"],["MODEL_16","other"],["previous",JSON.stringify({meta:{demoModelId:"MODEL_13"}})]]);
+  const scopedStore=async(k,v)=>v===null?snapshots.delete(k):snapshots.get(k);
+  await D.clearHistory(scopedStore,"MODEL_13");
+  assert.deepEqual([...snapshots],[["MODEL_16","other"]]);
   const old=JSON.parse(table.get("MODEL_18"));
   old.associations=old.associations.slice(0,5);
   const ids=new Set(old.associations.map(a=>a.id));
