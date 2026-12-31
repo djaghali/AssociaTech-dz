@@ -616,13 +616,17 @@ function roleLink_(request,auth,email,props,grants) {
   const acc=matches[0];
   if(matches.length!==1 || acc.active===false || acc.role!==role || acc.wilaya!==w ||
      (acc.entityId||"")!==(auth.entityId||"") || !auth.accountProof || !acc.code)return null;
-  const input=JSON.stringify([auth.idToken,role,auth.username,w,action,request.selectedToken||""]);
+  const input=JSON.stringify([auth.idToken,role,auth.username,w,action,action==="officeSignal"?request.signal:request.selectedToken||""]);
   const proof=Utilities.computeHmacSha256Signature(input,String(acc.code),Utilities.Charset.UTF_8)
     .map(n=>(n&255).toString(16).padStart(2,"0")).join("");
   if(auth.accountProof!==proof)return null;
   if(!national){
     const office=repList_(gov.entities).find(e=>e.id===acc.entityId && e.wilaya===w && e.type===type);
     if(!office || office.active===false)return null;
+  }
+  if(action==="officeSignal"){
+    if(national)return null;
+    return {role,wilaya:w,allow:[],signal:true};
   }
   if(action==="linkOfficeGoogle"){
     const next=bridgeGoogleEmail_(request.selectedToken,props);
@@ -738,6 +742,30 @@ function officeHealth_(action) {
   return status;
 }
 
+// Ephemeral rendezvous only. Never accept or persist a chat message.
+function officeSignal_({role,wilaya,signal}){
+  const roles=["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"];
+  const invalid={ok:false,error:"INVALID_SIGNAL"};
+  if(!roles.includes(role)||! /^(0[1-9]|[1-6][0-9])$/.test(wilaya)||
+     typeof signal!=="string"||signal.length>24576)return invalid;
+  try{
+    const {to,nonce,peer,sdp}=JSON.parse(signal);
+    const valid=x=>typeof x==="string"&&/^[0-9a-f]{32}$/.test(x);
+    if(!roles.includes(to)||to===role||!valid(nonce))return invalid;
+    const cache=CacheService.getScriptCache();
+    const key="rtc:"+wilaya+":"+[role,to].sort().join(":")+":";
+    const remote=cache.get(key+to);
+    if(sdp!==undefined){
+      if(!valid(peer)||peer!==remote)return {ok:true,remote};
+      if(typeof sdp!=="string"||sdp.length>20000||!sdp.startsWith("v=0")||
+        !/^m=application .*webrtc-datachannel/m.test(sdp)||/^m=(?!application )/m.test(sdp))return invalid;
+      cache.put(key+nonce+":"+peer,sdp,90);
+    }
+    cache.put(key+role,nonce,90);
+    return {ok:true,remote,sdp:remote?cache.get(key+remote+":"+nonce):null};
+  }catch(_){return invalid}
+}
+
 function staticBridgeRequest_(request) {
   const auth = request.portalAuth;
   if (!auth || (!auth.idToken && (typeof auth.credential !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(auth.credential)))) {
@@ -756,7 +784,7 @@ function staticBridgeRequest_(request) {
   const digest = auth.idToken ? null : bridgeDigest_(auth.credential);
   let grant;
   const diagnostic=["healthRead","healthPush","healthDrive","healthData"].includes(request.action);
-  if(!diagnostic && request.action!=="linkOfficeGoogle" && request.action!=="officeBackup") {
+  if(request.action!=="officeSignal" && !diagnostic && request.action!=="linkOfficeGoogle" && request.action!=="officeBackup") {
     grant=resolveOfficeGrant_(grants,auth,email,digest) ||
       inspectionMinutesGrant_(auth,email,props) || centralNoticeGrant_(grants,auth,email,request);
   }
@@ -776,6 +804,10 @@ function staticBridgeRequest_(request) {
   }
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
+  if(action==="officeSignal"){
+    if(!grant.signal || !auth.idToken)return {error:"BRIDGE_OPERATION_FORBIDDEN"};
+    return {action,role:grant.role,wilaya:grant.wilaya,signal:request.signal};
+  }
   if(diagnostic){
     if(grant.role!=="ADMIN-ALL" || !driveOnly || !auth.idToken ||
        (action==="healthDrive" && (!grant.allow.includes("upload") || email!==CENTRAL_EMAIL.trim().toLowerCase())))
@@ -1532,6 +1564,7 @@ function doPost(e) {
       else p.setProperty(link.key,link.email);
       return jsonOut_({ok:true,email:link.email});
     });
+    if(data.action==="officeSignal")return jsonOut_(officeSignal_(data));
     if(data.diagnostic===true)return jsonOut_(officeHealth_(data.action));
     if(data.action==="officeBackup")return officeBackup_(data.snapshot);
     if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail:data.canMail,

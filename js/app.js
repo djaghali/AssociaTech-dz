@@ -32,6 +32,7 @@ window.App = (() => {
   const assocOptions = () => vis(window.state.associations).map(a => [a.id, a.name]);
 
   const ALL_PAGES = {
+    officeChat:()=>window.AT_CHAT.render(),
     ...window.AT_PAGES.PAGES,
     ...window.AT_ADMIN_PAGES.PAGES
   };
@@ -65,6 +66,7 @@ window.App = (() => {
           badge: () => window.App.vis(window.state.representatives).filter(r => r.status === "PENDING").length
         },
         { id: "files", icon: "folder-open", label: "الملفات والبريد", show: showOperationalLocalTabs },
+        { id:"officeChat", icon:"comments", label:"المحادثات الإدارية", show:()=>!!window.AT_CHAT?.allowed() },
         { id: "notifications", icon: "bell", label: "الإشعارات", show: () => true }
       ]
     },
@@ -259,6 +261,7 @@ window.App = (() => {
   }
 
   async function logout() {
+    window.AT_CHAT?.leave();
     if (Number(window.state?.sessionDirty?.count || 0) > 0 && window.AT_SYNC?.flushSessionChanges) {
       window.UI.toast("جارٍ رفع التعديلات العالقة إلى Realtime DB قبل الخروج…");
       await window.AT_SYNC.flushSessionChanges(false);
@@ -366,6 +369,8 @@ window.App = (() => {
   function render(remote=false) {
     if (!window.currentUser) return;
     renderSidebar();
+    if(page!=="officeChat")window.AT_CHAT?.leave();
+    else if(remote===true && window.AT_CHAT?.active())return;
     if (window.AT_SYNC?.isCloudLoading?.() && !window.state?.associations?.length) {
       U.$("mainContent").innerHTML = window.UI.skeletonPage();
       return;

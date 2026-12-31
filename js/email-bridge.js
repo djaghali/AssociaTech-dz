@@ -79,7 +79,7 @@ window.AT_MAIL = (() => {
       if(linkedRole(user) && credential?.includes(".") && user.code && window.crypto?.subtle){
         const utf8=new TextEncoder();
         const key=await window.crypto.subtle.importKey("raw",utf8.encode(user.code),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-        const input=JSON.stringify([credential,user.role,user.username,user.wilaya,payload.action==="cleanupDemo"?"authorize":payload.action,payload.selectedToken||""]);
+        const input=JSON.stringify([credential,user.role,user.username,user.wilaya,payload.action==="cleanupDemo"?"authorize":payload.action,payload.action==="officeSignal"?payload.signal:payload.selectedToken||""]);
         const tag=await window.crypto.subtle.sign("HMAC",key,utf8.encode(input));
         office.accountProof=Array.from(new Uint8Array(tag),n=>n.toString(16).padStart(2,"0")).join("");
         office.entityId=user.entityId;
@@ -1029,6 +1029,13 @@ window.AT_MAIL = (() => {
     },
     effectiveMail,
     chooseBridge, connectBridge,
+    async officeSignal(signal){
+      const actor=window.currentUser;
+      if(!["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].includes(actor?.role))return {ok:false};
+      const token=await window.getPortalBridgeToken(false);
+      if(!token||actor!==window.currentUser)return {ok:false};
+      return callStaticBridge({action:"officeSignal",signal:JSON.stringify(signal)},actor,token);
+    },
     async checkHealth(action){
       const user=window.currentUser;
       if(user?.role!=="ADMIN-ALL" || !window.AT_PERMS.hasPerm("settings.manage") ||
