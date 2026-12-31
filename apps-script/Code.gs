@@ -88,6 +88,7 @@ function checkFieldDeadlines(){
   const clubs=firebaseMailRecord_("associatech_dz_clubs")||{};
   let reports;
   const props=PropertiesService.getScriptProperties().getProperties();
+  try{officeSweep_(props)}catch(_){}
   const start=Date.now();
   for(const doc of repList_(clubs)){
     if(doc.deleted)continue;
@@ -743,13 +744,87 @@ function officeHealth_(action) {
 }
 
 // Ephemeral rendezvous only. Never accept or persist a chat message.
+// Temporary office mail only. The authenticated grant supplies the sender and wilaya.
+function officeBox_(role,wilaya,q){
+  const peers=["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].filter(x=>x!==role);
+  const invalid={ok:false,error:"INVALID_CHAT"};
+  const id=x=>typeof x==="string"&&/^[0-9a-f]{32}$/.test(x);
+  const send=q.send, ack=q.ack||[], signals=q.signals||[];
+  if(!Array.isArray(ack)||ack.length>6||ack.some(x=>!peers.includes(x.from)||!id(x.id))||
+     !Array.isArray(signals)||signals.length>2||signals.some(x=>!peers.includes(x.to)||x.op)||
+     (send&&(!peers.includes(send.to)||!id(send.id)||typeof send.text!=="string"||!send.text.trim()||send.text.length>600)))return invalid;
+  const links={};
+  for(const packet of signals){
+    const r=officeSignal_({role,wilaya,signal:JSON.stringify(packet)});
+    if(!r.ok)return invalid;
+    links[packet.to]=r;
+  }
+  const props=PropertiesService.getScriptProperties(),prefix="CHAT48:"+wilaya+":";
+  function read(from,to){
+    const key=prefix+from+":"+to+":",items=[];
+    for(let i=0;i<3;i++){
+      const k=key+i,v=props.getProperty(k);
+      if(v)items.push({k,row:JSON.parse(v)});
+    }
+    return items;
+  }
+  const result={ok:true,links,inbox:[],pending:{},receipts:[]};
+  const lock=LockService.getScriptLock();
+  const write=!!send||ack.length>0;
+  if(write&&!lock.tryLock(350))return {ok:false,error:"CHAT_BUSY"};
+  try{
+    const now=Date.now();
+    for(const peer of peers){
+      for(const {k,row} of read(peer,role)){
+        if(row.until<=now||row.received)continue;
+        if(ack.some(x=>x.from===peer&&x.id===row.id)){
+          // Replace text with a short-lived receipt, never return it to another office.
+          props.setProperty(k,JSON.stringify({received:true,id:row.id,until:row.until}));
+        }else result.inbox.push({from:peer,...row});
+      }
+      const all=read(role,peer).filter(x=>x.row.until>now);
+      const pending=all.filter(x=>!x.row.received);
+      const ids=result.pending[peer]=pending.map(x=>x.row.id);
+      for(const x of all)if(x.row.received)result.receipts.push(x.row.id);
+      if(send&&send.to===peer){
+        const old=all.find(x=>x.row.id===send.id);
+        if(old)result.sent=old.row;
+        else if(ids.length===3)result.error="CHAT_FULL";
+        else{
+          const key=prefix+role+":"+peer+":";
+          const slot=[0,1,2].map(i=>key+i).find(k=>!all.some(x=>x.k===k))||
+            all.filter(x=>x.row.received).sort((a,b)=>a.row.until-b.row.until)[0].k;
+          result.sent={id:send.id,text:send.text,at:now,until:now+48*3600000};
+          props.setProperty(slot,JSON.stringify(result.sent));
+          ids.push(send.id);
+        }
+      }
+    }
+    result.inbox.sort((a,b)=>a.at-b.at);
+    return result;
+  }finally{if(write)lock.releaseLock()}
+}
+function officeSweep_(snapshot){
+  const keys=Object.keys(snapshot).filter(k=>k.startsWith("CHAT48:")&&JSON.parse(snapshot[k]).until<=Date.now());
+  if(!keys.length)return;
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(100))return;
+  try{
+    const props=PropertiesService.getScriptProperties();
+    for(const k of keys)if(props.getProperty(k)===snapshot[k])props.deleteProperty(k);
+  }finally{lock.releaseLock()}
+}
+
 function officeSignal_({role,wilaya,signal}){
   const roles=["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"];
   const invalid={ok:false,error:"INVALID_SIGNAL"};
   if(!roles.includes(role)||! /^(0[1-9]|[1-6][0-9])$/.test(wilaya)||
-     typeof signal!=="string"||signal.length>24576)return invalid;
+     typeof signal!=="string"||signal.length>51000)return invalid;
   try{
-    const {to,nonce,peer,sdp}=JSON.parse(signal);
+    const packet=JSON.parse(signal);
+    if(packet.op==="box")return officeBox_(role,wilaya,packet);
+    if(signal.length>24576)return invalid;
+    const {to,nonce,peer,sdp}=packet;
     const valid=x=>typeof x==="string"&&/^[0-9a-f]{32}$/.test(x);
     if(!roles.includes(to)||to===role||!valid(nonce))return invalid;
     const cache=CacheService.getScriptCache();

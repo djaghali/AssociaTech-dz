@@ -18,7 +18,7 @@ class Peer {
 }
 function client(role){
   const w=new JSDOM(fs.readFileSync("index.html","utf8"),{url:"https://local.invalid/",runScripts:"outside-only"}).window;
-  actors.push(w);
+  actors.push(w);Object.defineProperty(w.document,"hidden",{value:false});
   const d=w.document,q=id=>d.getElementById("office"+id);
   Object.assign(w,{requestAnimationFrame(){},scrollTo(){},fetch:()=>{throw Error("unexpected request")},TextEncoder,TextDecoder,structuredClone,RTCPeerConnection:Peer});
   for(const tag of d.scripts)if(tag.src.includes("/js/")&&!tag.src.includes("qrcode"))w.eval(fs.readFileSync("js/"+tag.src.split("/js/")[1].split("?")[0],"utf8"));
@@ -27,26 +27,30 @@ function client(role){
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
-  w.setTimeout=(f,t)=>timer(f,t===4000?10:t);
+  w.setTimeout=(f,t)=>timer(f,t===4000||t===40000?15:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
-    assert.ok(Object.keys(data).every(k=>["to","nonce","peer","sdp"].includes(k)));
-    const remote=signals.get(data.to);
-    signals.set(role,data.nonce);
-    if(data.sdp&&remote===data.peer)signals.set(data.nonce+remote,data.sdp);
-    return {ok:true,remote,sdp:signals.get(remote+data.nonce)};
+    const links={};
+    for(const packet of data.signals){
+      const remote=signals.get(packet.to+role);
+      signals.set(role+packet.to,packet.nonce);
+      if(packet.sdp&&remote===packet.peer)signals.set(packet.nonce+remote,packet.sdp);
+      links[packet.to]={remote,sdp:signals.get(remote+packet.nonce)};
+    }
+    return {ok:true,links,inbox:[],pending:{"DJS-DIRECTOR":[],"DJS-BUREAU":[],INSPECTION:[]},receipts:[]};
   };
-  w.App.go("officeChat");
-  assert.ok(q("Send").disabled);
-  assert.equal(d.querySelector("#officeChat input[type=file]"),null);
+  w.App.go("overview");
   return {w,q,before,send(text){q("Text").value=text;q("Send").click()}};
 }
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
   const a=client("DJS-DIRECTOR"),b=client("DJS-BUREAU");
-  a.q("Connect").click();b.q("Connect").click();
+
   await delay(180);
-  assert.ok(!b.q("Send").disabled&&!a.q("Send").disabled);
+  for(const x of [a,b])x.w.App.go("officeChat");
+  await delay(20);
+  assert.match(a.q("-DJS-BUREAU").textContent,/🟢/);
+  assert.equal(a.q("Chat").querySelector("input[type=file]"),null);
   const old=polls;
   a.send("private text <img src=x>");b.send("رسالة من المكتب");
   await delay(40);
@@ -58,13 +62,19 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
     assert.equal(JSON.stringify(x.w.state),x.before);
     assert.equal(x.w.state.associations.length,17);
   }
-  assert.equal(polls,old);
+
   a.q("Text").value="draft";a.w.App.render(true);
   assert.equal(a.q("Text").value,"draft");
-  a.q("Peer").value="INSPECTION";a.q("Peer").dispatchEvent(new a.w.Event("change",{bubbles:true}));
+  a.q("-INSPECTION").click();
   assert.doesNotMatch(a.q("Log").textContent,/private text/);
-  assert.ok(b.q("Send").disabled);
-  a.w.App.go("notifications");a.w.App.go("officeChat");await delay(25);
+  assert.match(b.q("-DJS-DIRECTOR").textContent,/🟢/);
+  a.w.App.go("notifications");
+  b.send("unread");await delay(25);
+  assert.equal(a.q("Unread").textContent,"1");
+  a.w.App.go("officeChat");await delay(25);
+  a.q("-DJS-BUREAU").click();
+  assert.match(a.q("Log").textContent,/unread/);
+  assert.equal(a.q("Unread").textContent,"");
   assert.match(a.q("Log").textContent,/private text/);
   assert.doesNotMatch(JSON.stringify([...signals]),/private text/);
   a.w.currentUser=a.w.state.accounts.find(x=>x.role==="ADMIN-ALL");a.w.App.go("officeChat");
