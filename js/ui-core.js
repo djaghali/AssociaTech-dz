@@ -200,7 +200,7 @@ window.UI = (() => {
     `<div class="page-h"><div><h1>${U.esc(t)}</h1>${d ? `<p>${U.esc(d)}</p>` : ""}</div><div class="toolbar no-print">${actions}</div></div>`;
 
   const table = (ths, rows, empty = "لا توجد بيانات.") =>
-    rows.length
+    rows.grid ? window.AT_GRID.render(ths,rows,empty,table) : rows.length
       ? `<div class="table-wrap"><table><thead><tr>${ths.map(h => `<th>${U.esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
       : `<div class="empty">${U.esc(empty)}</div>`;
 

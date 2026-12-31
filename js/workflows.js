@@ -325,7 +325,7 @@ window.AT_FLOWS = (() => {
     const [sl, sc] = U.assocStatus(a.status);
     const members = S.registeredMembers(a);
     const q = S.calculateQuorum(members);
-    const memberRows = members.map((m, index) => {
+    const drawMember = (m, index) => {
       const category = window.AT_CONST.MEMBER_CATEGORIES[m.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
       const paid = m.category === "NON_VOTING"
         ? U.badge("مستثنى من التصويت", "gray")
@@ -340,7 +340,9 @@ window.AT_FLOWS = (() => {
         <td>${U.esc(m.position)} ${U.badge(category.label.split("(")[0].trim(), category.badgeClass)}</td>
         <td>${paid}${!m.paid && /^CLF-[A-Za-z0-9_-]{8,96}$/.test(m.pendingPayment?.id||"") ? `<div class="small">وصل بانتظار الاعتماد ${P.hasPerm("members.paid")?`<button class="btn btn-sm" type="button" onclick="AT_MAIL.openFile('${m.pendingPayment.id}')">عرض الوصل</button>`:""}</div>`:""}${m.paymentReceipt?.id ? `<div class="small" style="margin-top:4px"><button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(m.paymentReceipt.id)}')">عرض وصل التسديد</button></div>` : ""}</td>
       </tr>`;
-    });
+    };
+    const memberRows=window.AT_GRID?window.AT_GRID.rows("modal-members",members,drawMember,
+      {scope:a.id,fields:m=>window.AT_GRID.fields(m)+" "+(m.email||"")+" "+maskMemberNin(m.nin)}):members.map(drawMember);
     const canApplyMembership = !S.clubRestricted() && (P.hasPerm("members.add") || P.hasPerm("ga.request") || window.App.role() === "CLUB");
     const memberActions = S.fieldLock(a.id)?U.badge("السجل مجمّد أثناء المهمة","warn"):`${canApplyMembership ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.submitMembershipApplication('${U.esc(id)}')"><i class="fas fa-id-card"></i> تقديم طلب انخراط</button>` : ""}
       ${P.hasPerm("members.import") ? `<button type="button" class="btn btn-blue" onclick="AT_FLOWS.importMembers('${U.esc(id)}')"><i class="fas fa-file-import"></i> استيراد قائمة</button>` : ""}

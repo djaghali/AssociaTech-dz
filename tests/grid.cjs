@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),vm=require("node:vm"),fs=require("node:fs");
+const panel={},window={state:{meta:{demoModelId:"MODEL_16"}},currentUser:{role:"DJS-BUREAU"},AT_UTILS:{esc:String},addEventListener(){}};
+const ctx=vm.createContext({window,document:{addEventListener(){},getElementById:()=>({querySelector:()=>panel})}});
+vm.runInContext(fs.readFileSync('js/paging.js','utf8'),ctx);
+const g=window.AT_GRID;
+g.begin("test");
+const list=Array.from({length:350},(_,id)=>({id,name:"جمعية "+id}));
+let drawn=[];
+const render=()=>g.render(["اسم"],g.rows("clubs",list,(row,index)=>{
+  assert.equal(index,row.id);drawn.push(index);return row.name;
+},{fields:x=>x.name}),"",(_,rows)=>rows.join(","));
+render();assert.equal(drawn.length,25);
+drawn=[];g.update("clubs",undefined,1);assert.equal(drawn[0],25);
+drawn=[];render();assert.equal(drawn[0],25);
+drawn=[];g.update("clubs","جَمْعِيّة ٣٤٩");assert.deepEqual(drawn,[349]);
+assert.deepEqual(Array.from(g.filtered("clubs",list),x=>x.id),[349]);
+g.update("clubs","");drawn=[];g.update("clubs",undefined,0,100);assert.equal(drawn.length,100);
+const fields=x=>x.name;
+assert.equal(g.search("index",list,fields,"جمعية 349").length,1);
+list[349].name="تعديل";g.invalidate();
+assert.equal(g.search("index",list,fields,"جمعية 349").length,0);
+assert.equal(g.search("index",list,fields,"تعديل")[0].id,349);
+window.currentUser={role:"DJS-BUREAU",wilaya:"05"};
+assert.equal(g.update("clubs",""),false);
+assert.equal(g.search("index",list.slice(0,10),fields,"تعديل").length,0);
+console.log("PASS lazy paging, Arabic query, row offsets, index invalidation and user change");

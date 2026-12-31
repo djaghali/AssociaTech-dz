@@ -107,8 +107,12 @@ window.AT_BOARD = (() => {
     if(!b && !history.length)return "";
     const U=window.AT_UTILS,e=U.esc;
     const members=b?.stage==="RECORDED"?rows(b.winners):submitted(a)||rows(b?.winners);
-    const render=list=>window.UI.table(["المنتخب","المنصب"],list.map(w=>
-      '<tr><td>'+e(w.name)+'</td><td>'+e(w.position||"يحدده الرئيس المنتخب")+'</td></tr>'));
+    let boardIndex=0;
+    const render=list=>{
+      const draw=w=>'<tr><td>'+e(w.name)+'</td><td>'+e(w.position||"يحدده الرئيس المنتخب")+'</td></tr>';
+      return window.UI.table(["المنتخب","المنصب"],list.length>25 && window.AT_GRID ?
+        window.AT_GRID.rows("board-"+boardIndex++,list,draw,{scope:a.id}) : list.map(draw));
+    };
     const link=(id,label)=>id && window.AT_MAIL.visibleFiles().some(f=>f.id===id && f.assocId===a.id && !f.deleted)
       ? '<button class="btn btn-sm" data-file="'+e(id)+'" onclick="AT_MAIL.openFile(this.dataset.file)">'+label+'</button>':"";
     const links=x=>link(x.installation?.minutesId,"محضر التنصيب")+link(x.external?.fileId,"وثيقة الاعتماد");

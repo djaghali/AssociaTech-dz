@@ -5,6 +5,8 @@ window.AT_PAGES = (() => {
   const S = window.AT_STATE;
   const M = window.AT_MAIL;
 
+  const G=window.AT_GRID;
+  const rowsFor=(key,list,draw,options)=>G?G.rows(key,list,draw,options):list.map(draw);
   let assembliesViewMode = "table";
   let calendarMonth = window.AT_UTILS.algeriaDate().slice(0,7);
   const DEFAULT_ADMIN_OVERVIEW_WILAYA = "04";
@@ -248,9 +250,8 @@ window.AT_PAGES = (() => {
   /* دوال الجداول القابلة للتحديث الجزئي */
   function buildAssocRows(queryText) {
     const q = String(queryText || "").trim().toLowerCase();
-    return window.App.vis(window.state.associations)
-      .filter(a => !q || `${a.name} ${a.accreditation} ${a.email}`.toLowerCase().includes(q))
-      .map(a => {
+    const list=window.App.vis(window.state.associations);
+    return rowsFor("assocs",list,a => {
         const [sl, sc] = U.assocStatus(a.status);
         return `<tr>
           <td><b>${U.esc(a.name)}</b>${window.AT_BOARD?.active(a)?'<div class="small">متابعة المكتب المنتخب</div>':""}</td>
@@ -263,7 +264,7 @@ window.AT_PAGES = (() => {
             ${P.hasPerm("assoc.delete") ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.deleteAssoc('${U.esc(a.id)}')">حذف</button>` : ""}
           </div></td>
         </tr>`;
-      });
+      }, {external:true,query:q,fields:a=>G.fields(a)+" "+(a.email||"")});
   }
 
   function archiveActions(arc) {
@@ -282,9 +283,8 @@ window.AT_PAGES = (() => {
 
   function buildArchiveRows(queryText) {
     const q = String(queryText || "").trim().toLowerCase();
-    return window.App.vis(window.state.archive || [])
-      .filter(x => !q || `${x.assocName} ${x.inspectionVisa} ${x.assemblyNumber||""} ${x.reportCode||""} ${x.presidentName} ${x.presidentNin} ${window.AT_FLOWS.versions(x).map(c => c.inspectionVisa).join(" ")}`.toLowerCase().includes(q))
-      .map(x => `<tr>
+    const list=window.App.vis(window.state.archive || []);
+    return rowsFor("archive",list,x => `<tr>
         <td><b>${U.esc(x.assocName)}</b></td>
         <td>${U.esc(U.wName(x.wilaya))}</td>
         <td>${x.documentKind === "NO_QUORUM" ? "محضر عدم اكتمال النصاب" : U.esc(U.gaType(x.type))}</td>
@@ -292,7 +292,7 @@ window.AT_PAGES = (() => {
         <td>${U.esc(x.accreditedAt || "دون تاريخ اعتماد")}</td>
         <td>${U.esc(x.presidentName || "—")}<div class="small muted ltr">${U.esc(U.maskNin(x.presidentNin))}</div></td>
         <td>${archiveActions(x)}</td>
-      </tr>`);
+      </tr>`, {external:true,query:q,fields:x=>G.fields(x)+" "+[x.presidentName,x.presidentNin,...window.AT_FLOWS.versions(x).map(c=>c.inspectionVisa)].join(" ")});
   }
 
   function buildFilesRows() {
@@ -300,7 +300,7 @@ window.AT_PAGES = (() => {
     const list = M.visibleFiles()
       .filter(f => filesBox === "sent" ? M.isFileSentByCurrentUser(f)
         : filesBox === "inbox" ? M.isFileReceivedByCurrentUser(f) : true)
-      .filter(f => (!filesC || f.category === filesC) && (!q || `${f.name} ${f.subject} ${f.fromName} ${f.toLabel}`.toLowerCase().includes(q)));
+      .filter(f => !filesC || f.category === filesC);
     const ST = {
       STORED: ["محفوظ في Drive", "ok"],
       SENT: ["أُرسل", "info"],
@@ -310,7 +310,7 @@ window.AT_PAGES = (() => {
     };
     const icon = m => (m || "").startsWith("image/") ? "file-image" : m === "application/pdf" ? "file-pdf" : "file-lines";
 
-    return list.map(f => {
+    return rowsFor("files",list,f => {
       const [sl, sc] = f.status === "PENDING_RETRY" && f.driveId ? ["محفوظ في Drive؛ البريد معلّق", "warn"] : ST[f.status] || ["—", "gray"];
       const needsReview = f.verificationStatus === "needs_review";
       return `<tr>
@@ -327,23 +327,26 @@ window.AT_PAGES = (() => {
           ${P.hasPerm("files.manage") ? `<button type="button" class="btn btn-sm" onclick="AT_MAIL.assignFile('${U.esc(f.id)}')">إسناد</button><button type="button" class="btn btn-sm btn-danger" onclick="AT_MAIL.deleteFile('${U.esc(f.id)}')">حذف</button>` : ""}
         </div></td>
       </tr>`;
-    });
+    },{external:true,scope:filesBox+"|"+filesC,query:q,fields:f=>[f.name,f.subject,f.fromName,f.toLabel,f.createdAt,f.category].join(" ")});
   }
 
   function filterAssocs(val) {
     assocQ = val;
+    if(G?.update("assocs",val))return;
     const rows = buildAssocRows(assocQ);
     window.UI.setRegion("assocTableRegion", window.UI.table(["اسم الجمعية", "رقم الاعتماد", "الصفة", "الحالة", "العمليات"], rows));
   }
 
   function filterArchive(val) {
     archiveQ = val;
+    if(G?.update("archive",val))return;
     const rows = buildArchiveRows(archiveQ);
     window.UI.setRegion("archiveTableRegion", window.UI.table(["الجمعية", "الولاية", "النوع", "التأشيرة", "تاريخ الاعتماد", "الرئيس / NIN", "المحاضر"], rows, "لا توجد سجلات مؤرشفة بعد."));
   }
 
   function setFilesQ(val) {
     filesQ = val;
+    if(G?.update("files",val))return;
     window.UI.setRegion("filesTableRegion", window.UI.table(["الملف", "التصنيف", "من", "إلى", "التاريخ والحجم", "الحالة", "إجراءات"], buildFilesRows(), "لا توجد ملفات مطابقة."));
   }
 
@@ -487,7 +490,7 @@ window.AT_PAGES = (() => {
       return window.UI.head(
         "الجمعيات الرياضية",
         `${window.App.scopeLabel()} — ${window.App.vis(window.state.associations).length} جمعية`,
-        `<input class="form-input" id="fq" aria-label="بحث في الجمعيات" placeholder="بحث بالاسم أو الاعتماد…" value="${U.esc(assocQ)}" oninput="AT_PAGES.filterAssocs(this.value)">
+        `<input class="form-input" id="fq" aria-label="بحث في الجمعيات" placeholder="الاسم أو الاعتماد أو الولاية أو البلدية…" value="${U.esc(assocQ)}" oninput="AT_PAGES.filterAssocs(this.value)">
          ${P.hasPerm("assoc.create") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.createAssoc()"><i class="fas fa-plus"></i> تسجيل جمعية</button>` : ""}`
       ) + `<div class="panel" id="assocTableRegion">${window.UI.table(["اسم الجمعية", "رقم الاعتماد", "الصفة", "الحالة", "العمليات"], rows)}</div>`;
     },
@@ -510,7 +513,7 @@ window.AT_PAGES = (() => {
       `;
 
       const canTogglePaid = window.App.role() === "DJS-BUREAU" && P.hasPerm("members.paid") && window.AT_FLOWS.canEditPayment(a);
-      const rows = ms.map((m, i) => {
+      const rows = rowsFor("members",ms,(m, i) => {
         const catMeta = window.AT_CONST.MEMBER_CATEGORIES[m.category] || window.AT_CONST.MEMBER_CATEGORIES.GENERAL;
         let paidCell = "";
         if (m.category === "NON_VOTING") {
@@ -527,7 +530,7 @@ window.AT_PAGES = (() => {
           <td>${paidCell}</td>
           <td>${S.canStrike(a) ? `<button type="button" class="btn btn-sm btn-danger" onclick="AT_FLOWS.removeMember('${U.esc(a.id)}',${i})">شطب مسبب</button>` : ""}</td>
         </tr>`;
-      });
+      },{scope:a.id,fields:m=>G.fields(m)+" "+U.maskNin(m.nin)});
 
       return window.UI.head("سجل المنخرطين والنصاب القانوني", `${a.name}`, actions)
         + `<div class="quorum-box">
@@ -544,7 +547,7 @@ window.AT_PAGES = (() => {
     assemblies() {
       const allVis = window.App.vis(window.state.dossiers);
       const list = allVis.filter(d => !["ARCHIVED", "CANCELED"].includes(d.status));
-      const rows = list.map(d => {
+      const rows = rowsFor("assemblies",list,d => {
         const [sl, sc] = S.fieldRecord(d)?.review?[S.fieldRecord(d).label,"danger"]:d.status==="APPROVED"&&!d.submittedAt?["مقبولة","blue"]:U.gaStatus(d.status);
         const q = S.calculateQuorum(d);
         const ageLocked = S.hasPendingAgeAppeal(d.assocId, d.id);
@@ -586,7 +589,7 @@ window.AT_PAGES = (() => {
 
     candidacies() {
       const candidates = window.App.vis(window.state.candidates);
-      const renderCandidateRows = list => list.map(c => {
+      const renderCandidateRows = (list,key="all") => rowsFor("candidates-"+key,list,c => {
         const [sl, sc] = U.decStatus(c.status);
         const needsReview = c.verificationStatus === "needs_review";
         return `<tr>
@@ -609,7 +612,7 @@ window.AT_PAGES = (() => {
         </tr>`;
       });
       const appeals = window.App.vis(window.state.appeals);
-      const renderAppealRows = list => list.map(a => {
+      const renderAppealRows = (list,key="all") => rowsFor("appeals-"+key,list,a => {
         const [sl, sc] = U.decStatus(a.status);
         const needsReview = a.verificationStatus === "needs_review";
         const actions = `${a.fileId ? `<button type="button" class="btn btn-sm" onclick="AT_MAIL.openFile('${U.esc(a.fileId)}')">المرفق</button>` : ""}
@@ -627,7 +630,7 @@ window.AT_PAGES = (() => {
         ];
         const candidacyPanels = groups.map(([status, label]) => {
           const list = candidates.filter(candidate => candidate.status === status).sort(byAssociation);
-          return `<div class="panel"><h3>ملفات الترشح — ${label} (${list.length})</h3>${window.UI.table(["المترشح", "رقم التعريف (NIN)", "المنصب", "الجمعية", "الحالة", "إجراءات"], renderCandidateRows(list), `لا توجد ملفات ترشح ${label}.`)}</div>`;
+          return `<div class="panel"><h3>ملفات الترشح — ${label} (${list.length})</h3>${window.UI.table(["المترشح", "رقم التعريف (NIN)", "المنصب", "الجمعية", "الحالة", "إجراءات"], renderCandidateRows(list,status), `لا توجد ملفات ترشح ${label}.`)}</div>`;
         }).join("");
         const otherCandidates = candidates.filter(candidate => !groups.some(([status]) => candidate.status === status)).sort(byAssociation);
         const otherPanel = otherCandidates.length
@@ -642,7 +645,7 @@ window.AT_PAGES = (() => {
           ["الطعون المرفوضة نهائياً", finalRejectedAppeals],
           ["طعون أخرى", otherAppeals]
         ].filter(([, list]) => list.length).map(([label, list]) =>
-          `<div class="panel"><h3>${label} (${list.length})</h3>${window.UI.table(["الطاعن", "NIN", "الجمعية", "الموضوع", "الحالة", "إجراءات"], renderAppealRows(list))}</div>`
+          `<div class="panel"><h3>${label} (${list.length})</h3>${window.UI.table(["الطاعن", "NIN", "الجمعية", "الموضوع", "الحالة", "إجراءات"], renderAppealRows(list,label))}</div>`
         ).join("");
         return window.UI.head(
           "الترشحات والطعون",
@@ -665,7 +668,7 @@ window.AT_PAGES = (() => {
     disputes() {
       const isInsp = window.App.role() === "INSPECTION";
       const canDecide = P.hasPerm("appeal.decide");
-      const rows = window.App.vis(window.state.appeals).filter(a=>a.appealType==="CANDIDACY").map(a => {
+      const rows = rowsFor("appeals",window.App.vis(window.state.appeals).filter(a=>a.appealType==="CANDIDACY"),a => {
         const [sl, sc] = U.decStatus(a.status);
         const needsReview = a.verificationStatus === "needs_review";
         let actionHtml = "";
@@ -705,7 +708,7 @@ window.AT_PAGES = (() => {
       const pend = all.filter(r => !r.accredited);
       const canAcc = P.hasPerm("pv.accredit");
 
-      const pr = pend.map(r => {
+      const pr = rowsFor("pending-pv",pend,r => {
         const ageLocked = r.documentKind !== "NO_QUORUM" && S.hasPendingAgeAppeal(r.assocId, r.dossierId);
         const fromApp = r.source === "APP";
         return `<tr>
@@ -749,7 +752,7 @@ window.AT_PAGES = (() => {
       const approvedReps = reps.filter(r => r.status === "APPROVED");
       const rejectedReps = reps.filter(r => r.status === "REJECTED");
       const hideRepCodes = true;
-      const pendingRows = pendingReps.map(r => `<tr>
+      const pendingRows = rowsFor("pending-reps",pendingReps,r => `<tr>
         <td><b>${U.esc(r.fullName)}</b></td>
         <td>${U.esc(r.grade || "—")}</td>
         <td>${U.esc(U.wName(r.wilaya))}</td>
@@ -760,7 +763,7 @@ window.AT_PAGES = (() => {
         </div></td>
       </tr>`);
       const canManageReps = P.hasPerm("rep.register") || P.hasPerm("entities.manage");
-      const approvedRows = approvedReps.map(r => `<tr>
+      const approvedRows = rowsFor("approved-reps",approvedReps,r => `<tr>
         <td><b>${U.esc(r.fullName)}</b></td>
         <td>${U.esc(r.grade || "—")}</td>
         <td>${U.esc(U.wName(r.wilaya))}</td>
@@ -773,7 +776,7 @@ window.AT_PAGES = (() => {
           <button type="button" class="btn btn-sm" onclick="AT_FLOWS.editRegisteredEmail('representative','${U.esc(r.id)}')">تعديل البريد والهاتف</button>
         </div></td>` : ""}
       </tr>`);
-      const rejectedRows = rejectedReps.map(r => `<tr>
+      const rejectedRows = rowsFor("rejected-reps",rejectedReps,r => `<tr>
         <td><b>${U.esc(r.fullName)}</b></td><td>${U.esc(r.grade || "—")}</td><td>${U.esc(U.wName(r.wilaya))}</td>
         <td class="ltr">${U.esc(r.email || "—")}</td><td>${U.badge("مرفوض", "danger")}</td><td>${U.esc(r.decisionNote || "—")}</td>
       </tr>`);
@@ -803,11 +806,13 @@ window.AT_PAGES = (() => {
         if (target === "MEMBERS") return window.App.role() === "CLUB";
         return target === u.wilaya || target === `W:${u.wilaya}`;
       });
+      const drawNotice=n => `<div class="alert alert-info" style="border-inline-start:4px solid #08734f;padding:16px;line-height:1.85;overflow-wrap:anywhere"><b style="display:block;color:#065f3b">${U.esc(U.maskSensitiveText(n.title))}</b> <span class="small muted">— ${U.esc(n.sentAt)} • ${U.esc(n.by || "")}</span><div style="white-space:pre-line">${U.esc(U.maskSensitiveText(n.body))}</div></div>`;
       return window.UI.head(
         "الإشعارات",
         "",
         P.hasPerm("notices.send") ? `<button type="button" class="btn btn-primary" onclick="AT_FLOWS.sendNotice()"><i class="fas fa-paper-plane"></i> إشعار جديد</button>` : ""
-      ) + `<div class="panel">${mine.length ? mine.map(n => `<div class="alert alert-info" style="border-inline-start:4px solid #08734f;padding:16px;line-height:1.85;overflow-wrap:anywhere"><b style="display:block;color:#065f3b">${U.esc(U.maskSensitiveText(n.title))}</b> <span class="small muted">— ${U.esc(n.sentAt)} • ${U.esc(n.by || "")}</span><div style="white-space:pre-line">${U.esc(U.maskSensitiveText(n.body))}</div></div>`).join("") : `<div class="empty">لا توجد إشعارات.</div>`}</div>`;
+      ) + '<div class="panel">'+(G ? G.render(null,G.rows("notifications",mine,drawNotice,{size:50})) :
+        mine.map(drawNotice).join("")||'<div class="empty">لا توجد إشعارات.</div>')+'</div>';
     },
 
     files() {

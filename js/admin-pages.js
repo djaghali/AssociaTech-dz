@@ -362,7 +362,7 @@ window.AT_ADMIN_PAGES = (() => {
       let list = window.state.auditLogs.filter(l => window.App.isNat() || l.wilaya === window.currentUser.wilaya);
       if (logsSensitiveOnly) list = list.filter(l => l.sensitive || window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action));
 
-      const rows = list.slice(0, 300).map(l => {
+      const drawLog = l => {
         const isSens = l.sensitive || window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action);
         return `<tr class="${isSens ? "row-sensitive" : ""}">
           <td class="small">${U.esc(l.timestamp)}</td>
@@ -371,7 +371,8 @@ window.AT_ADMIN_PAGES = (() => {
           <td><b>${U.esc(l.action)}</b> ${isSens ? U.badge("عملية حساسة", "danger") : ""}</td>
           <td>${U.esc(U.maskSensitiveText(l.details))}</td>
         </tr>`;
-      });
+      };
+      const rows=window.AT_GRID?window.AT_GRID.rows("logs",list,drawLog,{size:50}):list.map(drawLog);
 
       return window.UI.head(
         "سجل العمليات",
@@ -505,7 +506,9 @@ window.AT_ADMIN_PAGES = (() => {
   }
 
   function exportLogs() {
-    const rows = window.state.auditLogs.filter(l => window.App.isNat() || l.wilaya === window.currentUser.wilaya);
+    let scoped=window.state.auditLogs.filter(l=>window.App.isNat()||l.wilaya===window.currentUser.wilaya);
+    if(logsSensitiveOnly)scoped=scoped.filter(l=>l.sensitive||window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action));
+    const rows=window.AT_GRID?.filtered("logs",scoped)||scoped;
     const csv = "\ufeff" + [
       "الوقت,الولاية,المنفذ,الإجراء,حساس,التفاصيل",
       ...rows.map(l => [l.timestamp, l.wilaya, l.actor, l.action, l.sensitive ? "نعم" : "لا", U.maskSensitiveText(l.details)].map(x => `"${String(x || "").replace(/"/g, '""')}"`).join(","))

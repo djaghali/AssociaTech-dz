@@ -266,6 +266,7 @@ window.App = (() => {
     window.AT_SYNC?.stopListeners?.();
     window.AT_MAIL?.disconnectBridge?.();
     void window.AT_FLOWS?.restoreMemberNames?.(true);
+    window.AT_GRID?.reset();
     window.currentUser = null;
     sessionStorage.removeItem(window.AT_CONFIG.sessionKey);
     toggleSidebar(false);
@@ -341,13 +342,14 @@ window.App = (() => {
     }
   }
 
+  let lastSidebar="";
   function renderSidebar() {
     const allowedItems = NAV.flatMap(s => s.items).filter(i => i.show());
     if (!allowedItems.find(i => i.id === page)) page = "overview";
 
     const sb = U.$("sidebar");
     if (!sb) return;
-    sb.innerHTML = NAV.map(s => {
+    const sidebarHtml = NAV.map(s => {
       const its = s.items.filter(i => i.show());
       if (!its.length) return "";
       return `<div class="nav-title">${U.esc(s.sec)}</div>` + its.map(i => {
@@ -358,9 +360,10 @@ window.App = (() => {
         </button>`;
       }).join("");
     }).join("");
+    if(sb.dataset.active!==page || sidebarHtml!==lastSidebar){sb.innerHTML=sidebarHtml;lastSidebar=sidebarHtml;sb.dataset.active=page;}
   }
 
-  function render() {
+  function render(remote=false) {
     if (!window.currentUser) return;
     renderSidebar();
     if (window.AT_SYNC?.isCloudLoading?.() && !window.state?.associations?.length) {
@@ -368,7 +371,11 @@ window.App = (() => {
       return;
     }
     const pageRenderer = ALL_PAGES[page] || ALL_PAGES.overview;
-    U.$("mainContent").innerHTML = pageRenderer();
+    const root=U.$("mainContent");
+    window.AT_GRID?.begin(page);
+    const html=pageRenderer();
+    if(remote===true && window.AT_GRID)window.AT_GRID.patch(root,html);
+    else root.innerHTML=html;
     renderCharts();
   }
 
@@ -382,19 +389,21 @@ window.App = (() => {
   function runSearch(q) {
     q = q.trim().toLowerCase();
     if (!q) return;
-    const A = vis(window.state.associations).filter(a => `${a.name} ${a.accreditation} ${a.email}`.toLowerCase().includes(q));
-    const D = vis(window.state.dossiers).filter(d => `${d.assocName} ${d.members.map(m => `${m.name} ${m.nin}`).join(" ")}`.toLowerCase().includes(q));
-    const F = window.AT_MAIL.visibleFiles().filter(f => `${f.name} ${f.subject}`.toLowerCase().includes(q));
-    window.UI.openModal(
-      `نتائج البحث الشامل: ${U.maskSensitiveText(q)}`,
-      `<h3>الجمعيات (${A.length})</h3>
-       ${window.UI.table(["الجمعية", "الولاية", "الحالة"], A.map(a => `<tr><td>${U.esc(a.name)}</td><td>${U.esc(U.wName(a.wilaya))}</td><td>${U.esc(a.status)}</td></tr>`))}
-       <h3 style="margin-top:12px">الجمعيات العامة والأعضاء (${D.length})</h3>
-       ${window.UI.table(["الجمعية", "النوع", "الحالة"], D.map(d => `<tr><td>${U.esc(d.assocName)}</td><td>${U.esc(U.gaType(d.type))}</td><td>${U.esc(U.gaStatus(d.status)[0])}</td></tr>`))}
-       <h3 style="margin-top:12px">الملفات (${F.length})</h3>
-       ${window.UI.table(["الملف", "الموضوع"], F.map(f => `<tr><td>${U.esc(f.name)}</td><td>${U.esc(f.subject)}</td></tr>`))}`,
-      true
-    );
+    const G=window.AT_GRID;
+    if(!G||!window.currentUser||S.clubRestricted())return;
+    const associations=showOperationalLocalTabs()?vis(window.state.associations):[];
+    const members=list=>Object.values(list||{}).map(m=>[m.name,m.nin].join(" ")).join(" ");
+    const A=G.search("clubs",associations,a=>[G.fields(a),a.email,members(a.members)].join(" "),q);
+    const D=G.search("meetings",vis(window.state.dossiers),d=>[G.fields(d),d.repName,U.gaStatus(d.status)[0],members(d.members)].join(" "),q);
+    const F=G.search("files",showOperationalLocalTabs()?window.AT_MAIL.visibleFiles():[],f=>[f.name,f.subject].join(" "),q);
+    const R=G.search("archive",P.hasPerm("archive.view")?vis(window.state.archive||[]):[],r=>[G.fields(r),r.presidentName,...window.AT_FLOWS.versions(r).map(c=>c.inspectionVisa)].join(" "),q);
+    const group=(key,title,cols,list,values)=>`<h3>${title} (${list.length})</h3>`+
+      window.UI.table(cols,G.rows("global-"+key,list,x=>"<tr>"+values(x).map(v=>"<td>"+U.esc(v||"—")+"</td>").join("")+"</tr>",{external:true,scope:q}));
+    window.UI.openModal("نتائج البحث الشامل · "+U.maskSensitiveText(q),
+      group("A","الجمعيات",["الجمعية","الولاية","الحالة"],A,a=>[a.name,U.wName(a.wilaya),a.status])+
+      group("D","الجمعيات العامة والأعضاء",["الجمعية","النوع","الحالة"],D,d=>[d.assocName,U.gaType(d.type),U.gaStatus(d.status)[0]])+
+      group("R","الأرشيف",["الجمعية","التأشيرة","التاريخ"],R,r=>[r.assocName,r.inspectionVisa,r.accreditedAt])+
+      group("F","الملفات",["الملف","الموضوع"],F,f=>[f.name,f.subject]),true);
   }
 
   function populateWilayasDatalist() {
@@ -411,15 +420,15 @@ window.App = (() => {
     });
 
     S.subscribe("state:changed", evt => {
+      window.AT_GRID?.invalidate();
       if (!window.currentUser) return;
-      renderSidebar();
       if (evt?.source === "remote") {
         const active = document.activeElement;
         const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT");
-        if (!isTyping) {
-          render();
-        }
-      }
+        if (!isTyping || active.hasAttribute("data-grid-query") || ["fq","arcq","fsq"].includes(active.id)) {
+          render(true);
+        }else renderSidebar();
+      }else renderSidebar();
     });
 
     S.subscribe("theme:changed", () => {
