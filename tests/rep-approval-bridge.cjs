@@ -49,16 +49,16 @@ props.set("PORTAL_STATIC_BRIDGE_GRANTS", JSON.stringify([
 ]));
 
 const authMail = send({ action: "authorize", portalAuth: { credential: mailCred, role: "DJS-BUREAU", username: "DJS-MODEL_2-04" } });
-assert.deepEqual(authMail, { ok: true, driveOnly: false, canMail: true });
+assert.deepEqual(authMail, { ok: true, driveOnly: false, canMail: true, personal: false });
 
 const authNoMail = send({ action: "authorize", portalAuth: { credential: driveCred, role: "DJS-DIRECTOR", username: "DIR-04" } });
-assert.deepEqual(authNoMail, { ok: true, driveOnly: false, canMail: false });
+assert.deepEqual(authNoMail, { ok: true, driveOnly: false, canMail: false, personal: false });
 
 records["associatech_dz_governance/national_summary/representatives"] = [
   { id: "REP-1", wilaya: "04", status: "PENDING", email: "old@example.invalid" }
 ];
 records["associatech_dz_governance/wilaya_04/representatives"] = [
-  { id: "REP-1", wilaya: "04", status: "APPROVED", accessCode: "REP-04-ABC123", email: "new@example.invalid", mailUpdatedAt: "2026-12-26T10:00:00.000Z" }
+  { id: "REP-1", wilaya: "04", status: "APPROVED", accessCode: "REP-04-ABC123", email: "new@example.com", mailUpdatedAt: "2026-12-26T10:00:00.000Z" }
 ];
 
 const forbiddenNotice = send({
@@ -84,9 +84,9 @@ const okNotice = send({
   body: "رمز الدخول: REP-04-ABC123",
   portalAuth: { credential: mailCred, role: "DJS-BUREAU", username: "DJS-MODEL_2-04" }
 });
-assert.equal(okNotice.ok, true);
+assert.equal(okNotice.ok, true,okNotice.error);
 assert.equal(okNotice.mailSent, true);
-assert.equal(mail.at(-1)[0], "new@example.invalid");
+assert.equal(mail.at(-1)[0], "new@example.com");
 
 const retry = (id,body) => send({
   action:"registeredNotice",mode:"registered",noticeId:"MAIL-NOTICE-"+id,

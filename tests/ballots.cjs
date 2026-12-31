@@ -3,6 +3,7 @@ const window={AT_PERMS:{getSettings:()=>({})}};
 const web=vm.createContext({window,Date,JSON,console});
 vm.runInContext(fs.readFileSync('js/state.js','utf8'),web);
 const srv=vm.createContext({Date,JSON,console});
+srv.PropertiesService={getScriptProperties:()=>({getProperty:()=>null})};
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),srv);
 const S=window.AT_STATE, match=(x,y)=>assert.equal(JSON.stringify(x),JSON.stringify(y));
 const allow=(type,title)=>S.executiveVoteAllowed(type,title,{});

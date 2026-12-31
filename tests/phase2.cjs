@@ -20,9 +20,9 @@ async function fetch(url,opts){
  else assert.equal(data.action,'noticeRouting');
  return {ok:true,json:async()=>result};
 }
-const context=vm.createContext({window,console,crypto:require('node:crypto').webcrypto,localStorage:storage,Date,JSON,
+const context=vm.createContext({window,console,TextEncoder,TextDecoder,structuredClone,btoa,atob,crypto:require('node:crypto').webcrypto,localStorage:storage,Date,JSON,
   document:window.document,fetch,AbortSignal,setTimeout:()=>1,clearTimeout:()=>{},navigator:{onLine:true}});
-for(const name of ['config','permissions','seed','state','firebase-sync','email-bridge','workflows','pages']){
+for(const name of ['config','permissions','seed','state','demo','firebase-sync','email-bridge','workflows','pages']){
  const src=fs.readFileSync('js/'+name+'.js','utf8').replace('    getLastSyncTime,','    mergeGovDocs, getLastSyncTime,');
  vm.runInContext(src,context,{filename:name});
 }
@@ -30,7 +30,7 @@ window.UI={head:()=>'',table:(_,rows)=>rows.join(''),toast:()=>{},formModal:asyn
   assert(!opt.fields.some(f=>f.id==='bridgeCredential'));return {confirm:accept}},askReason:async()=>reason};
 window.App={vis:rows=>rows.filter(r=>r.wilaya===window.currentUser.wilaya),role:()=>window.currentUser.role,render:()=>{},isNat:()=>false};
 window.getPortalBridgeToken=async interactive=>{assert.equal(interactive,false);return 'fake.google.test'};
-window.FB={ref:(_,p)=>p,update:async(_,updates)=>{writes.push(updates);Object.assign(db,structuredClone(updates))}};
+window.FB={get:async path=>({val:()=>db[path]??null}),ref:(_,p)=>p,update:async(_,updates)=>{writes.push(updates);Object.assign(db,structuredClone(updates))}};
 const {AT_STATE:S,AT_MAIL:M,AT_SYNC:sync,AT_FLOWS:F}=window;
 (async()=>{
  assert.equal(window.AT_CONFIG.firebase.projectId,'associatech-dz-djf');
@@ -60,7 +60,7 @@ const {AT_STATE:S,AT_MAIL:M,AT_SYNC:sync,AT_FLOWS:F}=window;
   assert(view.includes('حذف الممثل')&&view.includes('إعادة توليد الكود'));
   M.disconnectBridge();
  }
- assert.equal(new Set(auth).size,13);assert.equal(auth.length,13);
+ assert.equal(new Set(auth).size,18);assert.equal(auth.length,18);
  const s=window.state;
  const rep={id:'REP-SAMPLE',status:'APPROVED',email:'test@example.invalid',wilaya:'04',fullName:'Sample',accessCode:'REP-04-000000'};
  const other={role:'REP',entityId:'OTHER',name:'Sample',wilaya:'04',code:'unchanged',username:'other'};
@@ -105,12 +105,12 @@ const {AT_STATE:S,AT_MAIL:M,AT_SYNC:sync,AT_FLOWS:F}=window;
  assert.equal(outside.status,'PENDING');
  assert.equal(writes.length,2);
  assert.equal(sent.length,1);
- console.log('PASS: 13 models, silent authorization, controls, permission/confirmation, RTDB roundtrip, stale notices, deletion, active assignment and archive protection');
+ console.log('PASS: 18 models, silent authorization, controls, permission/confirmation, RTDB roundtrip, stale notices, deletion, active assignment and archive protection');
  const snapshots=new Map();
  context.indexedDB={open:()=>{
    const request={result:{close(){},transaction(){
      const tx={objectStore(){return {
-       get(k){return {result:snapshots.get(k)}},put(data,k){snapshots.set(k,data);return {result:k}}
+       delete(k){return {result:snapshots.delete(k)}},get(k){return {result:snapshots.get(k)}},put(data,k){snapshots.set(k,data);return {result:k}}
      }}};
      queueMicrotask(()=>tx.oncomplete());
      return tx;
@@ -121,9 +121,18 @@ const {AT_STATE:S,AT_MAIL:M,AT_SYNC:sync,AT_FLOWS:F}=window;
  let selection={confirm:true,model:'MODEL_1',reset:false};
  let loggedOut=0;
  window.UI.formModal=async()=>selection;
+ let message;
+ window.UI.openModal=(t,m)=>message=m;
+ window.FB.get=async path=>({exists:()=>db[path]!=null,val:()=>structuredClone(db[path]??null)});
+ db.associatech_dz_governance={national_summary:{demoModelId:"MODEL_18",accounts:s.accounts,settings:s.settings,permissions:s.permissions,representatives:s.representatives}};
  window.App.logout=async()=>{loggedOut++};
  await F.installDemoModel();assert.equal(snapshots.size,0);
  window.currentUser=s.accounts.find(a=>a.role==='ADMIN-ALL');
+ await F.installDemoModel();
+ assert.match(message,/تعارض/); assert.equal(writes.length,2);
+ for(const r of s.representatives.filter(x=>["NEW","ANOTHER","OUTSIDE"].includes(x.id))) Object.assign(r,{status:"APPROVED",accessCode:"TEST-"+r.id});
+ const savedNew=()=>window.state.representatives.some(r=>r.id==="NEW" && r.accessCode==="TEST-NEW");
+ message="";
  const originalUpdate=window.FB.update;
  window.FB.onValue=()=>()=>{};
  window.FB.update=async()=>{throw Error('simulated refusal')};
@@ -132,17 +141,17 @@ const {AT_STATE:S,AT_MAIL:M,AT_SYNC:sync,AT_FLOWS:F}=window;
  assert.equal(sync.getDataSyncQueue().length,0);assert.equal(writes.length,2);
  window.FB.update=originalUpdate;
  await F.installDemoModel();
- assert.equal(loggedOut,1);assert.equal(writes.length,3);
+ assert.equal(loggedOut,1,message);assert.equal(writes.length,3);
  assert.equal(window.state.meta.demoModelId,'MODEL_1');
  assert.equal(writes.at(-1).associatech_dz_governance.national_summary.demoModelId,'MODEL_1');
  assert.equal(writes.at(-1).associatech_dz_field_reports,null);
- assert(!window.state.representatives.some(r=>r.id==='NEW'));
+ assert(savedNew());
  await F.restorePreviousModel();
- assert.equal(window.state.meta.demoModelId,'MODEL_13');assert.equal(writes.length,4);
+ assert.equal(window.state.meta.demoModelId,'MODEL_18');assert.equal(writes.length,4);
  assert(window.state.representatives.some(r=>r.id==='NEW'));
- selection={confirm:true,model:'MODEL_13',reset:true};
+ selection={confirm:true,model:'MODEL_18',reset:true};
  await F.installDemoModel();
- assert(!window.state.representatives.some(r=>r.id==='NEW'));
+ assert(savedNew());
  assert.equal(writes.length,5);
  assert(snapshots.has('MODEL_1'));assert.equal(sent.length,1);
  assert.equal(memory.get('associatech_dz_v20_modular'),legacy);

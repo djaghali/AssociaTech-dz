@@ -1117,8 +1117,12 @@ function eligibleGuest(m,d) {
     m.position!=="حاضر دون تصويت" && m.proofFileId &&
     Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
 }
+function isRosterGuest(m) {
+  return m.category==="NON_VOTING" || m.guestOnly===true ||
+    /^(مدرب|طبيب|ممثل الأنصار|مدير فني|حاضر دون تصويت|ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(String(m.position||"").trim());
+}
 function canAttend(m,d,settings) {
-  if (m.category==="NON_VOTING") return eligibleGuest(m,d);
+  if (isRosterGuest(m)) return eligibleGuest({...m,category:"NON_VOTING"},d);
   return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
 }
 // End shared minutes formatting.
@@ -1722,7 +1726,7 @@ function repAssignment_(ref, allowClosed) {
   const settings = (nat && nat.settings) || {};
   const locked = d.type === "AGE" && settings.enforceAgeAppealLock !== false && repList_(doc.appeals).some(x => x.status === "PENDING" && x.appealType==="CANDIDACY" && x.assocId===d.assocId && x.dossierId===d.id && repList_(doc.candidates).some(c=>c.id===x.candidateId && c.dossierId===d.id && c.status==="REJECTED"));
   if (locked && !allowClosed) repFail_("REP_APPEAL_LOCKED");
-  const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:m.identityBox?"عضو":String(m.name||""),position:String(m.position||""),category:m.category||"GENERAL",paid:m.paid===true}));
+  const members = repList_(d.members).map((m,i) => ({id:"M-"+(i+1),name:m.identityBox?"عضو":String(m.name||""),position:String(m.position||""),category:isRosterGuest(m)?"NON_VOTING":m.category||"GENERAL",paid:m.paid===true}));
   const attendanceFlags=repList_(d.members).map(m=>canAttend(m,d,settings));
   const numerator = Math.max(1,Number(settings.quorumNumerator)||2), denominator = Math.max(1,Number(settings.quorumDenominator)||3);
   const round = Number(d.convocationRound || 1);
@@ -2408,7 +2412,7 @@ function repOutboundRoster_(a,token) {
   return b.members.map((target,i)=>{
     const m=source[i], row=rows[i];
     if(target.id!=="M-"+(i+1) || typeof m.paid!=="boolean" || m.paid!==target.paid ||
-       target.category!==(m.category||"GENERAL") || (m.mailId && ids.has(m.mailId)))
+       target.category!==(isRosterGuest(m)?"NON_VOTING":m.category||"GENERAL") || (m.mailId && ids.has(m.mailId)))
       repFail_("REP_ROSTER_INVALID");
     if(m.mailId)ids.add(m.mailId);
     if(!row)repFail_("REP_ROSTER_IDENTITY_INVALID");
@@ -3428,9 +3432,7 @@ function clubText_(v,n){
   if(typeof v!=="string"||!v.trim()||v.length>n||/[\u0000-\u0008]/.test(v))repFail_("CLUB_INPUT");
   return v.trim();
 }
-function clubGuest_(m){
-  return m.guestOnly===true||m.category==="NON_VOTING"||/^(ممثل الأنصار|ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(m.position);
-}
+function clubGuest_(m){ return isRosterGuest(m); }
 function clubTag_(m){
   return m.ninTag || (idNin_(m.nin)?bridgeDigest_("ATDZ-NIN2|"+idNin_(m.nin)):"");
 }

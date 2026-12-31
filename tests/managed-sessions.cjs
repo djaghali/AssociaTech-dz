@@ -28,17 +28,19 @@ const ctx = vm.createContext({
   }},
   Utilities:{getUuid:()=>crypto.randomUUID(),computeHmacSha256Signature:(s,key)=>Array.from(crypto.createHmac("sha256",key).update(s).digest()),newBlob:blob,base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b=>Buffer.from(b).toString('base64'),computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}}
 });
+ctx.Date=class extends Date {static now(){return Date.parse("2026-12-16T15:00:00Z")}};
 vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);
 ctx.sendGmail_=(...args)=>{if(mailFailure)throw Error('mock mail failure');mail.push(args)};
 const send = (p) => ctx.doPost({postData:{contents:JSON.stringify(p)}});
 const code='AGO7K2', hash=crypto.createHash('sha256').update(code).digest('hex');
 const scope={assocId:'club-rep',dossierId:'DOS-REP',repId:'REP-TEST',wilaya:'04',deviceId:'DEVICE-1'};
 const assigned={id:scope.dossierId,assocId:scope.assocId,repId:scope.repId,wilaya:'04',status:'APPROVED',type:'AGO',convocationRound:2,submittedAt:'2026-12-16',time:'16:00',place:'test',assocName:'test',agenda:['agenda'],members:[{name:'Synthetic 1',paid:true,category:'GENERAL'},{name:'Synthetic 2',paid:false,category:'GENERAL'},{name:'Synthetic 3',paid:true,category:'EXECUTIVE'}],repSession:{codeHash:hash,round:2,repId:scope.repId,expiresAt:'2099-12-31T23:59:59Z'}};
+assigned.members.forEach((m,i)=>m.nin=String(990+i)+"0".repeat(15));
 records['associatech_dz_clubs/club-rep']={wilaya:'04',dossiers:[assigned],candidates:[],appeals:[]};
 records['associatech_dz_governance/wilaya_04']={representatives:[{id:scope.repId,wilaya:'04',status:'APPROVED',accessCode:'REP-SYNTHETIC'}]};
 props.set("MEMBER_LABEL_ROOT_V2","synthetic-private-test-root");
 const mobile=p=>send({action:'repMobile',demoKey:'ATDZ-PAGES-DEMO-V1',...p});
-const account = {deviceId:scope.deviceId,wilaya:scope.wilaya,nin:"synthetic-nin",repCode:"REP-SYNTHETIC"};
+const account = {deviceId:scope.deviceId,wilaya:scope.wilaya,nin:"990000000000000001",repCode:"REP-SYNTHETIC"};
 records["associatech_dz_governance/wilaya_04"].representatives[0].nin=account.nin;
 const savedClubs=records.associatech_dz_clubs;
 records.associatech_dz_clubs={...savedClubs,[scope.assocId]:records["associatech_dz_clubs/"+scope.assocId]};

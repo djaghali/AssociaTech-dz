@@ -1,11 +1,13 @@
 const assert=require("node:assert/strict"), vm=require("node:vm"),fs=require("node:fs"), crypto=require("node:crypto");
-const ctx=vm.createContext({Date,JSON,Utilities:{getUuid:crypto.randomUUID}});
+const ctx=vm.createContext({console,Date,JSON,Utilities:{Charset:{UTF_8:"utf8"},computeHmacSha256Signature:(s,k)=>Array.from(crypto.createHmac("sha256",k).update(s).digest()),getUuid:crypto.randomUUID}});
+ctx.PropertiesService={getScriptProperties:()=>({getProperty:()=>null})};
+ctx.Date=class extends Date {static now(){return Date.parse("2026-01-01T08:00:00Z")}};
 vm.runInContext(fs.readFileSync("apps-script/Code.gs","utf8"),ctx);
 const rep={id:"R1",status:"APPROVED",wilaya:"04",accessCode:"REP-04-ABC123",nin:"001234567890123456"};
-const d={id:"D",assocId:"A",repId:rep.id,status:"APPROVED",type:"AGO",wilaya:"04",submittedAt:"2026-01-01",time:"09:00",members:[],agenda:[],repSession:{repId:rep.id,issuedAt:"now",round:1,expiresAt:"2099-01-01",codeHash:"b".repeat(64)}};
+const d={id:"D",assocId:"A",repId:rep.id,status:"APPROVED",type:"AGO",wilaya:"04",submittedAt:"2026-01-01",time:"09:00",members:[{nin:"990000000000000002",name:"Synthetic",paid:true,category:"GENERAL"}],agenda:["agenda"],repSession:{repId:rep.id,issuedAt:"now",round:1,expiresAt:"2099-01-01",codeHash:"b".repeat(64)}};
 const club={wilaya:"04",dossiers:[d]},db={associatech_dz_clubs:{A:club},"associatech_dz_clubs/A":club,"associatech_dz_governance/wilaya_04":{representatives:[rep]}};
 let properties={},store={getProperty:k=>properties[k],getProperties:()=>properties,setProperty:(k,v)=>properties[k]=v};
-Object.assign(ctx,{PropertiesService:{getScriptProperties:()=>store},bridgeDigest_:s=>crypto.createHash("sha256").update(s).digest("hex"),jsonOut_:o=>o,withScriptLock_:fn=>fn(),firebaseMailRecord_:k=>db[k],noticeRouting_:()=>({mode:"demo"}),consumeRepBudget_:()=>true,repRouteDigest_:()=>"test"});
+Object.assign(ctx,{repFetch_:(k,o)=>{if(o?.payload)db[k]=JSON.parse(o.payload);return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(db[k]??null)}},PropertiesService:{getScriptProperties:()=>store},bridgeDigest_:s=>crypto.createHash("sha256").update(s).digest("hex"),jsonOut_:o=>o,withScriptLock_:fn=>fn(),firebaseMailRecord_:k=>db[k],noticeRouting_:()=>({mode:"demo"}),consumeRepBudget_:()=>true,repRouteDigest_:()=>"test"});
 const call=(operation,params={})=>ctx.repMobile_({operation,repCode:rep.accessCode,...params});
 let login=call("checkRepCode");
 assert.deepEqual(Object.keys(login).sort(),["id","ok","wilaya"]);assert.equal(login.wilaya,"04");

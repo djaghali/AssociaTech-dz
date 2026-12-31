@@ -156,8 +156,12 @@ function eligibleGuest(m,d) {
     m.position!=="حاضر دون تصويت" && m.proofFileId &&
     Object.values(d.attachments||{}).some(f=>(f.id||f.fileId)===m.proofFileId && f.category==="إثبات الصفة"));
 }
+function isRosterGuest(m) {
+  return m.category==="NON_VOTING" || m.guestOnly===true ||
+    /^(مدرب|طبيب|ممثل الأنصار|مدير فني|حاضر دون تصويت|ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(String(m.position||"").trim());
+}
 function canAttend(m,d,settings) {
-  if (window.AT_STATE.isGuest(m)) return eligibleGuest({...m,category:"NON_VOTING"},d);
+  if (isRosterGuest(m)) return eligibleGuest({...m,category:"NON_VOTING"},d);
   return m.paid===true || (settings.allowUnpaidAttendance!==false && d.allowUnpaidAttendance!==false);
 }
 // End shared minutes formatting.
@@ -263,7 +267,7 @@ function canAttend(m,d,settings) {
 
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
-    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, proxyBreakdown, memberAttendance, quorumSentence, eligibleGuest, canAttend,
+    periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, proxyBreakdown, memberAttendance, quorumSentence, eligibleGuest, canAttend, isRosterGuest,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
     getDeviceId, generateAutoVisa, reserveNumber, algeriaDate, buildPvQrText, renderQrHtml, pvQrDataUrl,
     DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
@@ -567,11 +571,7 @@ window.AT_STATE = (() => {
   // The club owns the permanent register. Legacy clubs may only have a dossier.
   // Never infer a new register from a meeting if a register already exists.
   const rosterRows = rows => Object.values(rows || {}).filter(Boolean);
-  function isGuest(m) {
-    const title=String(m.position||"").trim();
-    return m.category === "NON_VOTING" || m.guestOnly===true || window.AT_CONST.NON_VOTING_TITLES.includes(title) ||
-      /^(ممثل الرياضيين|طالب انخراط|طالب الانخراط|مدعو|ضيف|محضر قضائي|المحضر القضائي|مسؤول الأمن)$/.test(title);
-  }
+  const isGuest = U.isRosterGuest;
   function registrationClosed(a) {
     return !!(a?.registrationConfirmedAt || a?.initialRegistrationConfirmedAt ||
       a?.initialRegistrationConfirmed===true || a?.registrationConfirmed===true ||

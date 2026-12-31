@@ -3,7 +3,7 @@ const window={};
 const c=vm.createContext({window,console,Date,JSON,localStorage:{getItem:()=>null,setItem:()=>{}},crypto:{randomUUID:()=> 'test-device'}});
 for(const f of ['config','permissions','seed','state'])vm.runInContext(fs.readFileSync('js/'+f+'.js','utf8'),c);
 const {DEMO_MODELS,CASES,build}=window.AT_SEED,S=window.AT_STATE;
-assert.equal(Object.keys(DEMO_MODELS).length,13);
+assert.equal(Object.keys(DEMO_MODELS).length,18);
 for(const [id,m] of Object.entries(DEMO_MODELS)){
  const s=build(id);window.state=s;
  assert.equal(new Set(s.associations.map(a=>a.wilaya)).size,m.wilayaLimit);
@@ -15,7 +15,7 @@ for(const [id,m] of Object.entries(DEMO_MODELS)){
  for(const d of s.dossiers){
    assert.ok(s.associations.some(a=>a.id===d.assocId&&a.wilaya===d.wilaya));assert.ok(s.representatives.some(r=>r.id===d.repId&&r.wilaya===d.wilaya&&r.status==='APPROVED'));
    const plan=S.ballotPlan(d,s.candidates,(t,x)=>S.executiveVoteAllowed(t,x,s.settings));
-   if(d.type==='AGE'){assert.equal(plan.find(x=>x.kind==='EXECUTIVE').seats,d.executiveSeats);assert.equal(plan.find(x=>x.kind==='PRESIDENT').candidates.length,2);}
+   if(d.type==='AGE'){assert.equal(plan.find(x=>x.kind==='EXECUTIVE').seats,d.executiveSeats);assert.equal(plan.find(x=>x.kind==='PRESIDENT').candidates.length,d.modelCase==='BIO_APPEAL'?1:2);}
    if(d.modelCase==='AUDITOR')assert.equal(plan.find(x=>x.kind==='AUDITOR').candidates.length,4);
    if(d.modelCase==='ZERO')assert.equal(S.calculateQuorum(d).paidVotingCount,0);
    if(d.modelCase==='SECOND')assert.equal(S.calculateQuorum(d).paidVotingCount,1);
@@ -27,5 +27,5 @@ for(const [id,m] of Object.entries(DEMO_MODELS)){
  assert.equal(new Set(s.accounts.map(a=>a.code)).size,s.accounts.length);
  console.log(id,m.wilayaLimit,'wilayas',s.associations.length,'associations',s.dossiers.length,'dossiers');
 }
-assert.equal(DEMO_MODELS.MODEL_13.cases.length,Object.keys(CASES).length);
-console.log('PASS: 13 models, 21 cases, geographic and role scope, Q3 ballot plans and mock report coherence');
+assert.equal(DEMO_MODELS.MODEL_13.cases.length,Object.keys(CASES).filter(k=>!k.startsWith("LOAD_")).length);
+console.log('PASS: 18 models, scenario coverage, geographic and role scope, Q3 ballot plans and mock report coherence');
