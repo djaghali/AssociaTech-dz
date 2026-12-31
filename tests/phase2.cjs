@@ -20,6 +20,7 @@ async function fetch(url,opts){
  else assert.equal(data.action,'noticeRouting');
  return {ok:true,json:async()=>result};
 }
+window.confirm=()=>true;
 const context=vm.createContext({window,console,TextEncoder,TextDecoder,structuredClone,btoa,atob,crypto:require('node:crypto').webcrypto,localStorage:storage,Date,JSON,
   document:window.document,fetch,AbortSignal,setTimeout:()=>1,clearTimeout:()=>{},navigator:{onLine:true}});
 for(const name of ['config','permissions','seed','state','demo','firebase-sync','email-bridge','workflows','pages']){

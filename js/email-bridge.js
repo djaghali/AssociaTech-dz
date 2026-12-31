@@ -772,11 +772,15 @@ window.AT_MAIL = (() => {
 
   async function deleteFile(id) {
     if (!window.AT_PERMS.hasPerm("files.manage")) return window.UI.toast("غير مخوّل لحذف الملفات.", "err");
-    if (!confirm("حذف الملف من سجل المنصة؟")) return;
+    const actor=window.currentUser,file=visibleFiles().find(x=>x.id===id);
+    if(!file)return;
+    const reason=await window.UI.askReason("حذف ملف","أدخل سبب حذف الملف من سجل المنصة.");
+    if(!reason?.trim()||actor!==window.currentUser||!visibleFiles().includes(file)||!window.AT_PERMS.hasPerm("files.manage"))return;
+    if(!window.AT_STATE.review("حذف ملف · "+file.name,"سيُحذف من سجل المنصة والتخزين المحلي دون حذف نسخة Drive."))return;
     window.state.files = window.state.files.filter(f => f.id !== id);
     await idbDelete(id);
     window.AT_STATE?.dequeueSyncOp?.(`FILE:${id}`);
-    window.AT_STATE.logAudit("حذف ملف من المنصة", id);
+    window.AT_STATE.logAudit("حذف ملف من المنصة",id,file.wilaya,reason,window.AT_STATE.diff({status:"مسجّل"},{status:"محذوف"}));
     await window.AT_STATE.saveState({ files: true, deletedFileId: id, audit: true });
     window.App.render();
   }

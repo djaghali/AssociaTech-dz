@@ -7,6 +7,7 @@ const w = {crypto,addEventListener(){},App:{
   role:()=>w.currentUser.role, isNat:()=>w.currentUser.role==="ADMIN-ALL",
   vis:rows=>rows.filter(r=>w.App.isNat() || r.wilaya===w.currentUser.wilaya),render(){}
 }};
+w.confirm=()=>true;
 const ctx=vm.createContext({window:w,crypto,TextEncoder,TextDecoder,console,atob,btoa,
   document:{getElementById:()=>null},localStorage:{getItem:()=>null,setItem(){}},setTimeout,clearTimeout,
   fetch:async(url,req)=>{

@@ -12,6 +12,45 @@ window.AT_ADMIN_PAGES = (() => {
 
   let settingsTab = "general"; // general | permissions | bridge
   let logsSensitiveOnly = false;
+  function changesFor(log){
+    if(!P.hasPerm("logs.view")||!P.hasPerm("logs.sensitive"))return [];
+    return Object.values(log.changes||{}).filter(x=>x?.field);
+  }
+  function comparison(log){
+    const rows=changesFor(log);
+    if(!rows.length)return "";
+    const cell=x=>U.esc(U.maskSensitiveText(String(x??"")));
+    return `<details class="audit-diff"><summary>عرض التغييرات (${rows.length})</summary>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;white-space:pre-wrap;overflow-wrap:anywhere">
+      <b>الحقل</b><b>قبل</b><b>بعد</b>${rows.map(x=>`<b>${cell(x.field)}</b><span>${cell(x.before)}</span><span>${cell(x.after)}</span>`).join("")}</div></details>`;
+  }
+  function watch(){
+    if(window.currentUser?.role!=="ADMIN-ALL")return "";
+    return '<div id="auditWatch">'+S.activeAlerts().map(x=>`<div class="alert alert-danger">تكرار عمليات حساسة · ${U.esc(x.role)} · ${U.esc(U.wName(x.wilaya))} · ${Number(x.count)} خلال عشر دقائق · ${U.esc(new Date(x.at).toLocaleString("ar-DZ"))}
+      <button type="button" class="btn btn-sm" data-alert="${U.esc(x.id)}" onclick="AT_ADMIN_PAGES.inspectAlert(this.dataset.alert)">مراجعة العمليات</button></div>`).join("")+'</div>';
+  }
+
+  async function inspectAlert(id){
+    const actor=window.currentUser;
+    const alert=S.activeAlerts().find(x=>x.id===id);
+    const allowed=()=>actor===window.currentUser&&actor?.role==="ADMIN-ALL"&&P.hasPerm("logs.view")&&P.hasPerm("logs.sensitive");
+    if(!alert||!allowed())return;
+    let logs=window.state.auditLogs;
+    if(!logs.some(l=>l.id===id)&&/^logs_\d{2}_\d{6}$/.test(alert.document)){
+      try{
+        const fb=window.FB;
+        const snap=await fb.get(fb.ref(fb.db,window.AT_CONFIG.collections.audit+"/"+alert.document));
+        logs=Object.values(snap.val()?.logs||{});
+      }catch{return window.UI.toast("تعذّرت قراءة سجل العمليات.","warn")}
+    }
+    if(!allowed())return;
+    const event=logs.find(l=>l?.id===id);
+    if(!event)return window.UI.toast("العملية غير متاحة في آخر دفعة من السجل.","warn");
+    const items=logs.slice(logs.indexOf(event)).filter(l=>l?.sensitive&&l.account===event.account&&l.actorRole===event.actorRole&&
+      l.office===event.office&&l.at<=event.at&&event.at-l.at<600000);
+    window.UI.openModal("مراجعة العمليات الحساسة",items.map(l=>`<section class="panel"><b>${U.esc(l.action)}</b>
+      · ${U.esc(l.actor)} · ${U.esc(l.timestamp)}<p>${U.esc(U.maskSensitiveText(l.details))}</p>${comparison(l)}</section>`).join(""));
+  }
 
   function renderExecutiveVotePolicy(s) {
     const labels = { AGO: "الجمعية العامة العادية (AGO)", AGEx: "الجمعية العامة الاستثنائية (AGEx)" };
@@ -369,7 +408,7 @@ window.AT_ADMIN_PAGES = (() => {
           <td>${U.esc(U.wName(l.wilaya))}</td>
           <td>${U.esc(l.actor)}</td>
           <td><b>${U.esc(l.action)}</b> ${isSens ? U.badge("عملية حساسة", "danger") : ""}</td>
-          <td>${U.esc(U.maskSensitiveText(l.details))}</td>
+          <td>${U.esc(U.maskSensitiveText(l.details))}${comparison(l)}</td>
         </tr>`;
       };
       const rows=window.AT_GRID?window.AT_GRID.rows("logs",list,drawLog,{size:50}):list.map(drawLog);
@@ -380,7 +419,7 @@ window.AT_ADMIN_PAGES = (() => {
         `${canFilterSensitive ? `<button type="button" class="btn ${logsSensitiveOnly ? "btn-danger" : ""}" aria-pressed="${logsSensitiveOnly}" onclick="AT_ADMIN_PAGES.toggleSensitiveLogs()"><i class="fas fa-shield-halved"></i> ${logsSensitiveOnly ? "عرض كل السجلات" : "العمليات الحساسة فقط"}</button>` : ""}
          <button type="button" class="btn" onclick="AT_ADMIN_PAGES.exportLogs()"><i class="fas fa-download"></i> تصدير CSV</button>
          <button type="button" class="btn" onclick="window.print()"><i class="fas fa-print"></i> طباعة</button>`
-      ) + `<div class="panel">${window.UI.table(["الوقت", "الولاية", "المنفّذ", "الإجراء", "التفاصيل والتعليل"], rows, "لا توجد سجلات مطابقة.")}</div>`;
+      ) + watch() + `<div class="panel">${window.UI.table(["الوقت", "الولاية", "المنفّذ", "الإجراء", "التفاصيل والتعليل"], rows, "لا توجد سجلات مطابقة.")}</div>`;
     },
 
     settings() {
@@ -416,6 +455,7 @@ window.AT_ADMIN_PAGES = (() => {
     try { executiveVotePolicy = readExecutiveVotePolicy(); }
     catch (error) { return window.UI.toast(error.message, "err"); }
     const s = window.state.settings;
+    const priorSettings={...s};
     s.allowUnpaidAttendance = U.$("set_unpaidAttendance").checked;
     s.executiveVotePolicy = executiveVotePolicy;
     s.quorumNumerator = Math.max(1, Number(U.$("set_qNum").value || 2));
@@ -435,7 +475,7 @@ window.AT_ADMIN_PAGES = (() => {
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
     else window.AT_SYNC.stopListeners();
 
-    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`);
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`,null,null,S.diff(priorSettings,s));
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");
@@ -449,8 +489,9 @@ window.AT_ADMIN_PAGES = (() => {
       const role = el.dataset.role;
       if (next[perm] && !next[perm].includes(role)) next[perm].push(role);
     });
+    const priorMatrix=P.getPermissionsMatrix();
     window.state.permissions = next;
-    S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية");
+    S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية",null,null,S.diff(priorMatrix,P.getPermissionsMatrix(),true));
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الصلاحيات ومزامنتها.", "ok");
@@ -458,8 +499,9 @@ window.AT_ADMIN_PAGES = (() => {
 
   async function resetPermissionsMatrix() {
     if (!confirm("استعادة مصفوفة الصلاحيات القانونية الافتراضية؟")) return;
+    const priorMatrix=P.getPermissionsMatrix();
     window.state.permissions = P.cloneDefaults();
-    S.logAudit("تعديل الصلاحيات", "استعادة مصفوفة الصلاحيات الافتراضية");
+    S.logAudit("تعديل الصلاحيات", "استعادة مصفوفة الصلاحيات الافتراضية",null,null,S.diff(priorMatrix,P.getPermissionsMatrix(),true));
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تمت استعادة الصلاحيات الافتراضية.", "ok");
@@ -468,13 +510,14 @@ window.AT_ADMIN_PAGES = (() => {
   async function saveBridgeSettings(e) {
     e.preventDefault();
     const s = window.state.settings;
+    const priorSettings={...s};
     if(!P.hasPerm("settings.manage"))return;
     s.driveSyncUrl = U.$("set_driveSyncUrl").value.trim();
     s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
     s.mailMode = U.$("set_mailMode").value;
     Object.assign(s, P.getSettings(s));
     window.AT_CONFIG.centralEmail = s.centralEmail;
-    S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseDatabaseURL})`);
+    S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseDatabaseURL})`,null,null,S.diff(priorSettings,s));
     await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ إعدادات الربط.", "ok");
@@ -506,12 +549,13 @@ window.AT_ADMIN_PAGES = (() => {
   }
 
   function exportLogs() {
+    if(!P.hasPerm("logs.view"))return;
     let scoped=window.state.auditLogs.filter(l=>window.App.isNat()||l.wilaya===window.currentUser.wilaya);
     if(logsSensitiveOnly)scoped=scoped.filter(l=>l.sensitive||window.AT_CONST.SENSITIVE_ACTIONS.includes(l.action));
     const rows=window.AT_GRID?.filtered("logs",scoped)||scoped;
     const csv = "\ufeff" + [
-      "الوقت,الولاية,المنفذ,الإجراء,حساس,التفاصيل",
-      ...rows.map(l => [l.timestamp, l.wilaya, l.actor, l.action, l.sensitive ? "نعم" : "لا", U.maskSensitiveText(l.details)].map(x => `"${String(x || "").replace(/"/g, '""')}"`).join(","))
+      "الوقت,الولاية,المنفذ,الإجراء,حساس,التفاصيل,الحقول,قبل,بعد",
+      ...rows.map(l => [l.timestamp, l.wilaya, l.actor, l.action, l.sensitive ? "نعم" : "لا", U.maskSensitiveText(l.details),...["field","before","after"].map(k=>changesFor(l).map(x=>U.maskSensitiveText(x[k])).join(" | "))].map(x => `"${String(x || "").replace(/^([=+@-])/, "'$1").replace(/"/g, '""')}"`).join(","))
     ].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -522,6 +566,7 @@ window.AT_ADMIN_PAGES = (() => {
   return {
     PAGES,
     setSettingsTab: t => { settingsTab = t; window.App.render(); },
+    inspectAlert,
     toggleSensitiveLogs: () => { logsSensitiveOnly = !logsSensitiveOnly; window.App.render(); },
     openTestReport,
     saveGeneralSettings,

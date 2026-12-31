@@ -847,24 +847,82 @@ window.AT_STATE = (() => {
     return conflicts;
   }
 
-  function logAudit(action, details, wilaya, reason) {
-    const sensitiveList = Array.isArray(window.AT_CONST?.SENSITIVE_ACTIONS) ? window.AT_CONST.SENSITIVE_ACTIONS : [];
-    const isSensitive = sensitiveList.includes(action) || ["إضافة مدعو","استدراك منخرط"].includes(action);
-    window.state.auditLogs.unshift({
-      id: U.uid("AUD"),
-      timestamp: U.nowStr(),
-      wilaya: wilaya || window.currentUser?.wilaya || "00",
-      actor: window.currentUser?.name || "النظام",
-      actorRole: window.currentUser?.role || "SYSTEM",
-      action,
-      details: reason ? `${details} | التعليل: ${reason}` : details,
-      sensitive: isSensitive
-    });
-    if (window.state.auditLogs.length > 500) {
-      window.state.auditLogs = window.state.auditLogs.slice(0, 500);
+  // Only explicitly selected scalar values enter the diff. Never snapshot a record.
+  const auditFields={
+    status:"الحالة",place:"المكان",submittedAt:"التاريخ",time:"التوقيت",inspectionNote:"الملاحظات",
+    inspectionVisa:"التأشيرة",count:"العدد",paid:"التسديد",active:"التفعيل",stage:"المرحلة",
+    email:"البريد",notificationEmail:"بريد الإشعارات",phone:"الهاتف",centralEmail:"البريد المركزي",
+    driveSyncUrl:"رابط الجسر",mailMode:"نمط البريد",syncMode:"المزامنة",maxFileKB:"حجم الملف",
+    allowUnpaidAttendance:"حضور غير المسدد",quorumNumerator:"بسط النصاب",quorumDenominator:"مقام النصاب",
+    minVisaLength:"طول التأشيرة",enableExtendedWilayas:"الولايات الموسعة",enforceReasonRequired:"التعليل",
+    enforceAgeAppealLock:"قفل الطعون",allowProxies:"الوكالات",proxyLimit:"حد الوكالات",
+    proxyVoteTypes:"تصويت الوكالات",allowExecutiveProxyVote:"وكالة عضو المكتب",executiveVotePolicy:"تصويت المكتب",
+    credentialState:"صلاحية الرمز",repId:"الممثل",appointmentConfirmed:"تأكيد الموعد"
+  };
+  function diff(before,after,permissions=false){
+    const rows=[];
+    const labels=permissions?Object.fromEntries((window.AT_PERMS?.PERMISSION_CATALOG||[]).map(p=>[p.key,p.label])):auditFields;
+    for(const [k,field] of Object.entries(labels)){
+      const show=v=>{
+        if(v==null||v==="")return "—";
+        if(k==="driveSyncUrl")return "رابط محجوب";
+        if(["email","notificationEmail","centralEmail"].includes(k))return String(v).slice(0,1)+"•••@•••";
+        if(k==="phone")return "••••"+String(v).slice(-2);
+        if(typeof v==="boolean")return v?"نعم":"لا";
+        if(Array.isArray(v))return v.filter(x=>typeof x==="string").sort().join("، ")||"—";
+        if(k==="executiveVotePolicy")return ["AGO","AGEx"].map(t=>{
+          const rule=v[t]||{};
+          return t+" · "+(rule.defaultAllowed?"سماح":"استثناء")+" · سماح خاص "+(rule.allowTitles||[]).join("، ")+" · منع خاص "+(rule.denyTitles||[]).join("، ");
+        }).join("\n").slice(0,750);
+        return typeof v==="object"?"—":U.maskSensitiveText(String(v)).slice(0,2000);
+      };
+      const a=before?.[k],b=after?.[k];
+      if(JSON.stringify(a)===JSON.stringify(b))continue;
+      const from=show(a),to=show(b);
+      if(permissions&&from===to)continue;
+      rows.push({field,before:from,after:from===to?to+" (تغيّر)":to});
     }
+    return rows;
   }
-
+  const extraSensitive=["إضافة مدعو","استدراك منخرط","حذف ممثل مديرية","حذف ملف من المنصة",
+    "تجديد رمز جمعية","تجديد رمز جهة","تجديد رمز ممثل","استبدال رمز الرئيس المنتخب",
+    "تسجيل اعتماد خارجي للمكتب","تغيير حالة جهة","تعديل بريد جهة","تعديل بريد إشعارات المصلحة",
+    "تحديث حالة تسديد عضو","إلغاء طلب جمعية عامة","استيراد قائمة أعضاء",
+    "قبول جمعية عامة","اعتماد ممثل مديرية","رفض طلب ممثل مديرية","تأكيد موعد جمعية عامة","اعتماد المفتشية وأرشفة المحضر"];
+  const seenAlerts=new Set();
+  let alerts=[];
+  function receiveAlerts(values){
+    if(window.currentUser?.role!=="ADMIN-ALL")return;
+    const now=Date.now();
+    alerts=Object.values(values||{}).filter(x=>/^AUD-[A-Z0-9-]+$/.test(x?.id)&&typeof x.role==="string"&&/^\d{2}$/.test(x.wilaya)&&Number.isFinite(x.at)&&x.at<=now+60000&&now-x.at<600000)
+      .sort((a,b)=>b.at-a.at);
+    const fresh=alerts.filter(x=>!seenAlerts.has(x.id));
+    for(const x of fresh)seenAlerts.add(x.id);
+    while(seenAlerts.size>500)seenAlerts.delete(seenAlerts.values().next().value);
+    if(fresh.length)window.UI?.toast?.("تنبيه للأدمن · تكرار عمليات حساسة · "+fresh.map(x=>x.role+" / "+x.wilaya).join("، "),"warn");
+  }
+  function logAudit(action, details, wilaya, reason, changes=[]) {
+    const user=window.currentUser;
+    const sensitive=!!window.AT_CONST?.SENSITIVE_ACTIONS?.includes(action)||extraSensitive.includes(action)||action.startsWith("بت المدير في طعن");
+    const at=Date.now(),logs=window.state.auditLogs;
+    const row={
+      id:U.uid("AUD"),timestamp:U.nowStr(),at,wilaya:wilaya||user?.wilaya||"00",
+      actor:user?.name||"النظام",actorRole:user?.role||"SYSTEM",account:user?.username||"",
+      office:user?.wilaya||"00",action,details:reason?`${details} | التعليل: ${reason}`:details,sensitive
+    };
+    if(changes.length)row.changes=changes;
+    if(sensitive&&row.account){
+      const recent=logs.filter(x=>x.sensitive&&x.account===row.account&&x.actorRole===row.actorRole&&
+        x.office===row.office&&at>=x.at&&at-x.at<600000);
+      if(recent.length>=2&&!recent.some(x=>x.alert)){
+        row.alert={id:row.id,at,role:row.actorRole,wilaya:row.office,count:recent.length+1};
+        row.pendingAlert=true;
+        if(row.actorRole==="ADMIN-ALL")receiveAlerts([row.alert,...alerts]);
+      }
+    }
+    logs.unshift(row);
+    if(logs.length>500)logs.length=500;
+  }
   function notify(title, body, target) {
     window.state.notifications.unshift({
       id: U.uid("NTF"),
@@ -1136,7 +1194,9 @@ window.AT_STATE = (() => {
     normalizeMemberName, parseResignationTitle, parseMembershipRequestTitle, matchApprovedApplicant, applyAccreditedMemberDecisions,
     hasPendingAgeAppeal,
     prepareLegacyTags,detectNinConflicts,
-    logAudit,
+    logAudit,diff,receiveAlerts,
+    activeAlerts:()=>window.currentUser?.role==="ADMIN-ALL"?alerts.filter(x=>Date.now()-x.at<600000):[],
+    review:(title,summary)=>window.confirm(title+"\n"+summary+"\nهل تؤكد تنفيذ العملية؟"),
     notify
   };
 })();

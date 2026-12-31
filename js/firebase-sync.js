@@ -385,14 +385,23 @@ window.AT_SYNC = (() => {
         }
       }
 
+      const pendingAlerts=[];
       // 5) السجل الرقمي
       if ((forceAll || dirty.audit) && (!replacement || state.auditLogs.length)) {
         const w = window.currentUser?.wilaya || "00";
         const safeW = sanitizeKey(w, "00");
         const ym = new Date().toISOString().slice(0, 7).replace("-", "");
+        if(!replacement){
+          for(const log of state.auditLogs){
+            if(!log.pendingAlert||!log.alert)continue;
+            const path=COLS.audit+"/watch/"+sanitizeKey(log.office+"_"+log.actorRole);
+            if(!updates[path])updates[path]=sanitizePayloadForRtdb({...log.alert,document:"logs_"+safeW+"_"+ym});
+            pendingAlerts.push(log);
+          }
+        }
         updates[`${COLS.audit}/logs_${safeW}_${ym}`] = sanitizePayloadForRtdb({
           wilaya: w,
-          logs: state.auditLogs.filter(l => w === "00" || l.wilaya === w).slice(0, 60),
+          logs: state.auditLogs.filter(l => w === "00" || l.wilaya === w).slice(0, 60).map(({pendingAlert,...entry})=>entry),
           updatedAt: nowIso
         });
       }
@@ -430,6 +439,8 @@ window.AT_SYNC = (() => {
         await window.FB.update(window.FB.ref(window.FB.db), updates);
       }
 
+      for(const log of pendingAlerts)delete log.pendingAlert;
+      if(replacement)window.AT_STATE.receiveAlerts?.([]);
       window.state.sessionDirty = window.AT_STATE.emptyDirty();
       window.AT_STATE.dequeueSyncOp("RTDB_FLUSH");
       window.AT_STATE.dequeueSyncOp("FIRESTORE_FLUSH");
@@ -988,6 +999,14 @@ window.AT_SYNC = (() => {
         })
       );
 
+      if(window.currentUser?.role==="ADMIN-ALL"){
+        const actor=window.currentUser;
+        unsubscribers.push(window.FB.onValue(window.FB.ref(window.FB.db,COLS.audit+"/watch"),snap=>{
+          if(actor!==window.currentUser)return;
+          window.AT_STATE.receiveAlerts?.(snap.val());
+          if(document.getElementById("auditWatch"))window.App?.render?.(true);
+        },()=>window.UI?.toast?.("تعذّر تحديث تنبيهات السجل","warn")));
+      }
       if (scope.isNat) {
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.governance), mergeGovDocs, null, onRemoteChange);
         listenCollectionChanges(window.FB.ref(window.FB.db, COLS.clubs), mergeClubSnapshot, removeClubByKey, onRemoteChange);
