@@ -112,6 +112,7 @@ window.AT_DEMO=(()=>{
     if(!Object.hasOwn(models,active))return;
     localStorage.removeItem("ATDZ_Q3_TEST_REPORT_"+active);
     await store(active,null);
+    window.AT_DELIVERY?.clear(active);
     const previous=await store("previous");
     if(!previous)return;
     let saved;

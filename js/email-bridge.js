@@ -271,6 +271,18 @@ window.AT_MAIL = (() => {
   }
 
   async function postNotice(payload, noticeId, interactive = false) {
+    const record=window.AT_DELIVERY?.start(payload,noticeId,"mail");
+    try {
+      const result=await dispatchNotice(payload,noticeId,interactive);
+      record?.(result);
+      return result;
+    } catch(error) {
+      record?.({error:"UNCONFIRMED"});
+      throw error;
+    }
+  }
+
+  async function dispatchNotice(payload,noticeId,interactive){
     if(payload.meetingId){
       const d=window.state.dossiers.find(x=>x.id===payload.meetingId);
       if(!d || !window.AT_STATE.activeAppointment(d) || window.AT_STATE.fieldLock(d.assocId) ||
@@ -345,6 +357,7 @@ window.AT_MAIL = (() => {
     if (target.repId || (routeKindFor(target) === "representative" && target.id)) filter.repId = target.repId || target.id;
     if (target.wilaya && target.wilaya !== "00") filter.wilaya = target.wilaya;
     if (!filter.assocId && !filter.repId && !filter.wilaya) return Promise.resolve({ ok: false, skipped: true });
+    const record=window.AT_DELIVERY?.start({recipient:filter,subject:title,type:data?.noticeType},null,"push");
     return fetch(url, {
       method: "POST",
       credentials: "omit",
@@ -357,7 +370,7 @@ window.AT_MAIL = (() => {
         body: String(body || "").slice(0, 240),
         data
       })
-    }).then(r => r.json()).catch(() => ({ ok: false, skipped: true }));
+    }).then(r => r.json()).catch(() => ({ ok: false, skipped: true })).then(result=>{record?.(result);return result;});
   }
 
   function sendMail(subject, body, target, type = "NOTICE", options = {}) {

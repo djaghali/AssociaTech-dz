@@ -1,0 +1,55 @@
+const {JSDOM}=require("jsdom"),fs=require("node:fs"),assert=require("node:assert/strict");
+const dom=new JSDOM(fs.readFileSync("index.html","utf8"),{url:"https://test.invalid/",runScripts:"outside-only"});
+const w=dom.window,d=w.document;
+Object.assign(w,{requestAnimationFrame(){},scrollTo(){},fetch:()=>{throw Error("NETWORK")},TextEncoder,TextDecoder,structuredClone});
+for(const tag of d.scripts)if(tag.src.includes("/js/")&&!tag.src.includes("qrcode"))w.eval(fs.readFileSync("js/"+tag.src.split("/js/")[1].split("?")[0],"utf8"));
+d.dispatchEvent(new w.Event("DOMContentLoaded"));
+w.state=w.AT_STATE.normalize(w.AT_SEED.build("MODEL_16"));
+const user=role=>w.state.accounts.find(x=>x.role===role&&["00","04"].includes(x.wilaya));
+w.currentUser=user("ADMIN-ALL");
+const q=x=>d.querySelector(x),all=x=>[...d.querySelectorAll(x)];
+const go=page=>w.App.go(page),count=()=>all('#mainContent tbody tr').length;
+const next=()=>q('[data-grid-step="1"]').click();
+(async()=>{
+w.currentUser=user("DJS-BUREAU");
+const sender=w.currentUser, snapshot=JSON.stringify(w.state);
+let requests=0;
+w.fetch=async(url,opt)=>{
+  requests++;
+  const data=JSON.parse(opt.body);assert.equal(data.operation,"notice");
+  return {ok:true,json:async()=>requests===1?{ok:false,error:"GMAIL_QUOTA"}:
+    {ok:true,mailSent:true,push:{matched:3,sent:1,outcomes:[{recipient:1,status:"accepted"},{recipient:1,status:"failed"},{recipient:2,status:"failed"}]}}};
+};
+const payload={recipient:{wilaya:"04",kind:"members",assocId:"club-A",id:"mem-4"},type:"INVITES",subject:"title-A",body:"never-store-this",mode:"demo"};
+const post=(id,p=payload)=>w.AT_MAIL.postNotice(p,id,true);
+assert.equal((await post("MAIL-NOTICE-A")).ok,false);
+go("notifications");const content=()=>q("#deliveryCenter").textContent;
+assert.match(content(),/GMAIL_QUOTA/);
+assert.equal((await post("MAIL-NOTICE-A")).ok,true);
+await post("MAIL-NOTICE-B",{...payload,recipient:{...payload.recipient,id:"mem-5"}});
+go("notifications");assert.match(content(),/mem-5/);assert.match(content(),/mem-4/);
+const filter=(k,v)=>{const el=q('[data-delivery="'+k+'"]');el.value=v;el.dispatchEvent(new w.Event("change",{bubbles:true}))};
+filter("channel","mail");filter("retry","yes");assert.equal(all("#deliveryCenter article").length,1);
+assert.match(q("article").textContent,/قبلت الخدمة/);filter("retry","");filter("channel","push");
+assert.equal(all("#deliveryCenter article").length,4);assert.match(q("#deliveryCenter article:last-child").textContent,/نجاح جزئي/);
+assert.equal(requests,3);assert.equal(JSON.stringify(w.state),snapshot);
+w.fetch=async(url,opt)=>{
+  requests++;
+  assert.equal(JSON.parse(opt.body).action,"sendPush");
+  return {json:async()=>({ok:true,matched:1,sent:1,outcomes:[{recipient:1,status:"accepted"}]})};
+};
+await w.AT_MAIL.sendPush({repId:"REP-X",wilaya:"04"},"direct","never-store-this");
+go("notifications");assert.match(content(),/REP-X/);assert.equal(requests,4);
+filter("status","failed");assert.equal(all("#deliveryCenter article").length,2);
+filter("status","");filter("type","INVITES");filter("w","04");assert.doesNotMatch(content(),/REP-X/);
+assert.equal(JSON.stringify(w.state),snapshot);
+w.dispatchEvent(new w.Event("pagehide"));assert.doesNotMatch(JSON.stringify(w.localStorage),/never-store-this/);
+w.currentUser=user("ADMIN-ALL");go("notifications");assert.doesNotMatch(content(),/mem-4/);
+w.currentUser=sender;w.state.notifications=[{id:"n",title:"internal",target:"W:04",body:"<img onerror=bad>"},{id:"b",target:"W:05",title:"hidden"}];
+go("notifications");assert.doesNotMatch(content(),/hidden/);assert.equal(q("article img"),null);
+const detail=q("details[data-open-notice]");detail.open=true;detail.dispatchEvent(new w.Event("toggle"));
+go("notifications");assert.match(q("details").closest("article").textContent,/تم الفتح/);
+w.AT_DELIVERY.clear("MODEL_16");go("notifications");assert.doesNotMatch(content(),/mem-4/);
+assert.equal(w.state.associations.length,17);
+console.log("Delivery UI passed");w.close();
+})().catch(e=>{console.error(e);w.close();process.exitCode=1});

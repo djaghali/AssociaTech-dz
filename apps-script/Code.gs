@@ -1004,6 +1004,7 @@ function sendNoticeMessage_(data, recipient, attachment) {
     }
     if(guard)props.setProperty(guard.key,guard.value);
     cache.put(key, "1", 21600);
+    let pushResult;
     try {
       const rec = data.recipient || {};
       const pushFilter = {};
@@ -1011,14 +1012,17 @@ function sendNoticeMessage_(data, recipient, attachment) {
       if (rec.repId || (rec.kind === "representative" && rec.id)) pushFilter.repId = String(rec.repId || rec.id);
       if (rec.wilaya) pushFilter.wilaya = String(rec.wilaya);
       if (pushFilter.assocId || pushFilter.repId || pushFilter.wilaya) {
-        sendFcmPush_(pushFilter, String(data.subject || "[AssociaTech-DZ]").replace("[AssociaTech-DZ] ", ""), String(data.body || "").slice(0, 180), {
+        pushResult=sendFcmPush_(pushFilter, String(data.subject || "[AssociaTech-DZ]").replace("[AssociaTech-DZ] ", ""), String(data.body || "").slice(0, 180), {
           noticeType: String(data.noticeType || "NOTICE"),
           assocId: pushFilter.assocId || "",
           wilaya: pushFilter.wilaya || ""
         });
       }
     } catch (pushErr) {}
-    return jsonOut_({ ok: true, mailSent: true });
+    const result={ok:true,mailSent:true};
+    if(pushResult && pushResult.ok)result.push=pushResult;
+    else if(pushResult)result.push={ok:false,skipped:true};
+    return jsonOut_(result);
   });
 }
 
@@ -1058,7 +1062,13 @@ function sendFcmPush_(filter, title, body, extraData) {
     const oauthToken = ScriptApp.getOAuthToken();
     const endpoint = "https://fcm.googleapis.com/v1/projects/" + PROJECT_ID + "/messages:send";
     let sent = 0;
+    // Public response: ordinal groups within this result only. No device or account identifiers.
+    const groups=new Map(), outcomes=[];
     targets.slice(0, 40).forEach(([key, row]) => {
+      const group=JSON.stringify([row.role,row.assocId,row.repId,row.assocId||row.repId?"":key]);
+      if(!groups.has(group))groups.set(group,groups.size+1);
+      const entry={recipient:groups.get(group),status:"unknown"};
+      outcomes.push(entry);
       try {
         const res = UrlFetchApp.fetch(endpoint, {
           method: "post",
@@ -1078,6 +1088,7 @@ function sendFcmPush_(filter, title, body, extraData) {
           })
         });
         const code = res.getResponseCode();
+        entry.status=code>=200 && code<300?"accepted":"failed";
         if (code >= 200 && code < 300) {
           sent++;
         } else if (code === 404 || String(res.getContentText() || "").indexOf("UNREGISTERED") >= 0) {
@@ -1085,7 +1096,7 @@ function sendFcmPush_(filter, title, body, extraData) {
         }
       } catch (e) {}
     });
-    return { ok: true, sent: sent, matched: targets.length };
+    return { ok: true, sent: sent, matched: targets.length, outcomes };
   } catch (err) {
     return { ok: false, skipped: true, reason: String(err) };
   }

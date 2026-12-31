@@ -806,6 +806,7 @@ window.AT_PAGES = (() => {
         if (target === "MEMBERS") return window.App.role() === "CLUB";
         return target === u.wilaya || target === `W:${u.wilaya}`;
       });
+      if(window.AT_DELIVERY)return window.AT_DELIVERY.center(mine);
       const drawNotice=n => `<div class="alert alert-info" style="border-inline-start:4px solid #08734f;padding:16px;line-height:1.85;overflow-wrap:anywhere"><b style="display:block;color:#065f3b">${U.esc(U.maskSensitiveText(n.title))}</b> <span class="small muted">— ${U.esc(n.sentAt)} • ${U.esc(n.by || "")}</span><div style="white-space:pre-line">${U.esc(U.maskSensitiveText(n.body))}</div></div>`;
       return window.UI.head(
         "الإشعارات",
