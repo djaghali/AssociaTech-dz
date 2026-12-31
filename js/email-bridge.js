@@ -1016,6 +1016,14 @@ window.AT_MAIL = (() => {
     },
     effectiveMail,
     chooseBridge, connectBridge,
+    async checkHealth(action){
+      const user=window.currentUser;
+      if(user?.role!=="ADMIN-ALL" || !window.AT_PERMS.hasPerm("settings.manage") ||
+        !["healthRead","healthDrive","healthData","healthPush"].includes(action))return {ok:false,error:"FORBIDDEN"};
+      const token=await window.getPortalBridgeToken(false);
+      if(!token || user!==window.currentUser)return {ok:false,error:"BRIDGE_SESSION_REQUIRED"};
+      return callStaticBridge({action},user,token);
+    },
     async backupOffice(snapshot){
       const u=window.currentUser;
       if(u?.role!=="ADMIN-ALL")return {ok:false};

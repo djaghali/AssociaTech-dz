@@ -1,0 +1,64 @@
+window.AT_HEALTH=(()=>{
+  const allowed=()=>window.currentUser?.role==="ADMIN-ALL" && window.AT_PERMS.hasPerm("settings.manage");
+  const cache=new WeakMap();
+  const actions={healthRead:"فحص الخدمات",healthData:"اختبار قراءة المزامنة",healthPush:"اختبار FCM دون تسليم",healthDrive:"اختبار رفع واسترجاع ملف"};
+  const labels={AUTHORIZED:"مفوّض",REQUIRED:"يلزم التفويض",UNKNOWN:"غير محسوم",OK:"نجحت القراءة",EMPTY:"استجاب دون نموذج",
+    VERIFIED:"نجح رفع الملف واسترجاعه ونقله للمهملات",NO_TOKENS:"لا توجد تسجيلات",VALIDATED:"قُبل اختبار FCM دون تسليم",
+    UNREGISTERED:"رفض تسجيل العينة",DRIVE_CLEANUP_FAILED:"تعذر نقل ملف الاختبار للمهملات",BRIDGE_SESSION_REQUIRED:"يلزم ربط Google",
+    BRIDGE_CREDENTIAL_REJECTED:"رفض الجسر الاعتماد",BRIDGE_NETWORK_ERROR:"تعذر الاتصال بالجسر",BRIDGE_OPERATION_FORBIDDEN:"العملية غير متاحة لهذا الربط",
+    INCOMPATIBLE:"نسخة الجسر لا تدعم التشخيص",TIMEOUT:"انتهت مهلة الانتظار"};
+  function render(){
+    if(!allowed())return "";
+    const esc=x=>window.AT_UTILS.esc(String(x??"—"));
+    const queue=window.AT_STATE.getSyncQueue(),files=queue.filter(q=>["FILE_UPLOAD","FILE_MAIL"].includes(q.kind)).length;
+    const mail=queue.filter(q=>q.kind==="EMAIL_NOTICE").length;
+    const c=cache.get(window.currentUser)||{}, h=c.healthRead||{}, devices=(c.healthPush||h).devices;
+    const time=x=>x?new Date(x).toLocaleString("ar-DZ"):"لم يُفحص";
+    const fmt=x=>!x?"لم يُفحص":labels[x]?labels[x]+" ("+x+")":x;
+    const row=(key,value)=>'<tr><th scope="row">'+esc(key)+'</th><td dir="auto">'+esc(value)+'</td></tr>';
+    const table=body=>'<div class="table-wrap"><table><tbody>'+body+'</tbody></table></div>';
+    const db=c.healthData||h;
+    return `<div id="healthBox" class="panel">
+      <h3>تشخيص الخدمات والربط</h3><p class="muted">تُقرأ الطوابير محليًا. الفحوص عند الطلب ولا تعيد إرسال العمليات المعلّقة.</p>
+      <div class="toolbar">${Object.entries(actions).map(([key,label])=>`<button type="button" class="btn btn-blue" ${c.busy?"disabled":""} onclick="AT_HEALTH.run('${key}')">${label}</button>`).join("")}
+      <button type="button" class="btn" disabled title="حساب الأدمن مخصص للتخزين">إرسال بريد اختباري غير مخوّل</button></div>
+      <p role="status" aria-live="polite">${esc(c.busy?"جارٍ الفحص…":c.error?fmt(c.error):c.done?actions[c.done]+" · "+time(c[c.done]?.checkedAt):"لم يُجر فحص في هذه الجلسة")}</p>
+      <div class="grid2"><section><h4>حالة الحساب والطوابير</h4>${table(
+        row("الربط الإداري",window.AT_MAIL.bridgeConnected()?"نشط":"غير نشط")+
+        row("المزامنة",window.AT_SYNC.isCloudLoading()?"قيد التحميل":"آخر تحديث · "+(window.AT_SYNC.getLastSyncTime()||"غير متوفر"))+
+        row("تغييرات محلية",window.state.sessionDirty?.count||0)+row("طابور البيانات",queue.length-files-mail)+row("البريد المعلّق",mail)+row("الملفات المعلّقة",files)
+      )}</section><section><h4>آخر فحص للخدمات · ${esc(time(h.checkedAt))}</h4>${table(
+        row("إصدار كود الجسر",h.build||c[c.done]?.build||"غير متوفر")+
+        row("RTDB عبر الجسر",fmt(db.db)+(db.ms!=null?" · "+db.ms+" ms":""))+
+        row("Google Drive",fmt(h.drive))+row("اختبار الملف",fmt(c.healthDrive?.drive))+
+        row("Gmail API v1",h.gmail?"آخر قبول مسجل · "+time(h.gmail):"لا يوجد تأكيد حديث")+
+        ["gmail.send","drive","firebase.messaging"].map((s,i)=>row(s,fmt(h.scopes?.[i]))).join("")
+      )}</section></div>
+      <h4>إشعارات الأجهزة</h4>${table(row("نتيجة اختبار عينة",fmt(c.healthPush?.fcm||h.fcm))+
+        row("تسجيلات الأجهزة",devices?.total)+row("الجمعيات / الممثلون",devices?devices.club+" / "+devices.rep:"—")+
+        row("حديثة / أقدم من 30 يومًا / مجهولة التاريخ",devices?[devices.recent,devices.old,devices.unknown].join(" / "):"—"))}
+      <p class="small muted">قِدم التسجيل لا يثبت انتهاءه. لا يحتفظ الجسر بتاريخ التسجيلات المحذوفة. يُعرض آخر قبول للبريد عند توفره في الذاكرة المؤقتة حتى ست ساعات. معرّف الكود يخص النسخة التي أجابت عن الفحص، ولا يمثل رقم النشر في Google.</p>
+    </div>`;
+  }
+  async function run(action){
+    if(!allowed()||!Object.hasOwn(actions,action))return;
+    const owner=window.currentUser,c=cache.get(owner)||{};
+    if(c.busy)return;
+    if(action==="healthDrive"&&!window.confirm("سيُنشأ ملف نصي مؤقت في Drive ويُنقل للمهملات بعد التحقق. هل تتابع؟"))return;
+    const refresh=()=>{if(window.currentUser===owner&&allowed()){
+      const node=document.getElementById("healthBox");if(node)node.outerHTML=render();
+    }};
+    cache.set(owner,c);c.busy=true;c.error="";refresh();
+    let timer;
+    try{
+      const res=await Promise.race([window.AT_MAIL.checkHealth(action),new Promise(resolve=>{
+        timer=setTimeout(()=>resolve({error:"TIMEOUT"}),30000);
+      })]);
+      if(!res.ok||!res.build||!res.checkedAt){delete c[action];c.error=res.error||"INCOMPATIBLE";return;}
+      if(action==="healthRead"){delete c.healthData;delete c.healthPush;}
+      c[action]=res;c.done=action;
+    }catch(_){delete c[action];c.error="BRIDGE_NETWORK_ERROR";}
+    finally{clearTimeout(timer);c.busy=false;refresh();}
+  }
+  return {allowed,render,run};
+})();

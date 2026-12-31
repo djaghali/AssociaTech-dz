@@ -68,5 +68,44 @@ const check=(a,t,p={})=>{
   assert.equal(copy.connection.syncMode,copy.settings.syncMode);
   assert.ok(!copy.accounts.some(a=>a.code));assert.ok(!content.includes(central));
   assert.ok(!srv.officeBackup_({...copy,associations:[]}).ok);
+  // End-to-end read-only diagnostics with the same signed office request.
+  Object.assign(ctx,{document:{getElementById:()=>null},setTimeout,clearTimeout});
+  vm.runInContext(fs.readFileSync("js/health.js","utf8"),ctx);
+  w.AT_SYNC.getLastSyncTime=()=>"12:20";
+  let pushes=0,trashed=false,confirmDrive=false;
+  const secret="synthetic-device-token-not-for-ui";
+  w.confirm=()=>confirmDrive;
+  const savedState=JSON.stringify(model);
+  const prior=srv.firebaseMailRecord_;
+  srv.firebaseMailRecord_=path=>path.endsWith("demoModelId")?"MODEL_13":path.endsWith("fcm_tokens")?
+    [{token:secret,role:"CLUB",updatedAt:new Date().toISOString()},{token:secret,role:"REP",updatedAt:"2020-01-01"}]:prior(path);
+  srv.ScriptApp={getOAuthToken:()=>"mock",AuthMode:{FULL:1},AuthorizationStatus:{NOT_REQUIRED:2},
+    getAuthorizationInfo:(m,[s])=>({getAuthorizationStatus:()=>s.endsWith("drive")?1:2})};
+  srv.DriveApp.getRootFolder=()=>({getId:()=>"folder"});
+  srv.Utilities.getUuid=()=>"sample";
+  srv.DriveApp.createFile=v=>({getBlob:()=>({getDataAsString:()=>v}),setTrashed:x=>trashed=x});
+  srv.UrlFetchApp={fetch:(url,opts)=>{
+    assert.ok(JSON.parse(opts.payload).validate_only===true);pushes++;return {getResponseCode:()=>200};
+  }};
+  for(const role of roles.slice(1)){
+    w.currentUser=actor(role);
+    assert.equal(w.AT_HEALTH.render(),"");
+    assert.ok(check(w.currentUser,central,{action:"healthRead"}).error);
+  }
+  w.currentUser=actor("ADMIN-ALL");
+  assert.ok(check({...w.currentUser,code:"wrong"},central,{action:"healthRead"}).error);
+  assert.equal((await M.checkHealth("registeredNotice")).ok,false);
+  const H=w.AT_HEALTH;
+  await H.run("healthRead");
+  const html=H.render();
+  assert.match(html,/ATDZ-health-1/);assert.match(html,/REQUIRED/);assert.match(html,/1 \/ 1 \/ 0/);
+  assert.ok(!html.includes(secret));assert.equal(pushes,0);
+  await H.run("healthDrive");assert.equal(trashed,false);
+  confirmDrive=true;await H.run("healthDrive");assert.equal(trashed,true);
+  await H.run("healthPush");assert.equal(pushes,1);assert.match(H.render(),/VALIDATED/);
+  await H.run("healthData");assert.match(H.render(),/OK/);
+  assert.equal(JSON.stringify(model),savedState);
+  assert.ok(check(w.currentUser,central,notice).error);
+  console.log("PASS admin diagnostics, permission isolation, RTDB read, Drive cleanup, FCM validation only");
   console.log("Six administrative roles, scoped personal link and reset, Drive backup verified");
 })().catch(e=>{console.error(e);process.exitCode=1});

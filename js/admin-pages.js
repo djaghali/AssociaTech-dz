@@ -387,11 +387,14 @@ window.AT_ADMIN_PAGES = (() => {
         return window.UI.head("الإعدادات") + `<div class="alert alert-danger">هذه الصفحة مخصصة للإدارة المركزية فقط.</div>`;
       }
       const s = P.getSettings();
+      const canCheck = window.AT_HEALTH?.allowed();
+      if(settingsTab==="health"&&!canCheck)settingsTab="general";
       const tabsHtml = `
         <div class="tabs" role="tablist" aria-label="تبويبات الإعدادات">
           <button type="button" role="tab" aria-selected="${settingsTab === "general"}" class="tab-btn ${settingsTab === "general" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('general')"><i class="fas fa-sliders"></i> الإعدادات والضوابط القانونية</button>
           <button type="button" role="tab" aria-selected="${settingsTab === "permissions"}" class="tab-btn ${settingsTab === "permissions" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('permissions')"><i class="fas fa-user-shield"></i> مصفوفة الصلاحيات</button>
           <button type="button" role="tab" aria-selected="${settingsTab === "bridge"}" class="tab-btn ${settingsTab === "bridge" ? "active" : ""}" onclick="AT_ADMIN_PAGES.setSettingsTab('bridge')"><i class="fas fa-plug"></i> الربط (Firebase / البريد / GitHub)</button>
+          ${canCheck?`<button type="button" role="tab" aria-selected="${settingsTab==="health"}" class="tab-btn ${settingsTab==="health"?"active":""}" onclick="AT_ADMIN_PAGES.setSettingsTab('health')">تشخيص الخدمات والربط</button>`:""}
         </div>
       `;
 
@@ -399,7 +402,7 @@ window.AT_ADMIN_PAGES = (() => {
         ? renderGeneralSettingsTab(s)
         : settingsTab === "permissions"
           ? renderPermissionsTab()
-          : renderBridgeTab(s);
+          : settingsTab==="health" && canCheck ? window.AT_HEALTH.render() : renderBridgeTab(s);
 
       return window.UI.head("الإعدادات والصلاحيات والربط", "") + tabsHtml + contentHtml;
     }

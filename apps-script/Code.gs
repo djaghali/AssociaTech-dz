@@ -683,6 +683,61 @@ function officeBackup_(snapshot){
   }catch(_){return jsonOut_({ok:false,error:"BACKUP_NOT_VERIFIED"});}
 }
 
+// Read-only by default. No queue interaction, no deployment-management API.
+function officeHealth_(action) {
+  const status={ok:true,build:"ATDZ-health-1",checkedAt:new Date().toISOString()};
+  const scope=name=>{
+    try{
+      const info=ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL,["https://www.googleapis.com/auth/"+name]);
+      return info.getAuthorizationStatus()===ScriptApp.AuthorizationStatus.NOT_REQUIRED?"AUTHORIZED":"REQUIRED";
+    }catch(_){return "UNKNOWN";}
+  };
+  if(action==="healthData"||action==="healthRead"){
+    const start=Date.now();
+    try{
+      const model=firebaseMailRecord_("associatech_dz_governance/national_summary/demoModelId");
+      status.db=model==null?"EMPTY":"OK";
+      status.ms=Date.now()-start;
+    }catch(_){status.db="RTDB_FAILED";}
+    if(action==="healthData")return status;
+  }
+  if(action==="healthRead"){
+    status.scopes=["gmail.send","drive","firebase.messaging"].map(scope);
+    try{status.drive=DriveApp.getRootFolder().getId()?"OK":"UNKNOWN";}catch(_){status.drive="DRIVE_INACCESSIBLE";}
+    try{status.gmail=CacheService.getScriptCache().get("ATDZ_LAST_GMAIL_OK")||null;}catch(_){}
+  }
+  if(action==="healthDrive"){
+    let file;
+    try{
+      const sample="ATDZ-"+Utilities.getUuid();
+      file=DriveApp.createFile(Utilities.newBlob(sample,"text/plain","ATDZ-check.txt"));
+      status.drive=file.getBlob().getDataAsString("UTF-8")===sample?"VERIFIED":"DRIVE_MISMATCH";
+    }catch(_){status.drive="DRIVE_FAILED";}
+    finally{if(file)try{file.setTrashed(true);}catch(_){status.drive="DRIVE_CLEANUP_FAILED";}}
+    return status;
+  }
+  if(action==="healthPush"||action==="healthRead"){
+    try{
+      const rows=repList_(firebaseMailRecord_("associatech_dz_fcm_tokens")).filter(r=>typeof r?.token==="string"&&r.token.length>=20);
+      const cutoff=Date.now()-30*86400000;
+      const recent=rows.filter(r=>Date.parse(r.updatedAt)>=cutoff);
+      status.devices={total:rows.length,club:rows.filter(r=>r.role==="CLUB").length,rep:rows.filter(r=>r.role==="REP").length,
+        recent:recent.length,old:rows.filter(r=>Date.parse(r.updatedAt)<cutoff).length,unknown:rows.filter(r=>!Number.isFinite(Date.parse(r.updatedAt))).length};
+      if(action==="healthPush"){
+        const target=recent[0]||rows[0];
+        if(!target){status.fcm="NO_TOKENS";return status;}
+        const res=UrlFetchApp.fetch("https://fcm.googleapis.com/v1/projects/"+PROJECT_ID+"/messages:send",{
+          method:"post",contentType:"application/json",muteHttpExceptions:true,headers:{Authorization:"Bearer "+ScriptApp.getOAuthToken()},
+          payload:JSON.stringify({validate_only:true,message:{token:target.token,data:{diagnostic:"true"}}})
+        });
+        const http=res.getResponseCode();
+        status.fcm=http>=200&&http<300?"VALIDATED":/UNREGISTERED/.test(res.getContentText())?"UNREGISTERED":"FCM_HTTP_"+http;
+      }
+    }catch(_){status.fcm="FCM_UNAVAILABLE";}
+  }
+  return status;
+}
+
 function staticBridgeRequest_(request) {
   const auth = request.portalAuth;
   if (!auth || (!auth.idToken && (typeof auth.credential !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(auth.credential)))) {
@@ -700,7 +755,8 @@ function staticBridgeRequest_(request) {
   const email=auth.idToken ? bridgeGoogleEmail_(auth.idToken,props) : "";
   const digest = auth.idToken ? null : bridgeDigest_(auth.credential);
   let grant;
-  if(request.action!=="linkOfficeGoogle" && request.action!=="officeBackup") {
+  const diagnostic=["healthRead","healthPush","healthDrive","healthData"].includes(request.action);
+  if(!diagnostic && request.action!=="linkOfficeGoogle" && request.action!=="officeBackup") {
     grant=resolveOfficeGrant_(grants,auth,email,digest) ||
       inspectionMinutesGrant_(auth,email,props) || centralNoticeGrant_(grants,auth,email,request);
   }
@@ -720,6 +776,12 @@ function staticBridgeRequest_(request) {
   }
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
+  if(diagnostic){
+    if(grant.role!=="ADMIN-ALL" || !driveOnly || !auth.idToken ||
+       (action==="healthDrive" && (!grant.allow.includes("upload") || email!==CENTRAL_EMAIL.trim().toLowerCase())))
+      return {error:"BRIDGE_OPERATION_FORBIDDEN"};
+    return {action,diagnostic:true};
+  }
   if(action==="officeBackup" && grant.role==="ADMIN-ALL" && driveOnly && grant.allow.includes("upload") &&
      email===(CENTRAL_EMAIL.trim().toLowerCase()||"djaghalifateh@gmail.com"))
     return {action,snapshot:request.snapshot};
@@ -1459,6 +1521,7 @@ function doPost(e) {
       else p.setProperty(link.key,link.email);
       return jsonOut_({ok:true,email:link.email});
     });
+    if(data.diagnostic===true)return jsonOut_(officeHealth_(data.action));
     if(data.action==="officeBackup")return officeBackup_(data.snapshot);
     if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail:data.canMail,
       personal:data.personal===true });
@@ -3246,6 +3309,8 @@ function sendGmail_(recipient,subject,message,options) {
   let receipt;
   try { receipt=JSON.parse(text); } catch (_) {}
   if (!receipt?.id) throw new Error("GMAIL_UNCONFIRMED");
+  // Only remember successful API acceptance, never recipients, subjects or tokens.
+  try{CacheService.getScriptCache().put("ATDZ_LAST_GMAIL_OK",new Date().toISOString(),21600);}catch(_){}
   return receipt.id;
 }
 
