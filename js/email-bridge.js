@@ -25,17 +25,74 @@ window.AT_MAIL = (() => {
   let bridgeIdentity = null;
   let noticeMode = "registered";
 
+  const linkedRole=u=>["MJS-MINISTER","MJS-ADMIN","ADMIN-ALL","DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].includes(u?.role);
+  const roleKey=u=>"office-"+JSON.stringify([u.role,u.wilaya,u.username]);
+  const preference=u=>"AT_GOOGLE_"+roleKey(u);
+  function usePersonal(u){
+    try{return linkedRole(u)&&localStorage.getItem(preference(u))==="personal"}catch{return false}
+  }
+  let activeSlot="";
+  async function chooseBridge(){
+    const user=window.currentUser;
+    if(!linkedRole(user))return connectBridge(true);
+    const choice=await window.UI.formModal({title:"الربط بحساب Google",
+      desc:"تبقى المراسلات الرسمية والملفات في الحساب المركزي. الحساب الشخصي للدخول واستقبال الإشعارات فقط.",
+      ok:"متابعة",fields:[{id:"mode",type:"select",label:"حساب الربط",
+        options:[["central","استخدام البريد المركزي "+DEFAULT_CENTRAL_EMAIL],["personal","الربط بحساب Google آخر"],["reset","العودة إلى البريد المركزي"]],
+        value:usePersonal(user)?"personal":"central"}]});
+    if(!choice || window.currentUser!==user)return;
+    const personal=choice.mode==="personal", slot=personal?roleKey(user):"";
+    const fail=()=>window.UI.toast("لم يتم تأكيد الحساب. تحقّق من بريد Google وتفويض هذا الدور.","err");
+    try{
+      const selected=await window.getPortalBridgeToken(true,slot,true);
+      if(!selected || user!==window.currentUser)return;
+      let result=await callStaticBridge({action:"authorize"},user,selected);
+      if(user!==window.currentUser)return;
+      if(personal || choice.mode==="reset"){
+        const proof=result.ok?selected:bridgeConnected()&&useGoogleIdentity?bridgeCredential:await window.getPortalBridgeToken(false);
+        if(!proof||user!==window.currentUser)return fail();
+        const changed=await callStaticBridge({action:"linkOfficeGoogle",selectedToken:selected,central:!personal},user,proof);
+        if(!changed.ok||user!==window.currentUser)return fail();
+        if(user.entityId){
+          const office=window.state.entities.find(e=>e.id===user.entityId && e.wilaya===user.wilaya);
+          if(office){
+            office.notificationEmail=personal?changed.email:"";
+            office.notificationUpdatedAt=office.updatedAt=new Date().toISOString();
+            await window.AT_STATE.saveState({wilaya:user.wilaya,governance:true});
+          }
+        }
+      }else if(!result.ok || result.personal)return fail();
+      if(user!==window.currentUser)return;
+      localStorage.setItem(preference(user),personal?"personal":"central");
+      disconnectBridge();
+      if(!await ensureBridge())return fail();
+      window.App.render();
+      window.UI.toast("تم تفعيل الربط.","ok");
+    }catch{fail()}
+  }
+
   async function callStaticBridge(payload, user, credential) {
     const url = window.AT_CONFIG?.staticBridgeUrl;
     if (!url) return { ok: false, error: "BRIDGE_URL_MISSING" };
     try {
+      const office={};
+      if(linkedRole(user) && credential?.includes(".") && user.code && window.crypto?.subtle){
+        const utf8=new TextEncoder();
+        const key=await window.crypto.subtle.importKey("raw",utf8.encode(user.code),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+        const input=JSON.stringify([credential,user.role,user.username,user.wilaya,payload.action==="cleanupDemo"?"authorize":payload.action,payload.selectedToken||""]);
+        const tag=await window.crypto.subtle.sign("HMAC",key,utf8.encode(input));
+        office.accountProof=Array.from(new Uint8Array(tag),n=>n.toString(16).padStart(2,"0")).join("");
+        office.entityId=user.entityId;
+        if(user!==window.currentUser)return {ok:false,error:"SESSION_CHANGED"};
+      }
       const response = await fetch(url, {
         method: "POST",
         credentials: "omit",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           ...payload,
-          ...(user ? { portalAuth: { ...(credential.includes(".") ? {idToken:credential} : {credential}), role: user.role, username: user.username, wilaya:user.wilaya, assocId:user.assocId } } : {})
+          ...(user ? { portalAuth: { ...(credential.includes(".") ? {idToken:credential} : {credential}), role: user.role, username: user.username, wilaya:user.wilaya, assocId:user.assocId,
+            ...office } } : {})
         })
       });
       if (!response.ok) return { ok: false, error: `HTTP_${response.status}` };
@@ -66,8 +123,9 @@ window.AT_MAIL = (() => {
     const storageKey="associatech_bridge_cred_v2:"+JSON.stringify([
       window.AT_CONFIG.staticBridgeUrl,user.role,user.username,user.wilaya,user.assocId
     ]);
+    const slot=usePersonal(user)?roleKey(user):"";
     let saved="";
-    if(user.role!=="DJS-BUREAU"){
+    if(!slot && user.role!=="DJS-BUREAU"){
       try {saved=localStorage.getItem(storageKey)||""}catch{}
     }
     let result, credential=saved;
@@ -81,7 +139,7 @@ window.AT_MAIL = (() => {
     }
     if(!saved) {
       if(!window.getPortalBridgeToken||!window.AT_CONFIG.firebase?.apiKey)return false;
-      try { credential=await window.getPortalBridgeToken(interactive); }
+      try { credential=await window.getPortalBridgeToken(interactive,slot); }
       catch { if(interactive)window.UI.toast("تعذر تسجيل الدخول بحساب Google.","err");return false; }
       if(!credential||user!==window.currentUser)return false;
       result=await callStaticBridge({action:"authorize"},user,credential);
@@ -92,6 +150,7 @@ window.AT_MAIL = (() => {
       if(interactive)window.UI.toast("تعذّر تفعيل خدمات هذا الحساب. "+(result?.error||""),"err");
       return false;
     }
+    activeSlot=slot;
     useGoogleIdentity=!saved;
     bridgeCredential=credential;
     bridgeIdentity=user;
@@ -141,6 +200,7 @@ window.AT_MAIL = (() => {
     bridgeCredential = "";
     bridgeDriveOnly = false;
     bridgeCanMail = null;
+    activeSlot="";
     useGoogleIdentity = false;
     bridgeIdentity = null;
     renderBridgeState();
@@ -165,7 +225,7 @@ window.AT_MAIL = (() => {
     const identity = bridgeIdentity;
     let credential = bridgeCredential;
     if (useGoogleIdentity) {
-      try { credential = await window.getPortalBridgeToken(false); }
+      try { credential = await window.getPortalBridgeToken(false,activeSlot); }
       catch { credential = null; }
     }
     if(!credential&&identity===bridgeIdentity)disconnectBridge();
@@ -955,7 +1015,14 @@ window.AT_MAIL = (() => {
       return bridgeRequest({...scope,action:"cleanupDemo",code:actor.code});
     },
     effectiveMail,
-    connectBridge,
+    chooseBridge, connectBridge,
+    async backupOffice(snapshot){
+      const u=window.currentUser;
+      if(u?.role!=="ADMIN-ALL")return {ok:false};
+      const token=await window.getPortalBridgeToken(false);
+      if(!token || u!==window.currentUser)return {ok:false};
+      return callStaticBridge({action:"officeBackup",snapshot},u,token);
+    },
     restoreBridge: ensureBridge, discardOldCodes,
     ensureBridge,
     bridgeConnected,

@@ -263,7 +263,7 @@ const PROJECT_ID = "associatech-dz-djf";
 const RTDB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
 const BRIDGE_HASH_PROPERTY = "PORTAL_BRIDGE_SECRET_SHA256";
 // The existing deployment retains its private central address. Configure this property for a new installation.
-const CENTRAL_EMAIL = PropertiesService.getScriptProperties().getProperty("CENTRAL_EMAIL") || "";
+const CENTRAL_EMAIL = PropertiesService.getScriptProperties().getProperty("CENTRAL_EMAIL") || "djaghalifateh@gmail.com";
 const TEST_MAIL_ROUTING = {central:CENTRAL_EMAIL};
 const DRIVE_FOLDER_NAME = "AssociaTech-DZ-Files";
 const PROCESSED_LABEL = "ATDZ_PROCESSED";
@@ -600,6 +600,89 @@ function inspectionMinutesGrant_(auth,email,props) {
   return {role:"INSPECTION",username:auth.username,wilaya:auth.wilaya,allow:["minutesOnly"]};
 }
 
+// The sender and Drive owner remain the web-app owner. Never persist Google tokens.
+function roleLink_(request,auth,email,props,grants) {
+  const role=auth.role, w=auth.wilaya, action=request.action;
+  const national=["ADMIN-ALL","MJS-MINISTER","MJS-ADMIN"].includes(role);
+  const type=({"DJS-DIRECTOR":"DIRECTORATE","DJS-BUREAU":"BUREAU","INSPECTION":"INSPECTION"})[role];
+  if(!auth.idToken || !email || auth.assocId || !auth.username ||
+     !(national ? w==="00" : typeof type==="string" && /^(0[1-9]|[1-6][0-9])$/.test(w)))return null;
+  const owner=CENTRAL_EMAIL.trim().toLowerCase() || "djaghalifateh@gmail.com";
+  const key="OFFICE_LOGIN_"+bridgeDigest_(JSON.stringify([role,w,auth.username]));
+  const previous=props.getProperty(key);
+  if(email!==owner && email!==previous)return null;
+  const gov=firebaseMailRecord_("associatech_dz_governance/national_summary");
+  const matches=repList_(gov?.accounts).filter(a=>a.username===auth.username);
+  const acc=matches[0];
+  if(matches.length!==1 || acc.active===false || acc.role!==role || acc.wilaya!==w ||
+     (acc.entityId||"")!==(auth.entityId||"") || !auth.accountProof || !acc.code)return null;
+  const input=JSON.stringify([auth.idToken,role,auth.username,w,action,request.selectedToken||""]);
+  const proof=Utilities.computeHmacSha256Signature(input,String(acc.code),Utilities.Charset.UTF_8)
+    .map(n=>(n&255).toString(16).padStart(2,"0")).join("");
+  if(auth.accountProof!==proof)return null;
+  if(!national){
+    const office=repList_(gov.entities).find(e=>e.id===acc.entityId && e.wilaya===w && e.type===type);
+    if(!office || office.active===false)return null;
+  }
+  if(action==="linkOfficeGoogle"){
+    const next=bridgeGoogleEmail_(request.selectedToken,props);
+    if(!next || (request.central===true)!==(next===owner))return null;
+    return {link:{key,previous,email:next,central:next===owner}};
+  }
+  const permits=k=>Object.values(gov.permissions?.[k.replaceAll(".","_")]||gov.permissions?.[k]||{}).includes(role);
+  const scope=national?"*":w;
+  const grant={role,username:auth.username,wilaya:scope,allow:[]};
+  if(role==="ADMIN-ALL"){
+    const drive=grants.find(g=>g && g.role===role && g.driveOnly===true && g.wilaya==="*" &&
+      !g.assocId && (!g.username || g.username===auth.username) && Array.isArray(g.allow) &&
+      (!g.expiresAt || Date.parse(g.expiresAt)>Date.now()));
+    if(!drive || !permits("settings.manage"))return null;
+    return {...grant,driveOnly:true,maxFileKB:drive.maxFileKB,
+      allow:drive.allow.filter(a=>["ping","file","upload"].includes(a) && (a!=="upload" || permits("files.upload")))};
+  }
+  // A personal identity inherits only the office's existing Google grant.
+  const existing=resolveOfficeGrant_(grants,auth,owner,null);
+  if(existing)return existing;
+  const notices=permits("notices.send") || ["DJS-DIRECTOR","MJS-MINISTER","INSPECTION"].includes(role);
+  if(action==="authorize")return {...grant,allow:notices?["mail"]:[]};
+  if(action==="ping")return {...grant,allow:["ping"]};
+  if(role==="INSPECTION" && request.reportId && permits("pv.accredit") &&
+     ["registeredNotice","previewMinutes"].includes(action) &&
+     props.getProperty("INSPECTION_MINUTES_OWNER_SHA256")===bridgeDigest_(owner))
+    return {...grant,allow:["minutesOnly"]};
+  if(action!=="registeredNotice" || request.mode!=="registered" || request.reportId || !request.recipient ||
+     (!national && request.recipient.wilaya!==w))return null;
+  const kind=request.recipient.kind;
+  const ok=request.noticeType==="NOTICE" && notices && (national ||
+    (role==="DJS-DIRECTOR" ? kind==="association" : ["association","members"].includes(kind))) ||
+    role==="DJS-DIRECTOR" && permits("appeal.decide") && request.noticeType==="APPEAL_DECISION" && kind==="appeal" ||
+    role==="DJS-BUREAU" && permits("ga.invites") && ((request.noticeType==="INVITES" && kind==="members") ||
+      (request.noticeType==="REP_ASSIGN" && kind==="representative"));
+  return ok?{...grant,allow:["mail"]}:null;
+}
+
+// The portable copy contains configuration, not authentication material.
+// The full encrypted emergency recovery copy remains in the administrator's browser.
+function officeBackup_(snapshot){
+  try{
+    if(!snapshot?.settings || !snapshot.permissions || !snapshot.connection?.staticBridgeUrl ||
+       !Array.isArray(snapshot.associations) || !snapshot.meta)throw Error("INVALID_SNAPSHOT");
+    const gov=firebaseMailRecord_("associatech_dz_governance/national_summary");
+    const id=snapshot.meta.demoModelId||snapshot.meta.demoModel;
+    if(!id || id!==gov.demoModelId || !/^MODEL_(?:[1-9]|1[0-8])$/.test(id))throw Error("MODEL_CHANGED");
+    const clubs=firebaseMailRecord_("associatech_dz_clubs");
+    if(!snapshot.associations.length || Object.keys(clubs||{}).length!==snapshot.associations.length ||
+       snapshot.associations.some(a=>clubs[a.id]?.club?.id!==a.id || !a.id.startsWith("ASS-"+id+"-")))
+       throw Error("MODEL_CHANGED");
+    const text=JSON.stringify(snapshot);
+    const name="AssociaTech-"+id+"-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";
+    const file=DriveApp.createFile(Utilities.newBlob(text,"application/json",name));
+    if(file.getSharingAccess()!==DriveApp.Access.PRIVATE || file.getBlob().getDataAsString("UTF-8")!==text)
+      throw Error("VERIFY");
+    return jsonOut_({ok:true,id:file.getId(),bytes:file.getSize(),name,count:snapshot.associations.length});
+  }catch(_){return jsonOut_({ok:false,error:"BACKUP_NOT_VERIFIED"});}
+}
+
 function staticBridgeRequest_(request) {
   const auth = request.portalAuth;
   if (!auth || (!auth.idToken && (typeof auth.credential !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(auth.credential)))) {
@@ -616,8 +699,16 @@ function staticBridgeRequest_(request) {
 
   const email=auth.idToken ? bridgeGoogleEmail_(auth.idToken,props) : "";
   const digest = auth.idToken ? null : bridgeDigest_(auth.credential);
-  const grant = resolveOfficeGrant_(grants,auth,email,digest) || inspectionMinutesGrant_(auth,email,props) ||
-    centralNoticeGrant_(grants,auth,email,request);
+  let grant;
+  if(request.action!=="linkOfficeGoogle" && request.action!=="officeBackup") {
+    grant=resolveOfficeGrant_(grants,auth,email,digest) ||
+      inspectionMinutesGrant_(auth,email,props) || centralNoticeGrant_(grants,auth,email,request);
+  }
+  if(!grant && auth.accountProof && email){
+    try{grant=roleLink_(request,auth,email,props,grants);}
+    catch(_){return {error:"BRIDGE_ACCOUNT_UNAVAILABLE"};}
+  }
+  if(request.action==="linkOfficeGoogle" && grant?.link)return {action:request.action,link:grant.link};
   const national = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN"].indexOf(grant.role) >= 0;
   const validRole = grant && ["ADMIN-ALL", "MJS-MINISTER", "MJS-ADMIN", "DJS-DIRECTOR", "DJS-BUREAU", "INSPECTION", "CLUB", "REP"].indexOf(grant.role) >= 0;
   const identifier = /^[A-Za-z0-9_-]{1,180}$/;
@@ -629,17 +720,21 @@ function staticBridgeRequest_(request) {
   }
   const action = request.action;
   const driveOnly = grant.driveOnly === true;
+  if(action==="officeBackup" && grant.role==="ADMIN-ALL" && driveOnly && grant.allow.includes("upload") &&
+     email===(CENTRAL_EMAIL.trim().toLowerCase()||"djaghalifateh@gmail.com"))
+    return {action,snapshot:request.snapshot};
   // This grant cannot call generic mail, Drive, inbox or settings.
   if (grant.allow.includes("minutesOnly")) {
     if (driveOnly || grant.role!=="INSPECTION" || !auth.idToken ||
         !auth.username || grant.wilaya!==auth.wilaya) return {error:"BRIDGE_OPERATION_FORBIDDEN"};
-    if (action==="authorize") return {action,driveOnly:false,canMail:true};
+    if (action==="authorize") return {action,driveOnly:false,canMail:true,personal:email!==(CENTRAL_EMAIL.trim().toLowerCase()||"djaghalifateh@gmail.com")};
     if (!["registeredNotice","previewMinutes"].includes(action) || request.mode!=="registered" ||
         !identifier.test(request.reportId || "") || !["association","representative"].includes(request.recipient?.kind) ||
         request.recipient.wilaya!==grant.wilaya) return {error:"BRIDGE_OPERATION_FORBIDDEN"};
     return {action:"registeredNotice",request:{...request,previewOnly:action==="previewMinutes"},grant};
   }
-  if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.includes("mail") };
+  if (action === "authorize") return { action: action, driveOnly: driveOnly, canMail: !driveOnly && grant.allow.includes("mail"),
+    personal:!!email && email!==(CENTRAL_EMAIL.trim().toLowerCase()||"djaghalifateh@gmail.com") };
   if (["registeredNotice", "noticeSettings"].indexOf(action) >= 0) {
     if (driveOnly || grant.allow.indexOf("mail") < 0 ||
         (action === "noticeSettings" && grant.role !== "MJS-ADMIN")) {
@@ -1353,7 +1448,16 @@ function doPost(e) {
   } else if (data.portalAuth) {
     data = staticBridgeRequest_(data);
     if (data.error) return jsonOut_({ ok: false, error: data.error });
-    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail:data.canMail });
+    if(data.action==="linkOfficeGoogle")return withScriptLock_(()=>{
+      const p=PropertiesService.getScriptProperties(), link=data.link;
+      if(p.getProperty(link.key)!==link.previous)return jsonOut_({ok:false,error:"SESSION_CHANGED"});
+      if(link.central)p.deleteProperty(link.key);
+      else p.setProperty(link.key,link.email);
+      return jsonOut_({ok:true,email:link.email});
+    });
+    if(data.action==="officeBackup")return officeBackup_(data.snapshot);
+    if (data.action === "authorize") return jsonOut_({ ok: true, driveOnly: data.driveOnly, canMail:data.canMail,
+      personal:data.personal===true });
     if (data.action === "registeredNotice") return sendRoutedNotice_(data.request, data.grant);
     if (data.action === "noticeSettings") {
       try { return updateNoticeRouting_(data.request); }

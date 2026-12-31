@@ -75,7 +75,7 @@
           <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
         </div>
         <button type="button" class="btn btn-sm top-btn" onclick="App.syncNow()" title="مزامنة فورية مع السحابة"><i class="fas fa-rotate"></i> مزامنة</button>
-        <button type="button" class="btn btn-sm top-btn" id="bridgeLink" onclick="AT_MAIL.connectBridge()">تسجيل الدخول بحساب Google</button>
+        <button type="button" class="btn btn-sm top-btn" id="bridgeLink" onclick="AT_MAIL.chooseBridge()">تسجيل الدخول بحساب Google</button>
         <button type="button" class="btn btn-sm top-btn" onclick="App.logout()"><i class="fas fa-right-from-bracket"></i> خروج</button>
       </div>
     </header>
@@ -112,13 +112,17 @@
 
     import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-    window.getPortalBridgeToken = async function(interactive) {
+    window.getPortalBridgeToken = async function(interactive, slot="", choose=false) {
       const config = window.AT_CONFIG.firebase;
       if (!config.apiKey) return null;
-      const name = "portal-bridge-auth";
+      const name = "portal-bridge-auth"+(slot ? "-"+encodeURIComponent(slot) : "");
       const auth = getAuth(getApps().find(app => app.name === name) || initializeApp(config, name));
       await auth.authStateReady();
-      if (!auth.currentUser && interactive) await signInWithPopup(auth, new GoogleAuthProvider());
+      if (interactive && (choose || !auth.currentUser)) {
+        const provider=new GoogleAuthProvider();
+        provider.setCustomParameters({prompt:"select_account",...(!slot?{login_hint:window.AT_CONFIG.centralEmail}:{})});
+        await signInWithPopup(auth,provider);
+      }
       return auth.currentUser?.getIdToken() || null;
     };
 
@@ -152,8 +156,8 @@
   <script src="js/seed.js?v=national-1"></script>
   <script src="js/state.js?v=manual-5-1"></script>
   <script src="js/firebase-sync.js?v=batch-1"></script>
-  <script src="js/email-bridge.js?v=manual-5-1"></script>
-  <script src="js/drive-sync.js?v=models-18-1"></script>
+  <script src="js/email-bridge.js?v=office-1"></script>
+  <script src="js/drive-sync.js?v=office-1"></script>
   <script src="js/ui-core.js?v=models-18-1"></script>
   <script src="js/board.js?v=board-4-1"></script>
   <script src="js/demo.js?v=manual-5-1"></script>
