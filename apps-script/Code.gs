@@ -828,7 +828,7 @@ function officeAttempt_(cache,key,role,p){
   if(!remote)return attempt?reject("PEER_GONE"):result;
   if(peer&&peer!==remote)return reject("PEER_CHANGED");
   if((begin&&!id(begin))||(attempt&&!id(attempt))||(begin&&attempt)||
-     ((end||kind||sdp!==undefined)&&(!attempt||peer!==remote)))return reject("BAD_ATTEMPT");
+     ((end||kind||sdp!==undefined||p.ice!==undefined||p.applied)&&(!attempt||peer!==remote)))return reject("BAD_ATTEMPT");
   const pair=prefix+(role<to?nonce+remote:remote+nonce);
   const now=Date.now();
   const read=()=>{
@@ -844,9 +844,16 @@ function officeAttempt_(cache,key,role,p){
       a=read();
       if(end){
         if(a&&a.id===attempt){
+          const mark=pair+":"+attempt+":";
+          if(p.opened===true){
+            const ttl=Math.max(1,Math.ceil((a.until-now)/1000));
+            if(role===a.from&&p.applied===true&&cache.get(mark+"answer"))cache.put(mark+"applied","1",ttl);
+            cache.put(mark+"open:"+role,"1",ttl);
+            if(!cache.get(mark+"open:"+to))return {...result,ended:attempt};
+          }
           cache.put(pair+":"+attempt+":done","1",100);
           cache.remove(pair);
-          for(const k of ["offer","answer","seen"])cache.remove(pair+":"+attempt+":"+k);
+          for(const k of ["offer","answer","seen","applied","open:"+role,"open:"+to,"ice:"+role,"ice:"+to])cache.remove(pair+":"+attempt+":"+k);
         }
         return {...result,ended:attempt};
       }
@@ -861,6 +868,9 @@ function officeAttempt_(cache,key,role,p){
   if(!a)return result;
   const caller=a.from===role,k=pair+":"+a.id+":";
   const ttl=Math.max(1,Math.ceil((a.until-Date.now())/1000));
+  if(p.ice!==undefined&&(!Array.isArray(p.ice)||p.ice.length>24||
+     JSON.stringify(p.ice).length>3900||p.ice.some(x=>typeof x!=="string"||
+       !/^candidate:[^\r\n]{1,758}$/.test(x))))return reject("INVALID_ICE");
   if(kind||sdp!==undefined){
     if(kind!==(caller?"offer":"answer")||typeof sdp!=="string"||sdp.length>20000||
        !sdp.startsWith("v=0")||!/^m=application .*webrtc-datachannel/m.test(sdp)||
@@ -872,7 +882,16 @@ function officeAttempt_(cache,key,role,p){
   }
   if(!caller&&attempt&&p.seen===true)cache.put(k+"seen","1",ttl);
   const offer=cache.get(k+"offer"),answer=cache.get(k+"answer");
-  return {...result,attempt:a.id,caller,remaining:Math.max(0,a.until-Date.now()),
+  if(caller&&p.applied===true&&answer)cache.put(k+"applied","1",ttl);
+  const own=k+"ice:"+role,other=k+"ice:"+to;
+  let lines=JSON.parse(cache.get(own)||"[]");
+  if(p.ice&&p.ice.length>lines.length&&(caller?offer:answer)){
+    if(!lines.every((line,i)=>line===p.ice[i]))return reject("ICE_CONFLICT");
+    lines=p.ice;
+    cache.put(own,JSON.stringify(lines),ttl);
+  }
+  return {...result,ice:JSON.parse(cache.get(other)||"[]"),iceCount:lines.length,
+    applied:!!cache.get(k+"applied"),attempt:a.id,caller,remaining:Math.max(0,a.until-Date.now()),
     offered:!!offer,seen:!!cache.get(k+"seen"),answered:!!answer,sdp:caller?answer:offer};
 }
 

@@ -1,6 +1,6 @@
 const {JSDOM}=require("jsdom"),fs=require("node:fs"),assert=require("node:assert/strict");
 const signals=new Map(),connections=new Map(),actors=[];
-let polls=0;
+let polls=0,trickled=0,acknowledged=false;
 const rtc=require("werift"),vm=require("node:vm");
 const srv={CacheService:{getScriptCache:()=>({remove:k=>signals.delete(k),get:k=>signals.get(k)||null,put:(k,v)=>signals.set(k,v)})}};
 const gs=fs.readFileSync("apps-script/Code.gs","utf8");
@@ -25,6 +25,13 @@ function client(role){
   w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?200:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
+    // Force all routes through Trickle ICE even when the local RTC stack
+    // completes gathering synchronously before returning its description.
+    for(const packet of data.signals||[]){
+      if(packet.sdp)packet.sdp=packet.sdp.replace(/^a=(?:candidate:.*|end-of-candidates)\r?\n/gm,"");
+      if(packet.applied)acknowledged=true;
+      if(packet.ice?.length)trickled++;
+    }
     const result=srv.officeSignal_({role,wilaya:"04",signal:JSON.stringify(data)});
     if(!result.ok) console.log("bridge error",result.error);
     return result;
@@ -58,6 +65,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(steps.split("\n")[0],b.q("Steps").textContent.split("\n")[0]);
   assert.doesNotMatch(steps,/ice-pwd|candidate:|v=0|background|127\.0/);
   assert.ok(![...signals.values()].some(v=>String(v).startsWith("v=0")));
+  assert.ok(trickled>=2&&acknowledged,"Trickle and answer ACK required");
   console.log("PASS one-sided DJS-DIRECTOR -> bureau in background");
   a.send("private text <img src=x>");b.send("رسالة من المكتب");
   await delay(650);

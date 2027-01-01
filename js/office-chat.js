@@ -90,9 +90,9 @@ window.AT_CHAT=(()=>{
     const saved=store(c);draw(c);return saved;
   }
   function reset(c){
-    clearTimeout(c.deadline);
+    clearTimeout(c.deadline);clearTimeout(c.grace);
     const old=c.pc;
-    Object.assign(c,{pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
+    Object.assign(c,{grace:null,ice:null,confirmed:false,pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
     old?.close();
   }
   function schedule(ms=0){
@@ -104,6 +104,15 @@ window.AT_CHAT=(()=>{
     const pc=c.pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
     const dc=c.dc=pc.createDataChannel("office",{negotiated:true,id:0,ordered:true});
     const current=()=>live(c)&&c.pc===pc;
+    const ice=c.ice={out:[],applied:new Set(),stored:0};
+    pc.onicecandidate=({candidate})=>{
+      if(!current()||!candidate?.candidate||open(c))return;
+      // A single negotiated data channel, m-line 0. Replay a bounded snapshot on loss.
+      const line=candidate.candidate;
+      if(!line.startsWith("candidate:")||line.length>768||ice.out.includes(line)||
+         ice.out.length>=24||JSON.stringify([...ice.out,line]).length>3900)return;
+      ice.out.push(line);schedule();
+    };
     const retry=()=>{
       if(!current())return;
       if(open(c))c.dc=null;
@@ -111,21 +120,34 @@ window.AT_CHAT=(()=>{
     };
     dc.onopen=()=>{
       if(!current())return;
-      clearTimeout(c.deadline);c.failed=false;c.connecting=false;
-      c.ending={attempt:c.attempt,peer:c.remote,end:true};
+      clearTimeout(c.deadline);clearTimeout(c.grace);c.grace=null;c.failed=false;c.connecting=false;
+      c.ending={attempt:c.attempt,peer:c.remote,end:true,opened:true,applied:!!c.caller};
       trace(c,"فُتحت القناة المباشرة");paint();schedule();
     };
     pc.oniceconnectionstatechange=()=>{
       if(current())trace(c,"ICE · "+pc.iceConnectionState);
     };
-    dc.onclose=retry;
-    let interrupted;
+    // A transient loss during signaling must not erase the peer's answer.
+    function interrupted(){
+      if(!current()||c.grace)return;
+      c.grace=setTimeout(()=>{
+        c.grace=null;
+        if(!current())return;
+        if(dc.readyState==="closed"||["failed","disconnected"].includes(pc.connectionState)){
+          if(!open(c)&&!(c.caller?c.answered:c.confirmed)){
+            trace(c,"بانتظار تأكيد تطبيق الرد");schedule();return;
+          }
+          retry();
+        }
+      },20000);
+    }
+    dc.onclose=interrupted;
     pc.onconnectionstatechange=()=>{
       if(!current())return;
-      clearTimeout(interrupted);
-      if(pc.connectionState==="failed")retry();
-      else if(pc.connectionState==="disconnected")
-        interrupted=setTimeout(()=>{if(pc.connectionState==="disconnected")retry()},8000);
+      if(["failed","disconnected"].includes(pc.connectionState))interrupted();
+      else if(pc.connectionState==="connected"&&dc.readyState!=="closed"){
+        clearTimeout(c.grace);c.grace=null;
+      }
     };
     dc.onmessage=e=>{
       if(!current()||typeof e.data!=="string"||e.data.length>5000)return;
@@ -145,7 +167,7 @@ window.AT_CHAT=(()=>{
       c.seen=true;trace(c,"طُبّق العرض · إنشاء الرد");schedule();
     }
     await pc.setLocalDescription(offer?await pc.createAnswer():await pc.createOffer());
-    for(let i=0;i<60&&current()&&pc.iceGatheringState!=="complete";i++)await new Promise(r=>setTimeout(r,100));
+    // Send the description immediately. Candidates follow independently.
     if(current()){
       c.remote=remote;c.sdp=pc.localDescription.sdp;
       trace(c,offer?"أُنشئ الرد":"أُنشئ العرض");schedule();
@@ -182,6 +204,8 @@ window.AT_CHAT=(()=>{
       return base;
     }
     Object.assign(base,{attempt:c.attempt,peer:c.remote,seen:c.seen});
+    if(c.caller&&c.answered)base.applied=true;
+    if(c.sdp&&c.ice.out.length>c.ice.stored)base.ice=c.ice.out;
     if(c.sdp&&!c.stored){
       base.kind=c.caller?"offer":"answer";base.sdp=c.sdp;
     }
@@ -223,6 +247,10 @@ window.AT_CHAT=(()=>{
     }
     if(c.attempt!==r.attempt||r.remote!==c.remote||r.caller!==c.caller)return;
     if(!window.RTCPeerConnection)return finish(c,"المتصفح لا يدعم الاتصال المباشر");
+    if(c.ice&&Number.isInteger(r.iceCount))c.ice.stored=r.iceCount;
+    if(r.applied&&!c.confirmed){
+      c.confirmed=true;trace(c,c.caller?"أكّد الجسر تطبيق الرد":"أكّد الطرف الآخر تطبيق الرد");
+    }
     if(!c.stored&&(c.caller?r.offered:r.answered)){
       c.stored=true;trace(c,c.caller?"حفظ الجسر العرض":"حفظ الجسر الرد");
     }
@@ -233,7 +261,19 @@ window.AT_CHAT=(()=>{
       const pc=c.pc;
       trace(c,"وصل الرد من الجسر");
       await pc.setRemoteDescription({type:"answer",sdp:r.sdp});
-      if(c.pc===pc){c.answered=true;trace(c,"طُبّق الرد على هذا الجهاز")}
+      if(c.pc===pc){c.answered=true;trace(c,"طُبّق الرد على هذا الجهاز");schedule()}
+    }
+    const pc=c.pc,ice=c.ice;
+    if(!pc||!ice||!live(c)||!(c.caller?c.answered:c.seen))return;
+    for(const line of r.ice||[]){
+      if(!live(c)||pc!==c.pc||open(c))return;
+      if(ice.applied.has(line))continue;
+      try{
+        await pc.addIceCandidate({candidate:line,sdpMLineIndex:0});
+        if(pc!==c.pc)return;
+        ice.applied.add(line);
+        if(ice.applied.size===1)trace(c,"طُبّق أول عنوان اتصال للطرف الآخر");
+      }catch{if(pc===c.pc)trace(c,"تعذّر تطبيق عنوان اتصال")}
     }
   }
   async function poll(){
@@ -273,7 +313,7 @@ window.AT_CHAT=(()=>{
         if(!sent||!res.links[c.to]){c.negotiating=false;return}
         const nonce=c.nonce;
         link(c,res.links[c.to],sent).catch(e=>{
-          if(live(c)&&nonce===c.nonce&&c.attempt){
+          if(live(c)&&nonce===c.nonce&&c.attempt&&c.attempt===res.links[c.to].attempt){
             const name=["OperationError","InvalidStateError","TypeError","RTCError","NotSupportedError"].includes(e?.name)?e.name:"RTC";
             finish(c,"تعذّرت خطوة التفاوض · "+name);
           }
