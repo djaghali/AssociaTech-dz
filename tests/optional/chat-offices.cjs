@@ -55,8 +55,6 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   assert.match(steps,/أُنشئ العرض/);
   assert.match(steps,/طُبّق الرد/);
   assert.match(b.q("Steps").textContent,/أُنشئ الرد/);
-  assert.equal(steps.split("\n")[0],"القناة 04-BUR-INS");
-  assert.equal(steps.split("\n")[1],b.q("Steps").textContent.split("\n")[1]);
   assert.equal(steps.split("\n")[0],b.q("Steps").textContent.split("\n")[0]);
   assert.doesNotMatch(steps,/ice-pwd|candidate:|v=0|background|127\.0/);
   assert.ok(![...signals.values()].some(v=>String(v).startsWith("v=0")));

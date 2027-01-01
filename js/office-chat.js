@@ -1,10 +1,6 @@
 // Two independent direct channels per signed-in office. Only offline texts use the box.
 window.AT_CHAT=(()=>{
   const roles={"DJS-DIRECTOR":"المدير","DJS-BUREAU":"مكتب الجمعيات",INSPECTION:"المفتشية"};
-  function channelId(wilaya,from,to){
-    const codes={"DJS-DIRECTOR":"DIR","DJS-BUREAU":"BUR",INSPECTION:"INS"};
-    return [wilaya,...Object.keys(codes).filter(r=>r===from||r===to).map(r=>codes[r])].join("-");
-  }
   const allowed=(u=window.currentUser)=>!!u&&Object.hasOwn(roles,u.role)&&!!u.username&&/^(0[1-9]|[1-6][0-9])$/.test(u.wilaya);
   const el=id=>document.getElementById(id),esc=window.AT_UTILS.esc;
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
@@ -94,9 +90,9 @@ window.AT_CHAT=(()=>{
     const saved=store(c);draw(c);return saved;
   }
   function reset(c){
-    clearTimeout(c.deadline);clearTimeout(c.grace);
+    clearTimeout(c.deadline);
     const old=c.pc;
-    Object.assign(c,{grace:null,ice:null,confirmed:false,pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
+    Object.assign(c,{pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
     old?.close();
   }
   function schedule(ms=0){
@@ -108,15 +104,6 @@ window.AT_CHAT=(()=>{
     const pc=c.pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
     const dc=c.dc=pc.createDataChannel("office",{negotiated:true,id:0,ordered:true});
     const current=()=>live(c)&&c.pc===pc;
-    const ice=c.ice={out:[],applied:new Set(),stored:0};
-    pc.onicecandidate=({candidate})=>{
-      if(!current()||!candidate?.candidate||open(c))return;
-      // A single negotiated data channel, m-line 0. Replay a bounded snapshot on loss.
-      const line=candidate.candidate;
-      if(!line.startsWith("candidate:")||line.length>768||ice.out.includes(line)||
-         ice.out.length>=24||JSON.stringify([...ice.out,line]).length>3900)return;
-      ice.out.push(line);schedule();
-    };
     const retry=()=>{
       if(!current())return;
       if(open(c))c.dc=null;
@@ -124,34 +111,21 @@ window.AT_CHAT=(()=>{
     };
     dc.onopen=()=>{
       if(!current())return;
-      clearTimeout(c.deadline);clearTimeout(c.grace);c.grace=null;c.failed=false;c.connecting=false;
-      c.ending={attempt:c.attempt,peer:c.remote,end:true,opened:true,applied:!!c.caller};
+      clearTimeout(c.deadline);c.failed=false;c.connecting=false;
+      c.ending={attempt:c.attempt,peer:c.remote,end:true};
       trace(c,"فُتحت القناة المباشرة");paint();schedule();
     };
     pc.oniceconnectionstatechange=()=>{
       if(current())trace(c,"ICE · "+pc.iceConnectionState);
     };
-    // A transient loss during signaling must not erase the peer's answer.
-    function interrupted(){
-      if(!current()||c.grace)return;
-      c.grace=setTimeout(()=>{
-        c.grace=null;
-        if(!current())return;
-        if(dc.readyState==="closed"||["failed","disconnected"].includes(pc.connectionState)){
-          if(!open(c)&&!(c.caller?c.answered:c.confirmed)){
-            trace(c,"بانتظار تأكيد تطبيق الرد");schedule();return;
-          }
-          retry();
-        }
-      },20000);
-    }
-    dc.onclose=interrupted;
+    dc.onclose=retry;
+    let interrupted;
     pc.onconnectionstatechange=()=>{
       if(!current())return;
-      if(["failed","disconnected"].includes(pc.connectionState))interrupted();
-      else if(pc.connectionState==="connected"&&dc.readyState!=="closed"){
-        clearTimeout(c.grace);c.grace=null;
-      }
+      clearTimeout(interrupted);
+      if(pc.connectionState==="failed")retry();
+      else if(pc.connectionState==="disconnected")
+        interrupted=setTimeout(()=>{if(pc.connectionState==="disconnected")retry()},8000);
     };
     dc.onmessage=e=>{
       if(!current()||typeof e.data!=="string"||e.data.length>5000)return;
@@ -171,7 +145,7 @@ window.AT_CHAT=(()=>{
       c.seen=true;trace(c,"طُبّق العرض · إنشاء الرد");schedule();
     }
     await pc.setLocalDescription(offer?await pc.createAnswer():await pc.createOffer());
-    // Send the description immediately. Candidates follow independently.
+    for(let i=0;i<60&&current()&&pc.iceGatheringState!=="complete";i++)await new Promise(r=>setTimeout(r,100));
     if(current()){
       c.remote=remote;c.sdp=pc.localDescription.sdp;
       trace(c,offer?"أُنشئ الرد":"أُنشئ العرض");schedule();
@@ -188,7 +162,7 @@ window.AT_CHAT=(()=>{
   function diagnostics(c){
     const target=el("officeSteps");if(!target)return;
     const id=c.attempt||c.last;
-    target.textContent="القناة "+c.channel+"\n"+(id?"جيل التفاوض "+id.slice(0,8)+"\n":"")+
+    target.textContent=(id?"المحاولة "+id.slice(0,8)+"\n":"")+
       (c.trace?.join("\n")||"بانتظار اختيار جهة أو طلب وارد");
   }
   function finish(c,reason){
@@ -201,15 +175,13 @@ window.AT_CHAT=(()=>{
     c.fastUntil=Date.now()+15000;paint();schedule();
   }
   function packet(c){
-    const base={version:2,channel:c.channel,to:c.to,nonce:c.nonce};
+    const base={version:2,to:c.to,nonce:c.nonce};
     if(c.ending)return {...base,...c.ending};
     if(!c.attempt){
       if(c.requested)base.begin=c.proposed??=random();
       return base;
     }
     Object.assign(base,{attempt:c.attempt,peer:c.remote,seen:c.seen});
-    if(c.caller&&c.answered)base.applied=true;
-    if(c.sdp&&c.ice.out.length>c.ice.stored)base.ice=c.ice.out;
     if(c.sdp&&!c.stored){
       base.kind=c.caller?"offer":"answer";base.sdp=c.sdp;
     }
@@ -217,7 +189,6 @@ window.AT_CHAT=(()=>{
   }
   async function link(c,r,sent){
     if(!live(c)||!sent)return;
-    if(r.channel!==undefined&&r.channel!==c.channel)return;
     if(sent.end){
       if(c.ending?.attempt===sent.attempt&&(r.ended===sent.attempt||
         ["PEER_GONE","PEER_CHANGED","EXPIRED"].includes(r.error))){
@@ -252,10 +223,6 @@ window.AT_CHAT=(()=>{
     }
     if(c.attempt!==r.attempt||r.remote!==c.remote||r.caller!==c.caller)return;
     if(!window.RTCPeerConnection)return finish(c,"المتصفح لا يدعم الاتصال المباشر");
-    if(c.ice&&Number.isInteger(r.iceCount))c.ice.stored=r.iceCount;
-    if(r.applied&&!c.confirmed){
-      c.confirmed=true;trace(c,c.caller?"أكّد الجسر تطبيق الرد":"أكّد الطرف الآخر تطبيق الرد");
-    }
     if(!c.stored&&(c.caller?r.offered:r.answered)){
       c.stored=true;trace(c,c.caller?"حفظ الجسر العرض":"حفظ الجسر الرد");
     }
@@ -266,19 +233,7 @@ window.AT_CHAT=(()=>{
       const pc=c.pc;
       trace(c,"وصل الرد من الجسر");
       await pc.setRemoteDescription({type:"answer",sdp:r.sdp});
-      if(c.pc===pc){c.answered=true;trace(c,"طُبّق الرد على هذا الجهاز");schedule()}
-    }
-    const pc=c.pc,ice=c.ice;
-    if(!pc||!ice||!live(c)||!(c.caller?c.answered:c.seen))return;
-    for(const line of r.ice||[]){
-      if(!live(c)||pc!==c.pc||open(c))return;
-      if(ice.applied.has(line))continue;
-      try{
-        await pc.addIceCandidate({candidate:line,sdpMLineIndex:0});
-        if(pc!==c.pc)return;
-        ice.applied.add(line);
-        if(ice.applied.size===1)trace(c,"طُبّق أول عنوان اتصال للطرف الآخر");
-      }catch{if(pc===c.pc)trace(c,"تعذّر تطبيق عنوان اتصال")}
+      if(c.pc===pc){c.answered=true;trace(c,"طُبّق الرد على هذا الجهاز")}
     }
   }
   async function poll(){
@@ -318,7 +273,7 @@ window.AT_CHAT=(()=>{
         if(!sent||!res.links[c.to]){c.negotiating=false;return}
         const nonce=c.nonce;
         link(c,res.links[c.to],sent).catch(e=>{
-          if(live(c)&&nonce===c.nonce&&c.attempt&&c.attempt===res.links[c.to].attempt){
+          if(live(c)&&nonce===c.nonce&&c.attempt){
             const name=["OperationError","InvalidStateError","TypeError","RTCError","NotSupportedError"].includes(e?.name)?e.name:"RTC";
             finish(c,"تعذّرت خطوة التفاوض · "+name);
           }
@@ -357,7 +312,7 @@ window.AT_CHAT=(()=>{
     user=window.currentUser;
     channels=Object.keys(roles).filter(to=>to!==user.role).map(to=>{
       const key="ATDZ_local_chat:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role,to]);
-      const c={key,to,channel:channelId(user.wilaya,user.role,to),rows:[],count:0,acks:new Set(),connecting:false};
+      const c={key,to,rows:[],count:0,acks:new Set(),connecting:false};
       try{c.rows=JSON.parse(localStorage.getItem(key)||"[]").filter(r=>r&&validText(r.text)).slice(-80)}
       catch{c.volatile=true}
       c.nonce=random();return c;

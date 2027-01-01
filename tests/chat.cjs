@@ -56,29 +56,6 @@ srv.CacheService={getScriptCache:()=>({remove:k=>cache.delete(k),get:k=>cache.ge
   const id="a".repeat(32),id2="b".repeat(32);
   const v2=async(user,to,nonce,extra={})=>(await box(user,{signals:[{version:2,to,nonce,...extra}]})).links[to];
   const D=(x)=>v2(d,b.role,n,x), B=(x)=>v2(b,d.role,m,x);
-  const routes=new Set(),previousCache=new Map(cache);
-  for(let j=1;j<=69;j++){
-    const wilaya=String(j).padStart(2,"0");
-    for(const [from,to,tag] of [[d,b,"DIR-BUR"],[d,i,"DIR-INS"],[b,i,"BUR-INS"]]){
-      const channel=wilaya+"-"+tag;
-      const route=(role,dest,nonce,extra={})=>srv.officeSignal_({role:role.role,wilaya,
-        signal:JSON.stringify({version:2,to:dest.role,nonce,channel,...extra})});
-      assert.equal(route(from,to,n).channel,channel);
-      assert.equal(route(to,from,m).channel,channel);
-      assert.equal(route(from,to,n,{channel:"00-DIR-BUR"}).error,"BAD_CHANNEL");
-      const initiated=route(from,to,n,{begin:id});
-      assert.equal(initiated.caller,true);
-      assert.equal(route(to,from,m,{begin:id2}).attempt,id);
-      assert.equal(route(to,from,m,{attempt:id,peer:n,end:true}).ended,id);
-      assert.equal(route(to,from,m,{begin:id2}).channel,channel);
-      assert.equal(route(from,to,n,{attempt:id,peer:m}).error,"EXPIRED");
-      assert.equal(route(from,to,n,{attempt:id2,peer:m,end:true}).ended,id2);
-      routes.add(channel);
-    }
-  }
-  assert.equal(routes.size,207);
-  console.log("PASS 207 stable routes, bidirectional discovery, isolation, rollover and stale attempts");
-  cache.clear();for(const [k,v] of previousCache)cache.set(k,v);
   await B();
   const first=await D({begin:id});
   assert.equal(first.caller,true);
@@ -98,23 +75,7 @@ srv.CacheService={getScriptCache:()=>({remove:k=>cache.delete(k),get:k=>cache.ge
   assert.equal((await D()).seen,true);
   assert.equal((await D()).sdp,answer.sdp);
   assert.equal((await v2(other,d.role,m)).attempt,undefined);
-  const left={attempt:id,peer:m},right={attempt:id,peer:n};
-  const line="candidate:1 1 UDP 123 192.0.2.1 4444 typ host";
-  assert.equal((await B({...right,ice:["invalid"]})).error,"INVALID_ICE");
-  assert.equal((await B({...right,ice:[line]})).iceCount,1);
-  assert.equal((await D(left)).ice[0],line);
-  assert.equal((await D({...left,ice:[line,line+" generation 0"]})).iceCount,2);
-  assert.equal((await D({...left,ice:[line]})).iceCount,2);
-  assert.equal((await B({...right,applied:true})).applied,false);
-  now+=21000;
-  assert.equal((await D(left)).sdp,answer.sdp);
-  assert.equal((await D({...left,applied:true})).applied,true);
-  assert.equal((await B(right)).applied,true);
-  assert.equal((await B({...right,end:true,opened:true})).ended,id);
-  assert.equal((await D(left)).sdp,answer.sdp);
-  assert.equal((await D({...left,end:true,opened:true,applied:true})).ended,id);
-  assert.ok(![...cache.values()].some(v=>v.includes(line)));
-  console.log("PASS incremental ICE, delayed answer, ACK direction, two-sided cleanup");
+  assert.equal((await D({attempt:id,peer:m,end:true})).ended,id);
   assert.ok(![...cache.entries()].some(([k,v])=>k.startsWith("v2:")&&v.includes("webrtc-datachannel")));
   assert.equal((await D({begin:id})).error,"EXPIRED");
   assert.equal((await B({begin:id2})).caller,true);
