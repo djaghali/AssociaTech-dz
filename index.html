@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@4.5.9/index.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <link rel="stylesheet" href="css/styles.css?v=chat-49-controls1">
+  <link rel="stylesheet" href="css/entry-brand.css?v=1" media="screen">
   <link rel="stylesheet" href="css/tricolor.css?v=1" media="screen">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
   <script src="js/qrcode-1.4.4.min.js"></script>
@@ -19,8 +20,16 @@
   <div class="login-screen" id="loginScreen">
     <div class="login-card">
       <div class="login-brand">
-        <img src="assets/logo.jpg" alt="AssociaTech-DZ">
-        <p class="small muted" id="loginTagline" style="margin-top:12px">تسيير الجمعيات الرياضية — نسخة تجريبية</p>
+        <div class="at-emblem">
+          <img src="assets/entry-mark.webp" width="1024" height="1024" alt="AssociaTech-DZ">
+          <svg class="at-fiber" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+            <path pathLength="100" d="M260 580 C315 466 435 461 567 405 S710 300 767 196"/>
+          </svg>
+          <span class="at-spark a"></span><span class="at-spark b"></span>
+          <span class="at-spark c"></span><span class="at-spark d"></span>
+        </div>
+        <p class="small muted" id="loginTagline" hidden></p>
+        <p class="small muted at-entry-caption">نسخة تجريبية</p>
       </div>
       <div class="login-form" id="entryGate">
         <h2>الدخول إلى المنصة</h2>

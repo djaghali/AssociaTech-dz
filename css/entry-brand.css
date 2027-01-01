@@ -1,0 +1,121 @@
+/* Frame-free artwork. No form, dashboard or access-control styles. */
+#loginScreen { align-items: safe center; }
+#loginScreen .login-brand {
+  position: relative;
+  min-width: 0;
+  min-height: 414px;
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #f6f8f4 url(../assets/entry-floral.webp) center / 108% 112% no-repeat;
+  container-type: size;
+}
+#loginScreen .at-entry-caption {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 10px;
+  color: #395851;
+  font-weight: 700;
+  font-size: 13px;
+  z-index: 1;
+}
+#loginScreen .at-emblem {
+  position: absolute;
+  width: min(92%, 364px);
+  width: min(92cqw, 88cqh);
+  aspect-ratio: 1;
+  top: 48%;
+  left: 50%;
+  translate: -50% -50%;
+  filter: drop-shadow(0 5px 4px #3823032b);
+  animation: at-entry-breathe 10s ease-in-out infinite;
+}
+#loginScreen .at-emblem img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0;
+}
+#loginScreen .at-emblem::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mask: url(../assets/entry-mark.webp) center / contain no-repeat;
+  background: linear-gradient(112deg, transparent 38%, #ffe7ac40 44%, #fffdebbb 48%, #fff8 49%, transparent 55%) 100% 50% / 330% 100% no-repeat;
+  mix-blend-mode: screen;
+  animation: at-entry-sweep 10s ease-in-out infinite;
+  pointer-events: none;
+}
+#loginScreen .at-spark {
+  position: absolute;
+  width: 19%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #fff 1%, #fff9c8 5%, #ffce507a 19%, transparent);
+  mix-blend-mode: screen;
+  animation: at-entry-glow 10s infinite ease-in-out;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+#loginScreen .at-spark::before, #loginScreen .at-spark::after {
+  position: absolute;
+  content: "";
+  inset: 49% -39%;
+  background: linear-gradient(90deg, transparent, #fffbe0, transparent);
+  transform: rotate(-12deg);
+}
+#loginScreen .at-spark::after { transform: rotate(78deg) scaleX(.32); }
+#loginScreen .at-spark.a { left: 41%; top: 23%; animation-delay: -.6s; }
+#loginScreen .at-spark.b { left: 69%; top: 27%; animation-delay: 1.9s; }
+#loginScreen .at-spark.c { left: 26%; top: 57%; animation-delay: 3.4s; }
+#loginScreen .at-spark.d { left: 68%; top: 75%; animation-delay: 5.2s; }
+#loginScreen .at-fiber {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 3px #fff58f);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+#loginScreen .at-fiber path {
+  stroke-dasharray: 2 105;
+  stroke-dashoffset: 3;
+  animation: at-entry-signal 10s infinite;
+  fill: none;
+  stroke: white;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+@keyframes at-entry-signal {
+  0%, 18% { stroke-dashoffset: 3; }
+  49%, 100% { stroke-dashoffset: -103; }
+}
+@keyframes at-entry-glow {
+  0%, 18%, 100% { opacity: 0; }
+  8% { opacity: 1; }
+  12% { opacity: .32; }
+}
+@keyframes at-entry-sweep {
+  0%, 9% { background-position: 100% 50%; }
+  43%, 100% { background-position: 0 50%; }
+}
+@keyframes at-entry-breathe {
+  0%, 73%, 100% { opacity: 1; transform: translateY(0); }
+  38% { opacity: 1; transform: translateY(-.8%); }
+  86.5% { opacity: 0; transform: translateY(.8%); }
+}
+@media (max-width: 900px) {
+  #loginScreen { padding: 12px; }
+  #loginScreen .login-card { max-width: 520px; }
+  #loginScreen .login-brand { min-height: clamp(250px, 78vw, 345px); }
+  #loginScreen .at-entry-caption { bottom: 6px; }
+  #loginScreen .at-emblem { width: min(94%, 270px); width: min(94cqw, 86cqh); top: 46%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loginScreen .at-emblem, #loginScreen .at-emblem::after,
+  #loginScreen .at-spark, #loginScreen .at-fiber path { animation: none; }
+}
