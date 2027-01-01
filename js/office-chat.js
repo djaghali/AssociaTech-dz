@@ -17,9 +17,48 @@ window.AT_CHAT=(()=>{
     c.connecting?"🟡 جارٍ الاتصال":c.available?"🟢 متاح":c.unknown?"تعذّر التحقق":
     c.checked?"⚪ غير متصل":"جارٍ التحقق";
   // Device-local preference. No media request, server call or message content.
-  let audio,sound=true,lastPing=-Infinity;
-  const soundKey="ATDZ_office_sound";
-  try{sound=localStorage.getItem(soundKey)!=="off"}catch{}
+  let audio,lastPing=-Infinity,level=70,sound=true,soundKey;
+  function readSound(){
+    soundKey="ATDZ_office_volume:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role]);
+    level=70;sound=true;
+    try{
+      const pref=JSON.parse(localStorage.getItem(soundKey)||"null");
+      if(pref&&Number.isInteger(pref.level)&&pref.level>=0&&pref.level<=100){
+        level=pref.level;sound=level>0&&!pref.muted;
+      }else sound=localStorage.getItem("ATDZ_office_sound")!=="off";
+    }catch{}
+  }
+  const showSteps=()=>window.state?.settings?.officeChatDiagnostics===true;
+  function refreshControls(){
+    if(!active())return;
+    const slot=el("officeDebugSlot"),area=el("officeDebugArea");
+    if(!slot||!area)return;
+    if(!showSteps()){
+      if(slot.childElementCount){slot.replaceChildren();area.replaceChildren()}
+      return;
+    }
+    if(el("officeDebug"))return;
+    slot.innerHTML='<button type="button" class="btn" id="officeDebug" title="تشخيص الاتصال" aria-label="تشخيص الاتصال" aria-controls="officeSteps" aria-expanded="false">🩺</button>';
+    area.innerHTML='<div id="officeSteps" class="alert alert-info" style="white-space:pre-line" role="status" hidden></div>';
+    diagnostics(selected);
+  }
+  window.AT_STATE?.subscribe?.("state:changed",refreshControls);
+  function updateSound(){
+    try{localStorage.setItem(soundKey,JSON.stringify({level,muted:!sound}))}catch{}
+    el("officeVolume").value=level;
+    el("officePercent").textContent=level+"%";
+    el("officeMute").textContent=sound?"كتم الصوت":"تشغيل الصوت";
+    el("officePreview").disabled=!sound;
+    el("officeSound").textContent=sound?"🔔":"🔕";
+    el("officeSound").title=el("officeSound").ariaLabel=soundLabel();
+    if(sound)unlock();
+  }
+  function togglePanel(id,target){
+    const panel=el(target);
+    if(!panel)return;
+    panel.hidden=!panel.hidden;
+    el(id).setAttribute("aria-expanded",String(!panel.hidden));
+  }
   function unlock(){
     if(!sound||!valid())return;
     try{
@@ -37,7 +76,7 @@ window.AT_CHAT=(()=>{
       const osc=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime;
       osc.frequency.value=hz;
       gain.gain.setValueAtTime(0,t);
-      gain.gain.linearRampToValueAtTime(.065,t+.015);
+      gain.gain.linearRampToValueAtTime((hz===660 ? .40 : hz===990 ? .30 : .20)*level/100,t+.015);
       gain.gain.exponentialRampToValueAtTime(.0001,t+seconds);
       osc.connect(gain);gain.connect(audio.destination);
       osc.start(t);osc.stop(t+seconds);
@@ -64,7 +103,7 @@ window.AT_CHAT=(()=>{
     }
     pulse();
   }
-  function soundLabel(){return sound?"🔔 الصوت مفعّل":"🔕 الصوت مكتوم"}
+  function soundLabel(){return sound?"مستوى صوت التنبيهات "+level+"%":"التنبيهات مكتومة"}
   function scan(){
     if(!scanned){
       scanned=true;
@@ -218,7 +257,7 @@ window.AT_CHAT=(()=>{
     if(active()&&c===selected)diagnostics(c);
   }
   function diagnostics(c){
-    const target=el("officeSteps");if(!target)return;
+    const target=el("officeSteps");if(!target||!showSteps()||!c)return;
     const id=c.attempt||c.last;
     target.textContent=(id?"المحاولة "+id.slice(0,8)+"\n":"")+
       (c.trace?.join("\n")||"بانتظار اختيار جهة أو طلب وارد");
@@ -380,7 +419,7 @@ window.AT_CHAT=(()=>{
     if(valid())return;
     if(user)leave();
     if(!allowed())return;
-    user=window.currentUser;
+    user=window.currentUser;readSound();
     if(navigator.userActivation?.isActive)unlock();
     channels=Object.keys(roles).filter(to=>to!==user.role).map(to=>{
       const key="ATDZ_local_chat:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role,to]);
@@ -395,12 +434,28 @@ window.AT_CHAT=(()=>{
     start();if(!valid())return "";
     if(!scanned)selected=channels.find(c=>unread(c))||selected;
     scan();
-    setTimeout(()=>{if(active()){el("officeText").value=selected.draft||"";draw(selected)}},0);
+    setTimeout(()=>{if(active()){refreshControls();el("officeText").value=selected.draft||"";draw(selected)}},0);
     return window.UI.head("المحادثات الإدارية","ولاية "+esc(user.wilaya))+
-      `<div class="panel" id="officeChat"><div class="toolbar" aria-live="polite">
-        ${channels.map(c=>'<button type="button" class="btn" data-office="'+c.to+'" id="office-'+c.to+'">'+roles[c.to]+'</button>').join("")}</div>
-        <button class="btn" type="button" id="officeSound" aria-pressed="${sound}">${soundLabel()}</button>
-        <details><summary>تشخيص الاتصال المؤقت</summary><div id="officeSteps" style="white-space:pre-line" role="status"></div></details>
+      `<div class="panel" id="officeChat">
+        <div class="officeHead">
+          <div class="toolbar" aria-live="polite">
+            ${channels.map(c=>'<button type="button" class="btn" data-office="'+c.to+'" id="office-'+c.to+'">'+roles[c.to]+'</button>').join("")}
+          </div>
+          <div id="officeTools" class="no-print" dir="ltr">
+            <button class="btn" type="button" id="officeSound" title="${soundLabel()}" aria-label="${soundLabel()}" aria-controls="officeAudio" aria-expanded="false">${sound?"🔔":"🔕"}</button>
+            <span id="officeDebugSlot"></span>
+            <div id="officeAudio" dir="rtl" hidden>
+              <label for="officeVolume">مستوى صوت التنبيهات</label>
+              <output id="officePercent" for="officeVolume" dir="ltr">${level}%</output>
+              <input type="range" dir="ltr" id="officeVolume" min="0" max="100" step="1" value="${level}">
+              <div class="officeAudioButtons">
+                <button type="button" class="btn" id="officeMute">${sound?"كتم الصوت":"تشغيل الصوت"}</button>
+                <button type="button" class="btn btn-primary" id="officePreview" ${sound?"":"disabled"}>تجربة الصوت</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="officeDebugArea"></div>
         <div role="log" aria-label="رسائل المحادثة" id="officeLog" style="height:36vh;overflow:auto;padding:12px"></div>
         <form id="officeForm" class="toolbar">
         <input class="form-input" style="flex:1;min-width:150px" aria-label="رسالة نصية" id="officeText" autocomplete="off" maxlength="600" placeholder="اكتب رسالة…">
@@ -410,18 +465,34 @@ window.AT_CHAT=(()=>{
   }
   document.addEventListener("click",e=>{
     if(!active())return;
-    if(e.target.id==="officeSound"){
+    const id=e.target.id;
+    if(id==="officeSound"){togglePanel(id,"officeAudio");return}
+    if(!el("officeAudio").hidden&&!el("officeAudio").contains(e.target))togglePanel("officeSound","officeAudio");
+    if(id==="officeDebug"&&showSteps()){togglePanel(id,"officeSteps");return}
+    if(id==="officeMute"){
       sound=!sound;
-      try{localStorage.setItem(soundKey,sound?"on":"off")}catch{}
-      e.target.textContent=soundLabel();e.target.setAttribute("aria-pressed",String(sound));
-      if(sound){unlock();tone(880,.2)}
+      if(sound&&!level)level=70;
+      updateSound();return;
+    }
+    if(id==="officePreview"){
+      unlock();
+      if(audio?.state==="suspended")audio.resume().then(()=>tone(660,.42)).catch(()=>{});
+      else tone(660,.42);
       return;
     }
     const c=channels.find(x=>x.to===e.target.dataset?.office);
     if(c)request(c);
     if(c){selected=c;el("officeText").value=c.draft||"";draw(c)}
   });
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&active()&&!el("officeAudio").hidden){
+      togglePanel("officeSound","officeAudio");el("officeSound").focus();
+    }
+  });
   document.addEventListener("input",e=>{
+    if(active()&&e.target.id==="officeVolume"){
+      level=e.target.valueAsNumber;sound=level>0;updateSound();return;
+    }
     if(active()&&e.target.id==="officeText")selected.draft=e.target.value;
   });
   document.addEventListener("submit",async e=>{

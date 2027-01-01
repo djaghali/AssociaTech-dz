@@ -137,6 +137,10 @@ window.AT_ADMIN_PAGES = (() => {
         </details>
       </div>
       <div class="panel">
+        ${window.currentUser?.role==="ADMIN-ALL"?`<h3>المحادثات الإدارية</h3>
+        <label class="doc-check-item"><input type="checkbox" id="set_officeDiagnostics" ${s.officeChatDiagnostics===true?"checked":""}
+          onchange="AT_ADMIN_PAGES.setOfficeDiagnostics(this)">إظهار زر تشخيص الاتصال للمكاتب الإدارية في جميع الولايات</label>
+        <p class="small muted">يُحفظ هذا الخيار مباشرة. لا تُحفظ تفاصيل الاتصال في السجل الرقمي.</p><br>`:""}
         <h3>الإعدادات العامة والقيود القانونية القابلة للتعديل</h3>
         <form onsubmit="AT_ADMIN_PAGES.saveGeneralSettings(event)">
           <div class="grid2">
@@ -448,6 +452,21 @@ window.AT_ADMIN_PAGES = (() => {
     }
   };
 
+  async function setOfficeDiagnostics(input){
+    if(window.currentUser?.role!=="ADMIN-ALL"||!P.hasPerm("settings.manage"))return;
+    const settings=window.state.settings,enabled=input.checked===true;
+    if((settings.officeChatDiagnostics===true)===enabled)return;
+    input.disabled=true;
+    const before={...settings};
+    settings.officeChatDiagnostics=enabled;
+    try{
+      S.logAudit("تعديل الإعدادات",(enabled?"إظهار":"حجب")+" زر تشخيص المحادثات",null,null,S.diff(before,settings));
+      await S.saveState({wilaya:"00",governance:true,audit:true});
+    }catch{
+      window.UI.toast("تعذّر تأكيد حفظ إعداد تشخيص المحادثات. راجع المزامنة.","err");
+    }finally{input.disabled=false}
+  }
+
   async function saveGeneralSettings(e) {
     e.preventDefault();
     if (!P.hasPerm("settings.manage")) return window.UI.toast("غير مخوّل لتعديل الإعدادات.", "err");
@@ -569,6 +588,7 @@ window.AT_ADMIN_PAGES = (() => {
     inspectAlert,
     toggleSensitiveLogs: () => { logsSensitiveOnly = !logsSensitiveOnly; window.App.render(); },
     openTestReport,
+    setOfficeDiagnostics,
     saveGeneralSettings,
     savePermissionsMatrix,
     resetPermissionsMatrix,

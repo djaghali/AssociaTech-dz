@@ -504,3 +504,16 @@ tr.row-sensitive td { background: rgba(206, 53, 67, .07); }
   .at-grid-info { text-align:center; }
   .at-grid-nav .btn { min-height:40px; }
 }
+
+/* Office chat controls stay at the physical left even in the RTL layout. */
+#officeChat .officeHead {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;direction:rtl;margin-bottom:12px}
+#officeChat .toolbar {margin:0;min-width:0}
+#officeTools {position:relative;display:flex;gap:6px;flex:none}
+#officeTools>button,#officeDebug {display:grid;place-items:center;font-size:19px;width:42px;height:42px;padding:0;background:var(--surface);border:1px solid var(--border)}
+#officeDebugSlot:empty,#officeChat [hidden] {display:none!important}
+#officeTools button[aria-expanded=true] {border-color:var(--primary);box-shadow:0 0 0 2px var(--primary)}
+#officeAudio {position:absolute;top:calc(100% + 8px);left:0;width:min(290px,calc(100vw - 76px));padding:15px;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);z-index:10;font-size:14px;font-weight:700}
+#officePercent {float:left;color:var(--primary);font-variant-numeric:tabular-nums}
+#officeVolume {display:block;width:100%;height:30px;accent-color:var(--primary);margin:8px 0;cursor:pointer}
+.officeAudioButtons {display:flex;gap:6px;flex-wrap:wrap}
+.officeAudioButtons button {flex:auto;padding:7px;font-size:13px}

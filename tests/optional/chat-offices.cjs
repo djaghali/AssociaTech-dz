@@ -20,6 +20,7 @@ function client(role){
   d.dispatchEvent(new w.Event("DOMContentLoaded"));
   w.state=w.AT_STATE.normalize(w.AT_SEED.build("MODEL_16"));
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
+  w.state.settings.officeChatDiagnostics=true;
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
   w.setTimeout=(f,t)=>timer(f,f.name==="poll"&&t>=250&&t<=5000?200:t);
