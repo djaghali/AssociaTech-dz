@@ -756,6 +756,7 @@ function officeBox_(role,wilaya,q){
   const links={};
   for(const packet of signals){
     const r=officeSignal_({role,wilaya,signal:JSON.stringify(packet)});
+    if(!r.ok&&packet.version===2){links[packet.to]={error:"SIGNAL_REJECTED"};continue}
     if(!r.ok)return invalid;
     links[packet.to]=r;
   }
@@ -815,6 +816,66 @@ function officeSweep_(snapshot){
   }finally{lock.releaseLock()}
 }
 
+// v2: one reservation per pair of signed-in browsers. No signaling in RTDB.
+function officeAttempt_(cache,key,role,p){
+  const id=x=>typeof x==="string"&&/^[0-9a-f]{32}$/.test(x);
+  const {to,nonce,begin,attempt,peer,kind,sdp,end}=p;
+  const prefix="v2:"+key;
+  cache.put(prefix+role,nonce,90);
+  const remote=cache.get(prefix+to)||null;
+  const result={ok:true,version:2,remote};
+  const reject=error=>({...result,error});
+  if(!remote)return attempt?reject("PEER_GONE"):result;
+  if(peer&&peer!==remote)return reject("PEER_CHANGED");
+  if((begin&&!id(begin))||(attempt&&!id(attempt))||(begin&&attempt)||
+     ((end||kind||sdp!==undefined)&&(!attempt||peer!==remote)))return reject("BAD_ATTEMPT");
+  const pair=prefix+(role<to?nonce+remote:remote+nonce);
+  const now=Date.now();
+  const read=()=>{
+    const a=JSON.parse(cache.get(pair)||"null");
+    return a&&a.until>now?a:null;
+  };
+  let a=read();
+  // Only the first request reserves the offerer. A simultaneous click joins it.
+  if((!a&&begin)||end){
+    const lock=LockService.getScriptLock();
+    if(!lock.tryLock(200))return reject("RETRY");
+    try{
+      a=read();
+      if(end){
+        if(a&&a.id===attempt){
+          cache.put(pair+":"+attempt+":done","1",100);
+          cache.remove(pair);
+          for(const k of ["offer","answer","seen"])cache.remove(pair+":"+attempt+":"+k);
+        }
+        return {...result,ended:attempt};
+      }
+      if(!a){
+        if(cache.get(pair+":"+begin+":done"))return reject("EXPIRED");
+        a={id:begin,from:role,until:now+90000};
+        cache.put(pair,JSON.stringify(a),95);
+      }
+    }finally{lock.releaseLock()}
+  }
+  if(attempt&&(!a||a.id!==attempt))return reject("EXPIRED");
+  if(!a)return result;
+  const caller=a.from===role,k=pair+":"+a.id+":";
+  const ttl=Math.max(1,Math.ceil((a.until-Date.now())/1000));
+  if(kind||sdp!==undefined){
+    if(kind!==(caller?"offer":"answer")||typeof sdp!=="string"||sdp.length>20000||
+       !sdp.startsWith("v=0")||!/^m=application .*webrtc-datachannel/m.test(sdp)||
+       /^m=(?!application )/m.test(sdp))return reject("INVALID_SDP");
+    if(!caller&&!cache.get(k+"offer"))return reject("OFFER_MISSING");
+    const old=cache.get(k+kind);
+    if(old&&old!==sdp)return reject("SDP_CONFLICT");
+    if(!old)cache.put(k+kind,sdp,ttl);
+  }
+  if(!caller&&attempt&&p.seen===true)cache.put(k+"seen","1",ttl);
+  const offer=cache.get(k+"offer"),answer=cache.get(k+"answer");
+  return {...result,attempt:a.id,caller,remaining:Math.max(0,a.until-Date.now()),
+    offered:!!offer,seen:!!cache.get(k+"seen"),answered:!!answer,sdp:caller?answer:offer};
+}
+
 function officeSignal_({role,wilaya,signal}){
   const roles=["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"];
   const invalid={ok:false,error:"INVALID_SIGNAL"};
@@ -829,6 +890,7 @@ function officeSignal_({role,wilaya,signal}){
     if(!roles.includes(to)||to===role||!valid(nonce))return invalid;
     const cache=CacheService.getScriptCache();
     const key="rtc:"+wilaya+":"+[role,to].sort().join(":")+":";
+    if(packet.version===2)return officeAttempt_(cache,key,role,packet);
     const remote=cache.get(key+to);
     // The requesting office is authenticated above. Only its current browser
     // nonce can invite its peer; no durable presence or invitation records.

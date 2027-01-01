@@ -57,14 +57,23 @@ def run(p):
         return
     signals={}
     def signal(role, packet):
-        assert set(packet)<=set(("to","nonce","peer","sdp","request"))
+        assert packet["version"]==2
         assert "private text" not in json.dumps(packet)
         remote=signals.get(packet["to"])
         signals[role]=packet["nonce"]
-        if packet.get("sdp") and packet.get("peer")==remote:
-            signals[(packet["nonce"],remote)]=packet["sdp"]
-        if packet.get("request"): signals["invite"+role]=packet["nonce"]
-        return dict(ok=True,invited=bool(remote and signals.get("invite"+packet["to"])==remote),remote=remote,sdp=signals.get((remote,packet["nonce"])))
+        if packet.get("begin") and remote:
+            signals.setdefault("attempt",packet["begin"])
+            signals.setdefault("from",role)
+        result=dict(ok=True,version=2,remote=remote)
+        if packet.get("end"):
+            return dict(result,ended=packet["attempt"])
+        if "attempt" in signals:
+            caller=signals["from"]==role
+            if packet.get("kind"): signals[packet["kind"]]=packet["sdp"]
+            result.update(attempt=signals["attempt"],caller=caller,remaining=90000,
+                          offered="offer" in signals,answered="answer" in signals,
+                          sdp=signals.get("answer" if caller else "offer"))
+        return result
     def client(role):
         page=browser.new_page()
         page.on("pageerror",lambda e:print(e,flush=True))
@@ -91,6 +100,16 @@ def run(p):
         assert not page.locator("input[type=file]").count()
 
     a.click("#office-DJS-BUREAU")
+    a.wait_for_function("document.querySelector('#officeSteps').textContent.includes('طُبّق الرد')",timeout=30000)
+    def trace(page):
+        return page.locator("#officeSteps").text_content()
+    assert "أُنشئ الرد" in trace(b)
+    assert trace(a).splitlines()[0] == trace(b).splitlines()[0]
+    assert all(x not in trace(a)+trace(b) for x in ("ice-pwd","v=0","candidate:"))
+    print("Chromium: local offer -> remote answer applied with shared ID",flush=True)
+    if os.environ.get("CHAT_SIGNAL_ONLY")=="1":
+        browser.close()
+        return
     for page in (a,b):
         page.get_by_text("🔵").first.wait_for(timeout=24000)
     for sender,receiver,msg in ((a,b,"private text <img src=x>"),(b,a,"رسالة من المكتب")):

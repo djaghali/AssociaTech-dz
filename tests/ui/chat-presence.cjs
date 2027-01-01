@@ -28,11 +28,11 @@ w.eval(fs.readFileSync("js/office-chat.js","utf8"));
  await advance(61000);
  assert.ok(pending.length>=2);
  const response={ok:true,inbox:[],pending:{INSPECTION:[],"DJS-DIRECTOR":[]},receipts:[],
-    links:{INSPECTION:{remote:"1".repeat(32)},"DJS-DIRECTOR":{remote:null}}};
+    links:{INSPECTION:{version:2,remote:"1".repeat(32)},"DJS-DIRECTOR":{version:2,remote:null}}};
  pending.at(-1).resolve(response);
  await advance(61001);
  assert.match(status(),/🟢 متاح/);
- pending[0].resolve({...response,links:{INSPECTION:{remote:null}}});
+ pending[0].resolve({...response,links:{INSPECTION:{version:2,remote:null}}});
  await advance(61002);
  assert.match(status(),/🟢 متاح/);
  console.log("PASS: scan deadline 40000 ms, late reply ignored, automatic recovery");

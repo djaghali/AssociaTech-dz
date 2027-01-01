@@ -53,6 +53,7 @@ window.AT_CHAT=(()=>{
       b.setAttribute("aria-pressed",String(c===selected));
       b.classList.toggle("btn-primary",c===selected);
     }
+    diagnostics(selected);
     const c=selected,full=!open(c)&&c.count>=3;
     el("officeSend").disabled=c.busy||full;
     el("officeWarning").textContent=c.warning||(full?"قائمة الانتظار ممتلئة (3/3).":c.volatile?"تعذّر الحفظ المحلي. الرسائل في الذاكرة فقط.":"");
@@ -88,9 +89,10 @@ window.AT_CHAT=(()=>{
       c.rows.push({id:m.id,text:m.text,at:m.at||Date.now(),mine:false,unread:true});
     const saved=store(c);draw(c);return saved;
   }
-  function reset(c,nonce=random()){
+  function reset(c){
+    clearTimeout(c.deadline);
     const old=c.pc;
-    Object.assign(c,{pc:null,dc:null,nonce,remote:null,sdp:undefined,answered:false,since:0,connecting:false});
+    Object.assign(c,{pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
     old?.close();
   }
   function schedule(ms=0){
@@ -102,8 +104,20 @@ window.AT_CHAT=(()=>{
     const pc=c.pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
     const dc=c.dc=pc.createDataChannel("office",{negotiated:true,id:0,ordered:true});
     const current=()=>live(c)&&c.pc===pc;
-    const retry=()=>{if(current()){reset(c);c.failed=true;c.fastUntil=Date.now()+15000;paint();schedule(4000)}};
-    dc.onopen=()=>{if(current()){c.failed=false;paint();schedule()}};
+    const retry=()=>{
+      if(!current())return;
+      if(open(c))c.dc=null;
+      finish(c,"انقطع الاتصال المباشر");
+    };
+    dc.onopen=()=>{
+      if(!current())return;
+      clearTimeout(c.deadline);c.failed=false;c.connecting=false;
+      c.ending={attempt:c.attempt,peer:c.remote,end:true};
+      trace(c,"فُتحت القناة المباشرة");paint();schedule();
+    };
+    pc.oniceconnectionstatechange=()=>{
+      if(current())trace(c,"ICE · "+pc.iceConnectionState);
+    };
     dc.onclose=retry;
     let interrupted;
     pc.onconnectionstatechange=()=>{
@@ -124,36 +138,102 @@ window.AT_CHAT=(()=>{
           dc.send(JSON.stringify({kind:"ack",id:m.id}));
       }catch{}
     };
-    if(offer)await pc.setRemoteDescription({type:"offer",sdp:offer});
+    if(offer){
+      trace(c,"وصل العرض من الجسر");
+      await pc.setRemoteDescription({type:"offer",sdp:offer});
+      if(!current())return;
+      c.seen=true;trace(c,"طُبّق العرض · إنشاء الرد");schedule();
+    }
     await pc.setLocalDescription(offer?await pc.createAnswer():await pc.createOffer());
     for(let i=0;i<60&&current()&&pc.iceGatheringState!=="complete";i++)await new Promise(r=>setTimeout(r,100));
-    if(current()){c.remote=remote;c.sdp=pc.localDescription.sdp;schedule()}
-  }
-  async function link(c,r){
-    if(!live(c)||open(c)||!r)return;
-    c.checked=true;c.unknown=false;c.available=!!r.remote;
-    // Presence alone must never initiate RTC. A single click in either direction
-    // elects the same offerer, including when both parties click together.
-    if(r.invited)c.requested=true;
-    if(!c.requested){c.connecting=false;c.failed=false;return}
-    const caller=user.role<c.to;
-    c.failed=false;c.connecting=c.available;
-    if(!r.remote){if(c.pc)reset(c);c.since=0;return}
-    // A stale SDP makes the bridge return only the new nonce. Advertise presence
-    // without the old answer so the next request can fetch the new offer.
-    if(c.remote&&c.remote!==r.remote){
-      reset(c,c.nonce);
-      c.connecting=true;
-      if(!caller&&!r.sdp){schedule();return}
+    if(current()){
+      c.remote=remote;c.sdp=pc.localDescription.sdp;
+      trace(c,offer?"أُنشئ الرد":"أُنشئ العرض");schedule();
     }
-    if(!window.RTCPeerConnection){c.failed=true;return}
-    if(!c.since)c.since=Date.now();
-    if(Date.now()-c.since>90000){reset(c);c.failed=true;c.fastUntil=Date.now()+15000;return}
-    if(c.remote!==r.remote&&(caller||r.sdp)){
-      const old=c.pc;c.pc=null;old?.close();c.answered=false;
-      await setup(c,r.remote,caller?null:r.sdp);
-    }else if(caller&&c.remote===r.remote&&r.sdp&&!c.answered){
-      c.answered=true;await c.pc.setRemoteDescription({type:"answer",sdp:r.sdp});
+  }
+  // Ephemeral, allowlisted milestones only. Never persist SDP, candidates or text.
+  function trace(c,step){
+    if(!live(c))return;
+    c.trace??=[];
+    if(c.trace.at(-1)!==step)c.trace.push(step);
+    c.trace=c.trace.slice(-15);
+    if(active()&&c===selected)diagnostics(c);
+  }
+  function diagnostics(c){
+    const target=el("officeSteps");if(!target)return;
+    const id=c.attempt||c.last;
+    target.textContent=(id?"المحاولة "+id.slice(0,8)+"\n":"")+
+      (c.trace?.join("\n")||"بانتظار اختيار جهة أو طلب وارد");
+  }
+  function finish(c,reason){
+    if(!live(c)||!c.attempt||open(c))return;
+    trace(c,reason);
+    c.ending={attempt:c.attempt,peer:c.remote,end:true};
+    c.last=c.attempt;
+    reset(c);c.failed=true;
+    c.requested=!!c.initiator;
+    c.fastUntil=Date.now()+15000;paint();schedule();
+  }
+  function packet(c){
+    const base={version:2,to:c.to,nonce:c.nonce};
+    if(c.ending)return {...base,...c.ending};
+    if(!c.attempt){
+      if(c.requested)base.begin=c.proposed??=random();
+      return base;
+    }
+    Object.assign(base,{attempt:c.attempt,peer:c.remote,seen:c.seen});
+    if(c.sdp&&!c.stored){
+      base.kind=c.caller?"offer":"answer";base.sdp=c.sdp;
+    }
+    return base;
+  }
+  async function link(c,r,sent){
+    if(!live(c)||!sent)return;
+    if(sent.end){
+      if(c.ending?.attempt===sent.attempt&&(r.ended===sent.attempt||
+        ["PEER_GONE","PEER_CHANGED","EXPIRED"].includes(r.error))){
+        c.ending=null;
+        if(!open(c)&&c.requested)schedule();
+      }
+      return;
+    }
+    if(open(c)||c.ending||sent.attempt!==c.attempt)return;
+    if(r.error==="RETRY"){trace(c,"الجسر مشغول · إعادة المحاولة");return}
+    if(r.version!==2){trace(c,"تعذر تأكيد إصدار التفاوض في الجسر");c.failed=true;return}
+    c.checked=true;c.unknown=false;c.available=!!r.remote;
+    if(r.error){
+      const message=({PEER_CHANGED:"تغيّرت جلسة الجهة",PEER_GONE:"غادرت الجهة",
+        EXPIRED:"انتهت المحاولة",INVALID_SDP:"رفض الجسر وصف الاتصال",
+        OFFER_MISSING:"العرض غير متوفر",SDP_CONFLICT:"تعارض وصف الاتصال"})[r.error]||"رفض الجسر الطلب";
+      if(c.attempt)finish(c,message);
+      else{c.proposed=null;c.failed=true;trace(c,message)}
+      return;
+    }
+    if(!r.attempt){
+      c.connecting=false;
+      if(!c.requested)c.failed=false;
+      return;
+    }
+    if(!c.attempt){
+      c.trace=[];c.proposed=null;c.attempt=r.attempt;c.remote=r.remote;c.caller=r.caller;
+      c.initiator=r.caller;c.requested=true;c.connecting=true;c.failed=false;
+      trace(c,"تم اكتشاف الجهة");
+      trace(c,c.caller?"بدء العرض من هذا الجهاز":"استقبال طلب الاتصال في الخلفية");
+      c.deadline=setTimeout(()=>{if(c.attempt===r.attempt)finish(c,"انتهت مهلة التفاوض")},r.remaining);
+    }
+    if(c.attempt!==r.attempt||r.remote!==c.remote||r.caller!==c.caller)return;
+    if(!window.RTCPeerConnection)return finish(c,"المتصفح لا يدعم الاتصال المباشر");
+    if(!c.stored&&(c.caller?r.offered:r.answered)){
+      c.stored=true;trace(c,c.caller?"حفظ الجسر العرض":"حفظ الجسر الرد");
+    }
+    if(c.caller&&r.seen&&!c.received){c.received=true;trace(c,"طبّق الطرف الآخر العرض")}
+    if(!c.pc&&(c.caller||r.sdp)){
+      await setup(c,c.remote,c.caller?null:r.sdp);
+    }else if(c.caller&&c.pc&&r.sdp&&!c.answered){
+      const pc=c.pc;
+      trace(c,"وصل الرد من الجسر");
+      await pc.setRemoteDescription({type:"answer",sdp:r.sdp});
+      if(c.pc===pc){c.answered=true;trace(c,"طُبّق الرد على هذا الجهاز")}
     }
   }
   async function poll(){
@@ -161,7 +241,7 @@ window.AT_CHAT=(()=>{
     const group=channels;
     running=true;wake=false;
     const ack=group.flatMap(c=>[...c.acks].map(id=>({from:c.to,id})));
-    const signals=group.filter(c=>!open(c)).map(c=>({to:c.to,nonce:c.nonce,request:!!c.requested,peer:c.remote,sdp:c.sdp}));
+    const signals=group.filter(c=>!open(c)||c.ending).map(packet);
     let watchdog;
     try{
       const res=await Promise.race([window.AT_MAIL.officeSignal({op:"box",signals,ack}),
@@ -189,19 +269,28 @@ window.AT_CHAT=(()=>{
         if(c.negotiating)return;
         c.negotiating=true;
         // Never make delivery of a queued text or a second invitation wait for ICE.
-        link(c,res.links[c.to]).catch(()=>{if(live(c)){reset(c);c.failed=true}})
+        const sent=signals.find(x=>x.to===c.to);
+        if(!sent||!res.links[c.to]){c.negotiating=false;return}
+        const nonce=c.nonce;
+        link(c,res.links[c.to],sent).catch(e=>{
+          if(live(c)&&nonce===c.nonce&&c.attempt){
+            const name=["OperationError","InvalidStateError","TypeError","RTCError","NotSupportedError"].includes(e?.name)?e.name:"RTC";
+            finish(c,"تعذّرت خطوة التفاوض · "+name);
+          }
+        })
           .finally(()=>{c.negotiating=false;if(live(c))paint()});
       }));
     }catch{
       if(group===channels)for(const c of group)if(!open(c)){
-        c.available=false;c.unknown=true;c.connecting=false;c.failed=!!c.requested;
+        if(c.requested)trace(c,"تأخر رد الجسر أو تعذّر الوصول إليه");
+        if(!c.attempt){c.available=false;c.unknown=true;c.connecting=false;c.failed=!!c.requested}
       }
     }finally{
       clearTimeout(watchdog);
       if(group===channels&&valid()){
         running=false;paint();
         if(wake)schedule();
-        else if(group.some(c=>!open(c)||c.count||c.acks.size)){
+        else if(group.some(c=>!open(c)||c.ending||c.count||c.acks.size)){
           const fast=group.some(c=>!open(c)&&((c.connecting&&!c.failed)||c.fastUntil>Date.now()));
           schedule(fast?4000:20000);
         }
@@ -238,6 +327,7 @@ window.AT_CHAT=(()=>{
     return window.UI.head("المحادثات الإدارية","ولاية "+esc(user.wilaya))+
       `<div class="panel" id="officeChat"><div class="toolbar" aria-live="polite">
         ${channels.map(c=>'<button type="button" class="btn" data-office="'+c.to+'" id="office-'+c.to+'">'+roles[c.to]+'</button>').join("")}</div>
+        <details><summary>تشخيص الاتصال المؤقت</summary><div id="officeSteps" style="white-space:pre-line" role="status"></div></details>
         <div role="log" aria-label="رسائل المحادثة" id="officeLog" style="height:36vh;overflow:auto;padding:12px"></div>
         <form id="officeForm" class="toolbar">
         <input class="form-input" style="flex:1;min-width:150px" aria-label="رسالة نصية" id="officeText" autocomplete="off" maxlength="600" placeholder="اكتب رسالة…">

@@ -1,8 +1,15 @@
 const {JSDOM}=require("jsdom"),fs=require("node:fs"),assert=require("node:assert/strict");
 const signals=new Map(),connections=new Map(),actors=[];
 let polls=0;
+const vm=require("node:vm");
+const srv={CacheService:{getScriptCache:()=>({remove:k=>signals.delete(k),get:k=>signals.get(k)||null,put:(k,v)=>signals.set(k,v)})}};
+const gs=fs.readFileSync("apps-script/Code.gs","utf8");
+vm.runInNewContext(gs.slice(gs.indexOf("function officeBox_"),gs.indexOf("function staticBridgeRequest_")),srv);
+const props=new Map();
+srv.PropertiesService={getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})};
+srv.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};
 class Peer {
-  constructor(){this.iceGatheringState="complete";this.id="pc"+connections.size;connections.set(this.id,this)}
+  constructor(){this.iceGatheringState="complete";this.id="v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=test:"+connections.size;connections.set(this.id,this)}
   createDataChannel(name,opts){
     assert.equal(name,"office");assert.equal(opts.id,0);
     return this.dc={readyState:"connecting",send:data=>queueMicrotask(()=>this.other.dc.onmessage({data}))};
@@ -30,15 +37,7 @@ function client(role){
   w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?15:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
-    const links={};
-    for(const packet of data.signals){
-      const remote=signals.get(packet.to+role);
-      signals.set(role+packet.to,packet.nonce);
-      if(packet.sdp&&remote===packet.peer)signals.set(packet.nonce+remote,packet.sdp);
-      if(packet.request)signals.set("request"+role+packet.to,packet.nonce);
-      links[packet.to]={remote,invited:!!remote&&signals.get("request"+packet.to+role)===remote,sdp:signals.get(remote+packet.nonce)};
-    }
-    return {ok:true,links,inbox:[],pending:{"DJS-DIRECTOR":[],"DJS-BUREAU":[],INSPECTION:[]},receipts:[]};
+    return srv.officeSignal_({role,wilaya:"04",signal:JSON.stringify(data)});
   };
   w.App.go("overview");
   return {w,q,before,send(text){q("Text").value=text;q("Send").click()}};
