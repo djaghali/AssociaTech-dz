@@ -11,7 +11,28 @@ window.AT_CHAT=(()=>{
   const active=()=>valid()&&!!el("officeChat");
   const open=c=>c.dc?.readyState==="open";
   const unread=c=>c.rows.filter(r=>r.unread&&!r.mine).length;
-  const state=c=>open(c)?"🟢 متصل":c.failed?"🔴 تعذّر الاتصال":c.connecting?"🟡 جارٍ الاتصال":"⚪ غير متصل";
+  const SCAN_MS=40000;
+  let scanTimer,scanned=false;
+  const state=c=>open(c)?"🔵 متصل مباشرة":c.failed?"🔴 تعذّر الاتصال المباشر":
+    c.connecting?"🟡 جارٍ الاتصال":c.available?"🟢 متاح":c.unknown?"تعذّر التحقق":
+    c.checked?"⚪ غير متصل":"جارٍ التحقق";
+  function scan(){
+    if(!scanned){
+      scanned=true;
+      const group=channels;
+      scanTimer=setTimeout(()=>{
+        if(group!==channels||!valid())return;
+        for(const c of group)if(!c.checked&&!open(c))c.unknown=true;
+        paint();
+      },SCAN_MS);
+    }
+    schedule();
+  }
+  function request(c){
+    if(open(c))return;
+    c.requested=true;c.failed=false;c.fastUntil=Date.now()+15000;
+    schedule();
+  }
   function badge(){
     let b=el("officeUnread");
     if(!b&&valid()){
@@ -110,8 +131,13 @@ window.AT_CHAT=(()=>{
   }
   async function link(c,r){
     if(!live(c)||open(c)||!r)return;
+    c.checked=true;c.unknown=false;c.available=!!r.remote;
+    // Presence alone must never initiate RTC. A single click in either direction
+    // elects the same offerer, including when both parties click together.
+    if(r.invited)c.requested=true;
+    if(!c.requested){c.connecting=false;c.failed=false;return}
     const caller=user.role<c.to;
-    c.failed=false;c.connecting=!!r.remote;
+    c.failed=false;c.connecting=c.available;
     if(!r.remote){if(c.pc)reset(c);c.since=0;return}
     // A stale SDP makes the bridge return only the new nonce. Advertise presence
     // without the old answer so the next request can fetch the new offer.
@@ -135,9 +161,12 @@ window.AT_CHAT=(()=>{
     const group=channels;
     running=true;wake=false;
     const ack=group.flatMap(c=>[...c.acks].map(id=>({from:c.to,id})));
-    const signals=group.filter(c=>!open(c)).map(c=>({to:c.to,nonce:c.nonce,peer:c.remote,sdp:c.sdp}));
+    const signals=group.filter(c=>!open(c)).map(c=>({to:c.to,nonce:c.nonce,request:!!c.requested,peer:c.remote,sdp:c.sdp}));
+    let watchdog;
     try{
-      const res=await window.AT_MAIL.officeSignal({op:"box",signals,ack});
+      const res=await Promise.race([window.AT_MAIL.officeSignal({op:"box",signals,ack}),
+        new Promise((_,reject)=>{watchdog=setTimeout(()=>reject(Error("timeout")),SCAN_MS)})]);
+      clearTimeout(watchdog);
       if(group!==channels||!valid())return;
       if(!res?.ok||!res.links)throw Error("bridge");
       for(const a of ack)group.find(c=>c.to===a.from).acks.delete(a.id);
@@ -156,21 +185,31 @@ window.AT_CHAT=(()=>{
           }
           if(changed){store(c);draw(c)}
         }
-        try{await link(c,res.links[c.to])}catch{if(live(c)){reset(c);c.failed=true}}
+        if(!open(c)&&!res.links[c.to]){c.unknown=true;c.available=false;return}
+        if(c.negotiating)return;
+        c.negotiating=true;
+        // Never make delivery of a queued text or a second invitation wait for ICE.
+        link(c,res.links[c.to]).catch(()=>{if(live(c)){reset(c);c.failed=true}})
+          .finally(()=>{c.negotiating=false;if(live(c))paint()});
       }));
     }catch{
-      if(group===channels)for(const c of group)if(!open(c))c.failed=true;
+      if(group===channels)for(const c of group)if(!open(c)){
+        c.available=false;c.unknown=true;c.connecting=false;c.failed=!!c.requested;
+      }
     }finally{
+      clearTimeout(watchdog);
       if(group===channels&&valid()){
         running=false;paint();
         if(wake)schedule();
-        else if(group.some(c=>!open(c)||c.count||c.acks.size))
-          schedule(group.some(c=>!open(c)&&((c.connecting&&!c.failed)||c.fastUntil>Date.now()))?4000:40000);
+        else if(group.some(c=>!open(c)||c.count||c.acks.size)){
+          const fast=group.some(c=>!open(c)&&((c.connecting&&!c.failed)||c.fastUntil>Date.now()));
+          schedule(fast?4000:20000);
+        }
       }
     }
   }
   function leave(){
-    clearTimeout(timer);
+    clearTimeout(timer);clearTimeout(scanTimer);scanned=false;
     const old=channels;
     channels=[];user=null;selected=null;running=false;wake=false;
     old.forEach(reset);badge();
@@ -184,16 +223,17 @@ window.AT_CHAT=(()=>{
     user=window.currentUser;
     channels=Object.keys(roles).filter(to=>to!==user.role).map(to=>{
       const key="ATDZ_local_chat:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role,to]);
-      const c={key,to,rows:[],count:0,acks:new Set(),connecting:true};
+      const c={key,to,rows:[],count:0,acks:new Set(),connecting:false};
       try{c.rows=JSON.parse(localStorage.getItem(key)||"[]").filter(r=>r&&validText(r.text)).slice(-80)}
       catch{c.volatile=true}
-      c.nonce=random();c.fastUntil=Date.now()+15000;return c;
+      c.nonce=random();return c;
     });
     selected=channels.find(c=>unread(c))||channels[0];badge();schedule();
   }
   function render(){
     start();if(!valid())return "";
-    if(!open(selected)){selected.fastUntil=Date.now()+15000;schedule()}
+    if(!scanned)selected=channels.find(c=>unread(c))||selected;
+    scan();
     setTimeout(()=>{if(active()){el("officeText").value=selected.draft||"";draw(selected)}},0);
     return window.UI.head("المحادثات الإدارية","ولاية "+esc(user.wilaya))+
       `<div class="panel" id="officeChat"><div class="toolbar" aria-live="polite">
@@ -208,7 +248,7 @@ window.AT_CHAT=(()=>{
   document.addEventListener("click",e=>{
     if(!active())return;
     const c=channels.find(x=>x.to===e.target.dataset?.office);
-    if(c&&!open(c)){c.fastUntil=Date.now()+15000;schedule()}
+    if(c)request(c);
     if(c){selected=c;el("officeText").value=c.draft||"";draw(c)}
   });
   document.addEventListener("input",e=>{
@@ -219,6 +259,7 @@ window.AT_CHAT=(()=>{
     e.preventDefault();if(!active())return;
     const c=selected,field=el("officeText"),text=field.value.trim();
     if(c.busy||!validText(text)||(!open(c)&&c.count>=3))return;
+    request(c);
     const id=c.retry?.text===text?c.retry.id:random();
     const row={mine:true,id,text,at:Date.now()};
     c.busy=true;c.warning="";paint();

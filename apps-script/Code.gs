@@ -743,7 +743,7 @@ function officeHealth_(action) {
   return status;
 }
 
-// Ephemeral rendezvous only. Never accept or persist a chat message.
+// Rendezvous and invitations use the script cache, separate from pending texts.
 // Temporary office mail only. The authenticated grant supplies the sender and wilaya.
 function officeBox_(role,wilaya,q){
   const peers=["DJS-DIRECTOR","DJS-BUREAU","INSPECTION"].filter(x=>x!==role);
@@ -830,6 +830,10 @@ function officeSignal_({role,wilaya,signal}){
     const cache=CacheService.getScriptCache();
     const key="rtc:"+wilaya+":"+[role,to].sort().join(":")+":";
     const remote=cache.get(key+to);
+    // The requesting office is authenticated above. Only its current browser
+    // nonce can invite its peer; no durable presence or invitation records.
+    if(packet.request===true)cache.put(key+"invite:"+role,nonce,90);
+    const invited=!!remote&&cache.get(key+"invite:"+to)===remote;
     if(sdp!==undefined){
       if(!valid(peer)||peer!==remote)return {ok:true,remote};
       if(typeof sdp!=="string"||sdp.length>20000||!sdp.startsWith("v=0")||
@@ -837,7 +841,7 @@ function officeSignal_({role,wilaya,signal}){
       cache.put(key+nonce+":"+peer,sdp,90);
     }
     cache.put(key+role,nonce,90);
-    return {ok:true,remote,sdp:remote?cache.get(key+remote+":"+nonce):null};
+    return {ok:true,remote,invited,sdp:remote?cache.get(key+remote+":"+nonce):null};
   }catch(_){return invalid}
 }
 

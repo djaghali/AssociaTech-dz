@@ -22,23 +22,36 @@ function client(role){
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
-  w.setTimeout=(f,t)=>timer(f,t===4000||t===40000?200:t);
+  w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?200:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
     const result=srv.officeSignal_({role,wilaya:"04",signal:JSON.stringify(data)});
     if(!result.ok) console.log("bridge error",result.error);
     return result;
   };
-  w.App.go("officeChat");
+  w.App.go("overview");
   return {w,q,before,send(text){q("Text").value=text;q("Send").click()}};
 }
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
   const a=client("DJS-DIRECTOR"),b=client("DJS-BUREAU");
-  for(let j=0;j<150&&!a.q("-DJS-BUREAU").textContent.includes("🟢");j++)await delay(200);
-  console.log(a.q("-DJS-BUREAU").textContent,b.q("-DJS-DIRECTOR").textContent);
+  a.w.App.go("officeChat");
+  await delay(550);
   assert.match(a.q("-DJS-BUREAU").textContent,/🟢/);
-  const old=polls;
+  assert.equal(b.q("Chat"),null);
+  assert.ok(![...signals.values()].some(v=>String(v).startsWith("v=0")));
+  a.q("-DJS-BUREAU").click();
+  for(let j=0;j<180&&!a.q("-DJS-BUREAU").textContent.includes("🔵");j++)await delay(200);
+  assert.match(a.q("-DJS-BUREAU").textContent,/🔵/);
+  assert.equal(b.q("Chat"),null);
+  a.send("background");
+  await delay(400);
+  assert.equal(b.q("Unread").textContent,"1");
+  assert.equal(props.size,0);
+  b.w.App.go("officeChat");await delay(50);
+  assert.match(b.q("-DJS-DIRECTOR").textContent,/🔵/);
+  assert.match(b.q("Log").textContent,/background/);
+  console.log("PASS one-sided DJS-DIRECTOR -> bureau in background");
   a.send("private text <img src=x>");b.send("رسالة من المكتب");
   await delay(650);
   for(const x of [a,b]){
@@ -59,7 +72,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   for(let i=1;i<=3;i++){a.send("offline"+i);await delay(25)}
   assert.equal(props.size,3);assert.ok(a.q("Send").disabled);
   a.w.dispatchEvent(new a.w.Event("pagehide"));
-  const inspector=client("INSPECTION");await delay(600);
+  const inspector=client("INSPECTION");inspector.w.App.go("officeChat");await delay(600);
   assert.match(inspector.q("Log").textContent,/offline3/);
   assert.doesNotMatch(JSON.stringify([...props]),/offline/);
   assert.equal(JSON.stringify(inspector.w.state),inspector.before);

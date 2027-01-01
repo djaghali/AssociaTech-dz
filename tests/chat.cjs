@@ -63,6 +63,14 @@ srv.CacheService={getScriptCache:()=>({get:k=>cache.get(k)||null,put:(k,v,ttl)=>
   assert.equal((await box(other)).inbox.length,0);
   assert.equal((await box(i)).inbox.length,1);
   assert.equal((await box(b)).inbox.length,3);
+  const signal=(user,to,nonce,request=false)=>box(user,{signals:[{to,nonce,request}]});
+  assert.equal((await signal(b,d.role,m)).links[d.role].invited,false);
+  await signal(d,b.role,n,true);
+  assert.equal((await signal(b,d.role,m)).links[d.role].invited,true);
+  assert.equal((await signal(i,d.role,m)).links[d.role].invited,false);
+  assert.equal((await signal(other,d.role,m)).links[d.role].invited,false);
+  await signal(d,b.role,"f".repeat(32));
+  assert.equal((await signal(b,d.role,m)).links[d.role].invited,false);
   const ack=[{from:d.role,id:n}];
   await box(i,{ack});
   assert.equal((await box(b)).inbox.length,3);

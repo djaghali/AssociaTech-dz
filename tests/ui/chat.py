@@ -57,13 +57,14 @@ def run(p):
         return
     signals={}
     def signal(role, packet):
-        assert set(packet)<=set(("to","nonce","peer","sdp"))
+        assert set(packet)<=set(("to","nonce","peer","sdp","request"))
         assert "private text" not in json.dumps(packet)
         remote=signals.get(packet["to"])
         signals[role]=packet["nonce"]
         if packet.get("sdp") and packet.get("peer")==remote:
             signals[(packet["nonce"],remote)]=packet["sdp"]
-        return dict(ok=True,remote=remote,sdp=signals.get((remote,packet["nonce"])))
+        if packet.get("request"): signals["invite"+role]=packet["nonce"]
+        return dict(ok=True,invited=bool(remote and signals.get("invite"+packet["to"])==remote),remote=remote,sdp=signals.get((remote,packet["nonce"])))
     def client(role):
         page=browser.new_page()
         page.on("pageerror",lambda e:print(e,flush=True))
@@ -74,7 +75,7 @@ def run(p):
                         pending={"DJS-DIRECTOR":[],"DJS-BUREAU":[], "INSPECTION":[]},inbox=[],receipts=[])
         page.expose_function("signal",batch)
         page.evaluate("""role=>{
-          const timer=setTimeout; window.setTimeout=(f,t)=>timer(f,t===40000?300:t);window.currentUser={role,username:role,wilaya:"04"};
+          const timer=setTimeout; window.setTimeout=(f,t)=>timer(f,t===20000?300:t);window.currentUser={role,username:role,wilaya:"04"};
           window.AT_UTILS={esc:s=>s};window.UI={head:()=>""};
           window.AT_MAIL={officeSignal:signal};
           const PC=window.RTCPeerConnection;
@@ -89,8 +90,9 @@ def run(p):
         assert not page.locator("#officeConnect").count()
         assert not page.locator("input[type=file]").count()
 
+    a.click("#office-DJS-BUREAU")
     for page in (a,b):
-        page.get_by_text("🟢").first.wait_for(timeout=24000)
+        page.get_by_text("🔵").first.wait_for(timeout=24000)
     for sender,receiver,msg in ((a,b,"private text <img src=x>"),(b,a,"رسالة من المكتب")):
         sender.fill("#officeText",msg)
         sender.click("#officeSend")
@@ -99,7 +101,7 @@ def run(p):
         assert not receiver.locator("#officeLog img").count()
     a.click("#office-INSPECTION")
     assert "private text" not in a.inner_text("#officeLog")
-    assert "🟢" in b.inner_text("#office-DJS-DIRECTOR")
+    assert "🔵" in b.inner_text("#office-DJS-DIRECTOR")
     a.click("#office-DJS-BUREAU")
     assert "private text" in a.inner_text("#officeLog")
     assert "private text" not in json.dumps(signals)

@@ -27,7 +27,7 @@ function client(role){
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
-  w.setTimeout=(f,t)=>timer(f,t===4000||t===40000?15:t);
+  w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?15:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
     const links={};
@@ -35,7 +35,8 @@ function client(role){
       const remote=signals.get(packet.to+role);
       signals.set(role+packet.to,packet.nonce);
       if(packet.sdp&&remote===packet.peer)signals.set(packet.nonce+remote,packet.sdp);
-      links[packet.to]={remote,sdp:signals.get(remote+packet.nonce)};
+      if(packet.request)signals.set("request"+role+packet.to,packet.nonce);
+      links[packet.to]={remote,invited:!!remote&&signals.get("request"+packet.to+role)===remote,sdp:signals.get(remote+packet.nonce)};
     }
     return {ok:true,links,inbox:[],pending:{"DJS-DIRECTOR":[],"DJS-BUREAU":[],INSPECTION:[]},receipts:[]};
   };
@@ -44,14 +45,19 @@ function client(role){
 }
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
-  const a=client("DJS-DIRECTOR"),b=client("DJS-BUREAU");
+  const a=client("DJS-DIRECTOR"),b=client("DJS-BUREAU"),i=client("INSPECTION");
 
   await delay(180);
   for(const x of [a,b])x.w.App.go("officeChat");
   await delay(20);
+  assert.equal(connections.size,0);
   assert.match(a.q("-DJS-BUREAU").textContent,/🟢/);
+  b.q("-DJS-DIRECTOR").click();
+  await delay(160);
+  assert.equal(connections.size,2);
+  assert.match(a.q("-DJS-BUREAU").textContent,/🔵/);
   assert.equal(a.q("Chat").querySelector("input[type=file]"),null);
-  const old=polls;
+  assert.equal(i.q("Chat"),null);
   a.send("private text <img src=x>");b.send("رسالة من المكتب");
   await delay(40);
   for(const x of [a,b]){
@@ -65,9 +71,15 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 
   a.q("Text").value="draft";a.w.App.render(true);
   assert.equal(a.q("Text").value,"draft");
+  assert.match(a.q("-INSPECTION").textContent,/🟢/);
   a.q("-INSPECTION").click();
+  await delay(200);
+  assert.equal(connections.size,4);
+  assert.match(a.q("-INSPECTION").textContent,/🔵/);
+  assert.match(b.q("-INSPECTION").textContent,/🟢/);
+  assert.equal(i.q("Chat"),null);
   assert.doesNotMatch(a.q("Log").textContent,/private text/);
-  assert.match(b.q("-DJS-DIRECTOR").textContent,/🟢/);
+  assert.match(b.q("-DJS-DIRECTOR").textContent,/🔵/);
   a.w.App.go("notifications");
   b.send("unread");await delay(25);
   assert.equal(a.q("Unread").textContent,"1");
@@ -77,7 +89,14 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(a.q("Unread").textContent,"");
   assert.match(a.q("Log").textContent,/private text/);
   assert.doesNotMatch(JSON.stringify([...signals]),/private text/);
+  i.w.App.go("officeChat");await delay(20);
+  i.q("-DJS-BUREAU").click();b.q("-INSPECTION").click();
+  await delay(220);
+  assert.equal(connections.size,6);
+  assert.match(i.q("-DJS-BUREAU").textContent,/🔵/);
+  assert.match(b.q("-INSPECTION").textContent,/🔵/);
+  assert.equal(JSON.stringify(i.w.state),i.before);
   a.w.currentUser=a.w.state.accounts.find(x=>x.role==="ADMIN-ALL");a.w.App.go("officeChat");
   assert.equal(a.q("Chat"),null);
-  console.log("Two simulated clients passed");
+  console.log("Three clients: selective, retained and simultaneous calls passed");
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>actors.forEach(w=>w.close()));
