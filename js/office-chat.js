@@ -1,6 +1,10 @@
 // Two independent direct channels per signed-in office. Only offline texts use the box.
 window.AT_CHAT=(()=>{
   const roles={"DJS-DIRECTOR":"المدير","DJS-BUREAU":"مكتب الجمعيات",INSPECTION:"المفتشية"};
+  function channelId(wilaya,from,to){
+    const codes={"DJS-DIRECTOR":"DIR","DJS-BUREAU":"BUR",INSPECTION:"INS"};
+    return [wilaya,...Object.keys(codes).filter(r=>r===from||r===to).map(r=>codes[r])].join("-");
+  }
   const allowed=(u=window.currentUser)=>!!u&&Object.hasOwn(roles,u.role)&&!!u.username&&/^(0[1-9]|[1-6][0-9])$/.test(u.wilaya);
   const el=id=>document.getElementById(id),esc=window.AT_UTILS.esc;
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
@@ -184,7 +188,7 @@ window.AT_CHAT=(()=>{
   function diagnostics(c){
     const target=el("officeSteps");if(!target)return;
     const id=c.attempt||c.last;
-    target.textContent=(id?"المحاولة "+id.slice(0,8)+"\n":"")+
+    target.textContent="القناة "+c.channel+"\n"+(id?"جيل التفاوض "+id.slice(0,8)+"\n":"")+
       (c.trace?.join("\n")||"بانتظار اختيار جهة أو طلب وارد");
   }
   function finish(c,reason){
@@ -197,7 +201,7 @@ window.AT_CHAT=(()=>{
     c.fastUntil=Date.now()+15000;paint();schedule();
   }
   function packet(c){
-    const base={version:2,to:c.to,nonce:c.nonce};
+    const base={version:2,channel:c.channel,to:c.to,nonce:c.nonce};
     if(c.ending)return {...base,...c.ending};
     if(!c.attempt){
       if(c.requested)base.begin=c.proposed??=random();
@@ -213,6 +217,7 @@ window.AT_CHAT=(()=>{
   }
   async function link(c,r,sent){
     if(!live(c)||!sent)return;
+    if(r.channel!==undefined&&r.channel!==c.channel)return;
     if(sent.end){
       if(c.ending?.attempt===sent.attempt&&(r.ended===sent.attempt||
         ["PEER_GONE","PEER_CHANGED","EXPIRED"].includes(r.error))){
@@ -352,7 +357,7 @@ window.AT_CHAT=(()=>{
     user=window.currentUser;
     channels=Object.keys(roles).filter(to=>to!==user.role).map(to=>{
       const key="ATDZ_local_chat:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role,to]);
-      const c={key,to,rows:[],count:0,acks:new Set(),connecting:false};
+      const c={key,to,channel:channelId(user.wilaya,user.role,to),rows:[],count:0,acks:new Set(),connecting:false};
       try{c.rows=JSON.parse(localStorage.getItem(key)||"[]").filter(r=>r&&validText(r.text)).slice(-80)}
       catch{c.volatile=true}
       c.nonce=random();return c;

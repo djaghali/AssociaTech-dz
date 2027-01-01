@@ -817,23 +817,29 @@ function officeSweep_(snapshot){
 }
 
 // v2: one reservation per pair of signed-in browsers. No signaling in RTDB.
-function officeAttempt_(cache,key,role,p){
+function officeAttempt_(cache,wilaya,role,p){
   const id=x=>typeof x==="string"&&/^[0-9a-f]{32}$/.test(x);
   const {to,nonce,begin,attempt,peer,kind,sdp,end}=p;
-  const prefix="v2:"+key;
+  // Canonical bilateral route. Derive it from verified roles, never from user input.
+  const codes={"DJS-DIRECTOR":"DIR","DJS-BUREAU":"BUR",INSPECTION:"INS"};
+  const channel=[wilaya,...Object.keys(codes).filter(r=>r===role||r===to).map(r=>codes[r])].join("-");
+  if(p.channel!==undefined&&p.channel!==channel)return {ok:true,version:2,error:"BAD_CHANNEL"};
+  const prefix="v2:"+channel+":";
   cache.put(prefix+role,nonce,90);
   const remote=cache.get(prefix+to)||null;
-  const result={ok:true,version:2,remote};
+  const result={ok:true,version:2,channel,remote};
   const reject=error=>({...result,error});
   if(!remote)return attempt?reject("PEER_GONE"):result;
   if(peer&&peer!==remote)return reject("PEER_CHANGED");
   if((begin&&!id(begin))||(attempt&&!id(attempt))||(begin&&attempt)||
      ((end||kind||sdp!==undefined||p.ice!==undefined||p.applied)&&(!attempt||peer!==remote)))return reject("BAD_ATTEMPT");
-  const pair=prefix+(role<to?nonce+remote:remote+nonce);
+  const pair=prefix+"active";
+  // Nonces fence old browser sessions without changing the channel address.
+  const sessions=role<to?nonce+remote:remote+nonce;
   const now=Date.now();
   const read=()=>{
     const a=JSON.parse(cache.get(pair)||"null");
-    return a&&a.until>now?a:null;
+    return a&&a.sessions===sessions&&a.until>now?a:null;
   };
   let a=read();
   // Only the first request reserves the offerer. A simultaneous click joins it.
@@ -841,6 +847,7 @@ function officeAttempt_(cache,key,role,p){
     const lock=LockService.getScriptLock();
     if(!lock.tryLock(200))return reject("RETRY");
     try{
+      if(cache.get(prefix+role)!==nonce||cache.get(prefix+to)!==remote)return reject("PEER_CHANGED");
       a=read();
       if(end){
         if(a&&a.id===attempt){
@@ -859,7 +866,7 @@ function officeAttempt_(cache,key,role,p){
       }
       if(!a){
         if(cache.get(pair+":"+begin+":done"))return reject("EXPIRED");
-        a={id:begin,from:role,until:now+90000};
+        a={id:begin,sessions,from:role,until:now+90000};
         cache.put(pair,JSON.stringify(a),95);
       }
     }finally{lock.releaseLock()}
@@ -909,7 +916,7 @@ function officeSignal_({role,wilaya,signal}){
     if(!roles.includes(to)||to===role||!valid(nonce))return invalid;
     const cache=CacheService.getScriptCache();
     const key="rtc:"+wilaya+":"+[role,to].sort().join(":")+":";
-    if(packet.version===2)return officeAttempt_(cache,key,role,packet);
+    if(packet.version===2)return officeAttempt_(cache,wilaya,role,packet);
     const remote=cache.get(key+to);
     // The requesting office is authenticated above. Only its current browser
     // nonce can invite its peer; no durable presence or invitation records.
