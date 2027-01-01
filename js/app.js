@@ -285,6 +285,7 @@ window.App = (() => {
     charts = [];
     if (typeof Chart === "undefined") return;
 
+    if (page !== "overview" && page !== "reports") return;
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
     const textColor = isDark ? "#d8ebe1" : "#0f291e";
 
@@ -292,9 +293,11 @@ window.App = (() => {
       const { useNational, A, D } = window.AT_PAGES.getOverviewDatasets();
       const st = ["نشطة", "متوقفة", "معاقبة"];
       const col = ["#0e9f5a", "#d97706", "#ce3543"];
+      const totals = new Map();
+      for (const a of A) totals.set(a.status, (totals.get(a.status) || 0) + 1);
       charts.push(new Chart(U.$("c1"), {
         type: "doughnut",
-        data: { labels: st, datasets: [{ data: st.map(s => A.filter(a => a.status === s).length), backgroundColor: col }] },
+        data: { labels: st, datasets: [{ data: st.map(s => totals.get(s) || 0), backgroundColor: col }] },
         options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: textColor, font: { family: "Cairo" } } } } }
       }));
 
@@ -318,6 +321,14 @@ window.App = (() => {
 
     if (page === "reports" && U.$("c3")) {
       const ds = window.state.directorates.filter(d => isNat() || d.wilaya === window.currentUser.wilaya);
+      // Recompute from the current snapshot, once per collection.
+      const byWilaya = rows => {
+        const counts = new Map();
+        for (const row of rows) counts.set(row.wilaya, (counts.get(row.wilaya) || 0) + 1);
+        return counts;
+      };
+      const clubs = byWilaya(window.state.associations);
+      const archived = byWilaya(window.state.archive);
       charts.push(new Chart(U.$("c3"), {
         type: "bar",
         data: {
@@ -325,8 +336,8 @@ window.App = (() => {
           datasets: [{
             label: "%",
             data: ds.map(d => {
-              const a = window.state.associations.filter(x => x.wilaya === d.wilaya).length;
-              const h = window.state.archive.filter(r => r.wilaya === d.wilaya).length;
+              const a = clubs.get(d.wilaya) || 0;
+              const h = archived.get(d.wilaya) || 0;
               return a ? Math.round((h / a) * 100) : 0;
             }),
             backgroundColor: "#065f37",
@@ -347,23 +358,39 @@ window.App = (() => {
 
   let lastSidebar="";
   function renderSidebar() {
-    const allowedItems = NAV.flatMap(s => s.items).filter(i => i.show());
+    const sections = NAV.map(s => ({sec:s.sec, items:s.items.filter(i => i.show())}));
+    const allowedItems = sections.flatMap(s => s.items);
     if (!allowedItems.find(i => i.id === page)) page = "overview";
 
     const sb = U.$("sidebar");
     if (!sb) return;
-    const sidebarHtml = NAV.map(s => {
-      const its = s.items.filter(i => i.show());
+    const sidebarHtml = sections.map(s => {
+      const its = s.items;
       if (!its.length) return "";
       return `<div class="nav-title">${U.esc(s.sec)}</div>` + its.map(i => {
         const b = i.badge ? i.badge() : 0;
-        const active = i.id === page;
-        return `<button type="button" class="nav-item ${active ? "active" : ""}" aria-current="${active ? "page" : "false"}" onclick="App.go('${U.esc(i.id)}')">
+
+        return `<button type="button" class="nav-item" aria-current="false" onclick="App.go('${U.esc(i.id)}')">
           <i class="fas fa-${U.esc(i.icon)}"></i><span>${U.esc(i.label)}</span>${b ? `<span class="nav-badge">${b}</span>` : ""}
         </button>`;
       }).join("");
     }).join("");
-    if(sb.dataset.active!==page || sidebarHtml!==lastSidebar){sb.innerHTML=sidebarHtml;lastSidebar=sidebarHtml;sb.dataset.active=page;}
+    // Re-evaluate permissions and badges every time. Reuse only unchanged markup.
+    const rebuild = sidebarHtml !== lastSidebar || !sb.firstElementChild;
+    if (rebuild) {
+      sb.innerHTML = sidebarHtml;
+      lastSidebar = sidebarHtml;
+    }
+    if (rebuild || sb.dataset.active !== page) {
+      const previous = sb.querySelector(".nav-item.active");
+      previous?.classList.remove("active");
+      previous?.setAttribute("aria-current", "false");
+      const index = allowedItems.findIndex(i => i.id === page);
+      const next = sb.querySelectorAll(".nav-item")[index];
+      next?.classList.add("active");
+      next?.setAttribute("aria-current", "page");
+      sb.dataset.active = page;
+    }
   }
 
   function render(remote=false) {

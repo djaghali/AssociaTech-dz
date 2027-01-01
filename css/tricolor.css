@@ -12,10 +12,15 @@
   --accent: var(--ink);
   --shade: transparent;
   min-height: 100vh;
+  isolation:isolate;
+}
+/* Keep the artwork viewport-sized even on long tables. */
+#dashboard::before {
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
   background: linear-gradient(var(--shade),var(--shade)),
     linear-gradient(45deg,var(--wash),var(--tint)),
     url(../assets/tricolor-wave.webp) left bottom/100% 100% no-repeat;
-  background-attachment: fixed;
+
 }
 /* data-active already reflects the permission-filtered selection. */
 #dashboard:has(#sidebar:is([data-active="candidacies"],[data-active="audit"],[data-active="archive"],
@@ -46,6 +51,8 @@
   content:""; position:absolute; inset:0; pointer-events:none; z-index:-1;
   background:url(../assets/tricolor-zellige.svg) center/100% 100% no-repeat;
   opacity:.15;
+  /* Separate the static filtered ornament from toolbar updates. */
+  will-change:transform;
   filter:drop-shadow(0 1px .4px #23000c) drop-shadow(0 -.5px .2px #ffe698);
 }
 #dashboard .top-actions {flex:1; min-width:0; gap:8px}
