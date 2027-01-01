@@ -16,6 +16,55 @@ window.AT_CHAT=(()=>{
   const state=c=>open(c)?"🔵 متصل مباشرة":c.failed?"🔴 تعذّر الاتصال المباشر":
     c.connecting?"🟡 جارٍ الاتصال":c.available?"🟢 متاح":c.unknown?"تعذّر التحقق":
     c.checked?"⚪ غير متصل":"جارٍ التحقق";
+  // Device-local preference. No media request, server call or message content.
+  let audio,sound=true,lastPing=-Infinity;
+  const soundKey="ATDZ_office_sound";
+  try{sound=localStorage.getItem(soundKey)!=="off"}catch{}
+  function unlock(){
+    if(!sound||!valid())return;
+    try{
+      const Context=window.AudioContext||window.webkitAudioContext;
+      if(!Context)return;
+      if(!audio||audio.state==="closed")audio=new Context();
+      if(audio.state==="suspended")audio.resume().catch(()=>{});
+    }catch{}
+  }
+  document.addEventListener("click",unlock);
+  document.addEventListener("keydown",unlock);
+  function tone(hz,seconds){
+    if(!sound||audio?.state!=="running"||!valid())return;
+    try{
+      const osc=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime;
+      osc.frequency.value=hz;
+      gain.gain.setValueAtTime(0,t);
+      gain.gain.linearRampToValueAtTime(.065,t+.015);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+seconds);
+      osc.connect(gain);gain.connect(audio.destination);
+      osc.start(t);osc.stop(t+seconds);
+    }catch{}
+  }
+  function stopRing(c){
+    clearTimeout(c.ringTimer);c.banner?.remove();c.banner=null;
+  }
+  function incoming(c){
+    if(c.alerted)return;
+    c.alerted=true;
+    const banner=c.banner=document.createElement("div");
+    banner.dir="rtl";banner.setAttribute("role","status");
+    banner.style.cssText="position:fixed;bottom:1rem;inset-inline-start:1rem;z-index:9999;max-width:90vw;padding:12px 18px;border-radius:14px;background:#105940;color:white;box-shadow:0 5px 22px #0003";
+    banner.textContent="طلب اتصال من "+roles[c.to]+" · جارٍ الربط تلقائيًا ";
+    const mute=document.createElement("button");
+    mute.type="button";mute.className="btn";mute.textContent=sound?"كتم الرنين":"إخفاء";
+    mute.onclick=()=>stopRing(c);
+    banner.append(mute);document.body.append(banner);
+    const until=Date.now()+30000;
+    function pulse(){
+      if(!live(c)||open(c)||!c.connecting||Date.now()>=until)return stopRing(c);
+      tone(660,.42);c.ringTimer=setTimeout(pulse,2000);
+    }
+    pulse();
+  }
+  function soundLabel(){return sound?"🔔 الصوت مفعّل":"🔕 الصوت مكتوم"}
   function scan(){
     if(!scanned){
       scanned=true;
@@ -30,6 +79,7 @@ window.AT_CHAT=(()=>{
   }
   function request(c){
     if(open(c))return;
+    if(!c.requested)c.started=performance.now();
     c.requested=true;c.failed=false;c.fastUntil=Date.now()+15000;
     schedule();
   }
@@ -85,11 +135,16 @@ window.AT_CHAT=(()=>{
   }
   function receive(c,m){
     if(!live(c)||!validText(m.text)||!/^[a-f0-9]{32}$/.test(m.id))return false;
-    if(!c.rows.some(r=>r.id===m.id&&!r.mine))
+    const fresh=!c.rows.some(r=>r.id===m.id&&!r.mine);
+    if(fresh)
       c.rows.push({id:m.id,text:m.text,at:m.at||Date.now(),mine:false,unread:true});
-    const saved=store(c);draw(c);return saved;
+    const notify=fresh&&(document.hidden||!active()||c!==selected);
+    const saved=store(c);draw(c);
+    if(notify&&performance.now()-lastPing>=1000){lastPing=performance.now();tone(990,.22)}
+    return saved;
   }
   function reset(c){
+    stopRing(c);
     clearTimeout(c.deadline);
     const old=c.pc;
     Object.assign(c,{pc:null,dc:null,attempt:undefined,remote:null,sdp:undefined,answered:false,stored:false,seen:false,received:false,connecting:false});
@@ -113,7 +168,10 @@ window.AT_CHAT=(()=>{
       if(!current())return;
       clearTimeout(c.deadline);c.failed=false;c.connecting=false;
       c.ending={attempt:c.attempt,peer:c.remote,end:true};
-      trace(c,"فُتحت القناة المباشرة");paint();schedule();
+      stopRing(c);c.alerted=false;tone(880,.3);
+      trace(c,"فُتحت القناة المباشرة");
+      if(c.started!=null)trace(c,"من اختيار الجهة حتى الاتصال · "+((performance.now()-c.started)/1000).toFixed(1)+" ث");
+      c.started=null;paint();schedule();
     };
     pc.oniceconnectionstatechange=()=>{
       if(current())trace(c,"ICE · "+pc.iceConnectionState);
@@ -171,6 +229,10 @@ window.AT_CHAT=(()=>{
     c.ending={attempt:c.attempt,peer:c.remote,end:true};
     c.last=c.attempt;
     reset(c);c.failed=true;
+    if(!c.initiator){
+      clearTimeout(c.rearm);
+      c.rearm=setTimeout(()=>{if(!c.connecting)c.alerted=false},95000);
+    }
     c.requested=!!c.initiator;
     c.fastUntil=Date.now()+15000;paint();schedule();
   }
@@ -219,6 +281,7 @@ window.AT_CHAT=(()=>{
       c.initiator=r.caller;c.requested=true;c.connecting=true;c.failed=false;
       trace(c,"تم اكتشاف الجهة");
       trace(c,c.caller?"بدء العرض من هذا الجهاز":"استقبال طلب الاتصال في الخلفية");
+      if(!c.caller){clearTimeout(c.rearm);incoming(c)}
       c.deadline=setTimeout(()=>{if(c.attempt===r.attempt)finish(c,"انتهت مهلة التفاوض")},r.remaining);
     }
     if(c.attempt!==r.attempt||r.remote!==c.remote||r.caller!==c.caller)return;
@@ -239,10 +302,11 @@ window.AT_CHAT=(()=>{
   async function poll(){
     if(!valid()||running)return;
     const group=channels;
+    const sentAt=performance.now();
     running=true;wake=false;
     const ack=group.flatMap(c=>[...c.acks].map(id=>({from:c.to,id})));
     const signals=group.filter(c=>!open(c)||c.ending).map(packet);
-    let watchdog;
+    let watchdog,failed=false;
     try{
       const res=await Promise.race([window.AT_MAIL.officeSignal({op:"box",signals,ack}),
         new Promise((_,reject)=>{watchdog=setTimeout(()=>reject(Error("timeout")),SCAN_MS)})]);
@@ -281,6 +345,7 @@ window.AT_CHAT=(()=>{
           .finally(()=>{c.negotiating=false;if(live(c))paint()});
       }));
     }catch{
+      failed=true;
       if(group===channels)for(const c of group)if(!open(c)){
         if(c.requested)trace(c,"تأخر رد الجسر أو تعذّر الوصول إليه");
         if(!c.attempt){c.available=false;c.unknown=true;c.connecting=false;c.failed=!!c.requested}
@@ -289,10 +354,13 @@ window.AT_CHAT=(()=>{
       clearTimeout(watchdog);
       if(group===channels&&valid()){
         running=false;paint();
-        if(wake)schedule();
+        if(failed)schedule(5000);
+        else if(wake)schedule();
         else if(group.some(c=>!open(c)||c.ending||c.count||c.acks.size)){
           const fast=group.some(c=>!open(c)&&((c.connecting&&!c.failed)||c.fastUntil>Date.now()));
-          schedule(fast?4000:20000);
+          // Count bridge latency towards the interval. Keep one poll in flight.
+          const period=fast?1000:active()?3000:5000;
+          schedule(Math.max(250,period-Math.floor(performance.now()-sentAt)));
         }
       }
     }
@@ -301,7 +369,10 @@ window.AT_CHAT=(()=>{
     clearTimeout(timer);clearTimeout(scanTimer);scanned=false;
     const old=channels;
     channels=[];user=null;selected=null;running=false;wake=false;
-    old.forEach(reset);badge();
+    old.forEach(c=>{clearTimeout(c.rearm);reset(c)});badge();
+    lastPing=-Infinity;
+    try{audio?.close().catch(()=>{})}catch{}
+    audio=null;
     el("officeLog")?.replaceChildren();
     if(el("officeText"))el("officeText").value="";
   }
@@ -310,6 +381,7 @@ window.AT_CHAT=(()=>{
     if(user)leave();
     if(!allowed())return;
     user=window.currentUser;
+    if(navigator.userActivation?.isActive)unlock();
     channels=Object.keys(roles).filter(to=>to!==user.role).map(to=>{
       const key="ATDZ_local_chat:"+JSON.stringify([user.wilaya,user.username,user.entityId,user.role,to]);
       const c={key,to,rows:[],count:0,acks:new Set(),connecting:false};
@@ -327,6 +399,7 @@ window.AT_CHAT=(()=>{
     return window.UI.head("المحادثات الإدارية","ولاية "+esc(user.wilaya))+
       `<div class="panel" id="officeChat"><div class="toolbar" aria-live="polite">
         ${channels.map(c=>'<button type="button" class="btn" data-office="'+c.to+'" id="office-'+c.to+'">'+roles[c.to]+'</button>').join("")}</div>
+        <button class="btn" type="button" id="officeSound" aria-pressed="${sound}">${soundLabel()}</button>
         <details><summary>تشخيص الاتصال المؤقت</summary><div id="officeSteps" style="white-space:pre-line" role="status"></div></details>
         <div role="log" aria-label="رسائل المحادثة" id="officeLog" style="height:36vh;overflow:auto;padding:12px"></div>
         <form id="officeForm" class="toolbar">
@@ -337,6 +410,13 @@ window.AT_CHAT=(()=>{
   }
   document.addEventListener("click",e=>{
     if(!active())return;
+    if(e.target.id==="officeSound"){
+      sound=!sound;
+      try{localStorage.setItem(soundKey,sound?"on":"off")}catch{}
+      e.target.textContent=soundLabel();e.target.setAttribute("aria-pressed",String(sound));
+      if(sound){unlock();tone(880,.2)}
+      return;
+    }
     const c=channels.find(x=>x.to===e.target.dataset?.office);
     if(c)request(c);
     if(c){selected=c;el("officeText").value=c.draft||"";draw(c)}

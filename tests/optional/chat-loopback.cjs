@@ -22,7 +22,7 @@ function client(role){
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
-  w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?200:t);
+  w.setTimeout=(f,t)=>timer(f,f.name==="poll"&&t>=250&&t<=5000?200:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
     const result=srv.officeSignal_({role,wilaya:"04",signal:JSON.stringify(data)});

@@ -25,6 +25,13 @@ class Peer {
 }
 function client(role){
   const w=new JSDOM(fs.readFileSync("index.html","utf8"),{url:"https://local.invalid/",runScripts:"outside-only"}).window;
+  const sounds=[];
+  w.AudioContext=class {
+    state="running";currentTime=0;
+    createOscillator(){return {frequency:{},connect(){},start(){sounds.push(this.frequency.value)},stop(){}}}
+    createGain(){return {connect(){},gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}}}}
+    async close(){this.state="closed"}
+  };
   actors.push(w);Object.defineProperty(w.document,"hidden",{value:false});
   const d=w.document,q=id=>d.getElementById("office"+id);
   Object.assign(w,{requestAnimationFrame(){},scrollTo(){},fetch:()=>{throw Error("unexpected request")},TextEncoder,TextDecoder,structuredClone,RTCPeerConnection:Peer});
@@ -34,13 +41,13 @@ function client(role){
   w.currentUser=w.state.accounts.find(x=>x.role===role&&x.wilaya==="04");
   const before=JSON.stringify(w.state);
   const timer=w.setTimeout.bind(w);
-  w.setTimeout=(f,t)=>timer(f,t===4000||t===20000?15:t);
+  w.setTimeout=(f,t)=>timer(f,f.name==="poll"&&t>=250&&t<=5000?15:t);
   w.AT_MAIL.officeSignal=async data=>{
     polls++;
     return srv.officeSignal_({role,wilaya:"04",signal:JSON.stringify(data)});
   };
   w.App.go("overview");
-  return {w,q,before,send(text){q("Text").value=text;q("Send").click()}};
+  return {w,q,before,sounds,send(text){q("Text").value=text;q("Send").click()}};
 }
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
@@ -51,9 +58,14 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   await delay(20);
   assert.equal(connections.size,0);
   assert.match(a.q("-DJS-BUREAU").textContent,/🟢/);
+  a.w.document.body.click();
   b.q("-DJS-DIRECTOR").click();
   await delay(160);
   assert.equal(connections.size,2);
+  assert.deepEqual(a.sounds,[660,880]);
+  assert.deepEqual(b.sounds,[880]);
+  assert.match(b.q("Steps").textContent,/من اختيار الجهة حتى الاتصال/);
+  assert.doesNotMatch(a.w.document.body.textContent,/طلب اتصال من/);
   assert.match(a.q("-DJS-BUREAU").textContent,/🔵/);
   assert.equal(a.q("Chat").querySelector("input[type=file]"),null);
   assert.equal(i.q("Chat"),null);
@@ -82,12 +94,21 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
   a.w.App.go("notifications");
   b.send("unread");await delay(25);
   assert.equal(a.q("Unread").textContent,"1");
+  assert.equal(a.sounds.filter(n=>n===990).length,1);
   a.w.App.go("officeChat");await delay(25);
   a.q("-DJS-BUREAU").click();
   assert.match(a.q("Log").textContent,/unread/);
   assert.equal(a.q("Unread").textContent,"");
   assert.match(a.q("Log").textContent,/private text/);
   assert.doesNotMatch(JSON.stringify([...signals]),/private text/);
+  a.q("Sound").click();
+  assert.equal(a.w.localStorage.getItem("ATDZ_office_sound"),"off");
+  a.w.App.go("notifications");
+  b.send("muted");await delay(25);
+  assert.equal(a.q("Unread").textContent,"1");
+  assert.equal(a.sounds.filter(n=>n===990).length,1);
+  a.w.App.go("officeChat");await delay(25);
+  assert.equal(a.q("Sound").getAttribute("aria-pressed"),"false");
   i.w.App.go("officeChat");await delay(20);
   i.q("-DJS-BUREAU").click();b.q("-INSPECTION").click();
   await delay(220);
