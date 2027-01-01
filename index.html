@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/cairo@4.5.9/index.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <link rel="stylesheet" href="css/styles.css?v=chat-49-controls1">
+  <link rel="stylesheet" href="css/tricolor.css?v=1" media="screen">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
   <script src="js/qrcode-1.4.4.min.js"></script>
 </head>
@@ -60,8 +61,6 @@
     <header class="topbar">
       <div class="brand">
         <button type="button" class="menu-btn" id="menuToggleBtn" onclick="App.toggleSidebar()" aria-label="القائمة" aria-expanded="false" aria-controls="sidebar"><i class="fas fa-bars"></i></button>
-        <img src="assets/logo.jpg" alt="">
-        <div><b id="headerAppName">AssociaTech-DZ</b><span id="headerSubtitle">البوابة التجريبية الموحدة للتسيير والرقابة</span></div>
       </div>
       <div class="top-actions">
         <div class="search-box">
@@ -70,10 +69,6 @@
         </div>
         <button type="button" class="cloud cloud-btn" id="cloudStatus" onclick="AT_SYNC.openSyncQueueModal()" title="حالة المزامنة وطابور العمليات">🟠 محلي</button>
         <button type="button" class="btn btn-sm top-btn" id="themeToggleBtn" onclick="UI.toggleTheme()" aria-pressed="false" title="تبديل الوضع الليلي"><i class="fas fa-moon"></i></button>
-        <div class="user-badge">
-          <div class="avatar" id="userAvatar">AD</div>
-          <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
-        </div>
         <button type="button" class="btn btn-sm top-btn" onclick="App.syncNow()" title="مزامنة فورية مع السحابة"><i class="fas fa-rotate"></i> مزامنة</button>
         <button type="button" class="btn btn-sm top-btn" id="bridgeLink" onclick="AT_MAIL.chooseBridge()">تسجيل الدخول بحساب Google</button>
         <button type="button" class="btn btn-sm top-btn" onclick="App.logout()"><i class="fas fa-right-from-bracket"></i> خروج</button>
@@ -81,7 +76,17 @@
     </header>
 
     <div class="layout">
-      <aside class="sidebar" id="sidebar" aria-label="التنقل الرئيسي"></aside>
+      <div class="at-rail">
+        <div class="at-identity" hidden>
+        <img src="assets/tricolor-logo.png" alt="" loading="lazy">
+        <div><b id="headerAppName">AssociaTech-DZ</b><span id="headerSubtitle">البوابة الرقمية الموحدة للتسيير والرقابة</span></div>
+        <div class="user-badge">
+          <div class="avatar" id="userAvatar">AD</div>
+          <div><b id="userName">—</b><div id="userRole" style="opacity:.85"></div></div>
+        </div>
+        </div>
+        <aside class="sidebar" id="sidebar" aria-label="التنقل الرئيسي"></aside>
+      </div>
       <main class="main" id="mainContent"></main>
     </div>
     <footer class="footer" id="appFooter">AssociaTech-DZ © 2026 — منصة تجريبية محلية لتسيير الجمعيات الرياضية</footer>
