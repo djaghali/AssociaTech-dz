@@ -67,9 +67,9 @@ window.AT_CHAT=(()=>{
       c.rows.push({id:m.id,text:m.text,at:m.at||Date.now(),mine:false,unread:true});
     const saved=store(c);draw(c);return saved;
   }
-  function reset(c){
+  function reset(c,nonce=random()){
     const old=c.pc;
-    Object.assign(c,{pc:null,dc:null,nonce:random(),remote:null,sdp:undefined,answered:false,since:0,connecting:false});
+    Object.assign(c,{pc:null,dc:null,nonce,remote:null,sdp:undefined,answered:false,since:0,connecting:false});
     old?.close();
   }
   function schedule(ms=0){
@@ -81,10 +81,17 @@ window.AT_CHAT=(()=>{
     const pc=c.pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
     const dc=c.dc=pc.createDataChannel("office",{negotiated:true,id:0,ordered:true});
     const current=()=>live(c)&&c.pc===pc;
-    const retry=()=>{if(current()){reset(c);c.failed=true;paint();schedule(4000)}};
+    const retry=()=>{if(current()){reset(c);c.failed=true;c.fastUntil=Date.now()+15000;paint();schedule(4000)}};
     dc.onopen=()=>{if(current()){c.failed=false;paint();schedule()}};
     dc.onclose=retry;
-    pc.onconnectionstatechange=()=>{if(pc.connectionState==="failed")retry()};
+    let interrupted;
+    pc.onconnectionstatechange=()=>{
+      if(!current())return;
+      clearTimeout(interrupted);
+      if(pc.connectionState==="failed")retry();
+      else if(pc.connectionState==="disconnected")
+        interrupted=setTimeout(()=>{if(pc.connectionState==="disconnected")retry()},8000);
+    };
     dc.onmessage=e=>{
       if(!current()||typeof e.data!=="string"||e.data.length>5000)return;
       try{
@@ -105,10 +112,17 @@ window.AT_CHAT=(()=>{
     if(!live(c)||open(c)||!r)return;
     const caller=user.role<c.to;
     c.failed=false;c.connecting=!!r.remote;
-    if(!r.remote){if(c.pc)reset(c);return}
+    if(!r.remote){if(c.pc)reset(c);c.since=0;return}
+    // A stale SDP makes the bridge return only the new nonce. Advertise presence
+    // without the old answer so the next request can fetch the new offer.
+    if(c.remote&&c.remote!==r.remote){
+      reset(c,c.nonce);
+      c.connecting=true;
+      if(!caller&&!r.sdp){schedule();return}
+    }
     if(!window.RTCPeerConnection){c.failed=true;return}
     if(!c.since)c.since=Date.now();
-    if(Date.now()-c.since>90000){reset(c);c.failed=true;return}
+    if(Date.now()-c.since>90000){reset(c);c.failed=true;c.fastUntil=Date.now()+15000;return}
     if(c.remote!==r.remote&&(caller||r.sdp)){
       const old=c.pc;c.pc=null;old?.close();c.answered=false;
       await setup(c,r.remote,caller?null:r.sdp);
@@ -151,7 +165,7 @@ window.AT_CHAT=(()=>{
         running=false;paint();
         if(wake)schedule();
         else if(group.some(c=>!open(c)||c.count||c.acks.size))
-          schedule(group.some(c=>!open(c)&&c.connecting&&!c.failed)?4000:40000);
+          schedule(group.some(c=>!open(c)&&((c.connecting&&!c.failed)||c.fastUntil>Date.now()))?4000:40000);
       }
     }
   }
@@ -173,12 +187,13 @@ window.AT_CHAT=(()=>{
       const c={key,to,rows:[],count:0,acks:new Set(),connecting:true};
       try{c.rows=JSON.parse(localStorage.getItem(key)||"[]").filter(r=>r&&validText(r.text)).slice(-80)}
       catch{c.volatile=true}
-      c.nonce=random();return c;
+      c.nonce=random();c.fastUntil=Date.now()+15000;return c;
     });
     selected=channels.find(c=>unread(c))||channels[0];badge();schedule();
   }
   function render(){
     start();if(!valid())return "";
+    if(!open(selected)){selected.fastUntil=Date.now()+15000;schedule()}
     setTimeout(()=>{if(active()){el("officeText").value=selected.draft||"";draw(selected)}},0);
     return window.UI.head("المحادثات الإدارية","ولاية "+esc(user.wilaya))+
       `<div class="panel" id="officeChat"><div class="toolbar" aria-live="polite">
@@ -193,6 +208,7 @@ window.AT_CHAT=(()=>{
   document.addEventListener("click",e=>{
     if(!active())return;
     const c=channels.find(x=>x.to===e.target.dataset?.office);
+    if(c&&!open(c)){c.fastUntil=Date.now()+15000;schedule()}
     if(c){selected=c;el("officeText").value=c.draft||"";draw(c)}
   });
   document.addEventListener("input",e=>{
