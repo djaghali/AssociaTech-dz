@@ -113,8 +113,8 @@ window.AT_SYNC = (() => {
       el.textContent = `🟡 طابور إعادة المحاولة (${queueCount})`;
       return;
     }
-    if (mode === "session" && dirtyCount > 0) {
-      el.textContent = `🟡 جلسة محلية (${dirtyCount} بانتظار المزامنة)`;
+    if (dirtyCount > 0) {
+      el.textContent = `🟡 تغييرات محلية (${dirtyCount} بانتظار المزامنة)`;
     } else {
       el.textContent = mode === "realtime"
         ? "🟢 متزامن لحظياً"
@@ -210,14 +210,26 @@ window.AT_SYNC = (() => {
     }
   }
 
-  async function flushSessionChanges(forceAll = false, replacement = null) {
+  // Serialize manual, reconnect and autosave requests. Never apply a queued write to a new session.
+  let writer = Promise.resolve();
+  function flushSessionChanges(forceAll = false, replacement = null) {
+    const user = window.currentUser, source = window.state;
+    const run = () => source === window.state && user === window.currentUser
+      ? writeChanges(forceAll, replacement, user, source) : false;
+    writer = writer.then(run, run);
+    return writer;
+  }
+
+  async function writeChanges(forceAll, replacement, user, source) {
+    const stillHere = () => source === window.state && user === window.currentUser;
     const state=replacement || window.state;
     if(replacement && (!forceAll || window.currentUser?.role!=="ADMIN-ALL" || !window.AT_PERMS.hasPerm("settings.manage")))return false;
     if (!window.FB) {
       setCloud(false);
       return false;
     }
-    const dirty = window.AT_STATE.normalizeDirty(state.sessionDirty);
+    const snapshot = state.sessionDirty;
+    const dirty = window.AT_STATE.normalizeDirty(snapshot);
     if (!forceAll && Number(dirty.count || 0) === 0) {
       setCloud(true);
       return true;
@@ -338,10 +350,14 @@ window.AT_SYNC = (() => {
 
       // 3) الملفات الوصفية
       if (forceAll || dirty.files || (dirty.deletedFiles || []).length) {
-        (replacement ? state.files : state.files.slice(0, 80)).forEach(f => {
+        const wanted = new Set(dirty.fileIds);
+        const selected = forceAll ? state.files : state.files.filter(f => wanted.has(f.id));
+        if (!forceAll && selected.length !== wanted.size) throw Error("FILE_METADATA_MISSING");
+        selected.forEach(f => {
           const safeFid = sanitizeKey(f.id, "file");
           const { dataBase64, ...cleanMeta } = f;
-          if(!replacement)seenDocMeta.set(`file:${safeFid}`, { updatedAt: nowIso, rev: nextRev });
+
+          if (updates[`${COLS.files}/${safeFid}`]) throw Error("FILE_KEY_CONFLICT");
           updates[`${COLS.files}/${safeFid}`] = sanitizePayloadForRtdb({
             fileId: f.id,
             wilaya: f.wilaya || "00",
@@ -356,7 +372,8 @@ window.AT_SYNC = (() => {
         });
         (dirty.deletedFiles || []).forEach(fid => {
           const safeFid = sanitizeKey(fid, "file");
-          if(!replacement)seenDocMeta.set(`file:${safeFid}`, { updatedAt: nowIso, rev: nextRev });
+
+          if (updates[`${COLS.files}/${safeFid}`]) throw Error("FILE_KEY_CONFLICT");
           updates[`${COLS.files}/${safeFid}`] = sanitizePayloadForRtdb({
             fileId: fid,
             wilaya: window.currentUser?.wilaya || "00",
@@ -426,6 +443,7 @@ window.AT_SYNC = (() => {
         for(const report of state.fieldReports||[]){
           if(report?.id)(roots[COLS.fieldReports] ||= {})[sanitizeKey(report.id)]=sanitizePayloadForRtdb(report);
         }
+        if (!stillHere() || source.sessionDirty?.count) return false;
         await window.FB.update(window.FB.ref(window.FB.db),roots);
         seenDocMeta.clear();
         window.state=state;
@@ -436,7 +454,35 @@ window.AT_SYNC = (() => {
             throw Error("تغيّرت بيئة التجربة. أعد تحميل بيانات المنصة قبل المزامنة.");
         }
         await checkFieldWrites(affectedClubIds,updates);
-        await window.FB.update(window.FB.ref(window.FB.db), updates);
+        // RTDB acknowledges the entire multi-path update atomically. Keep related
+        // non-file records and the summary for the final write only.
+        const paths = Object.keys(updates).filter(path => path.startsWith(COLS.files + "/"));
+        const limit = 50;
+        for (let offset = 0; ; offset += limit) {
+          if (!stillHere()) return false;
+          const keys = paths.slice(offset, offset + limit);
+          const last = offset + limit >= paths.length;
+          const batch = last ? updates : Object.fromEntries(keys.map(k => [k,updates[k]]));
+          await window.FB.update(window.FB.ref(window.FB.db), batch);
+          if (!stillHere()) return false;
+          const confirmed = new Set();
+          for (const key of keys) {
+            confirmed.add(batch[key].fileId);
+            seenDocMeta.set("file:" + key.slice(COLS.files.length + 1), {updatedAt: nowIso, rev: nextRev});
+            delete updates[key];
+          }
+          if (last) break;
+          if (!forceAll && state.sessionDirty === snapshot) {
+            snapshot.fileIds = dirty.fileIds = dirty.fileIds.filter(id => !confirmed.has(id));
+            snapshot.deletedFiles = dirty.deletedFiles = dirty.deletedFiles.filter(id => !confirmed.has(id));
+            window.AT_STATE.persistLocal();
+          }
+        }
+        if (state.sessionDirty !== snapshot) {
+          // A new edit arrived while waiting for the server. It must survive this acknowledgement.
+          setCloud(true);
+          return false;
+        }
       }
 
       for(const log of pendingAlerts)delete log.pendingAlert;
@@ -451,6 +497,7 @@ window.AT_SYNC = (() => {
       window.AT_STATE.emit("sync:status", { ok: true, lastSyncTime });
       return true;
     } catch (err) {
+      if (!stillHere()) return false;
       lastSyncError = err?.message || "تعذّر الحفظ في Realtime Database";
       console.warn("تعذرت المزامنة السحابية:", err);
       if(!replacement)window.AT_STATE.enqueueSyncOp({
@@ -661,6 +708,7 @@ window.AT_SYNC = (() => {
     const fMap = new Map(window.state.files.map(f => [f.id, f]));
     iterateSnapshotDocs(filesSnap, (fd, key) => {
       const fid = fd?.fileId || fd?.file?.id || key;
+      if (window.state.sessionDirty?.fileIds?.includes(fid) || window.state.sessionDirty?.deletedFiles?.includes(fid)) return;
       if (!shouldAcceptDoc(`file:${key}`, fd)) return;
       if (fd.deleted) {
         if (fMap.delete(fid)) changed = true;
@@ -878,6 +926,7 @@ window.AT_SYNC = (() => {
 
   function removeFileByKey(fileKey) {
     if (!fileKey || !window.state) return false;
+    if (window.state.sessionDirty?.fileIds?.some(id => sanitizeKey(id,"file") === fileKey)) return false;
     const prev = window.state.files.length;
     window.state.files = window.state.files.filter(f => f.id !== fileKey && sanitizeKey(f.id, "file") !== fileKey);
     seenDocMeta.delete(`file:${fileKey}`);
@@ -1046,15 +1095,25 @@ window.AT_SYNC = (() => {
 
   async function retrySyncQueue() {
     window.UI?.toast?.("جارٍ إعادة محاولة مزامنة الطابور العالق…");
-    const fsOk = await flushSessionChanges(false);
+    const user = window.currentUser, state = window.state;
+    let fsOk = await flushSessionChanges(false);
+    if (user !== window.currentUser || state !== window.state) return;
     const mailRes = window.AT_MAIL?.retryPendingFiles
       ? await window.AT_MAIL.retryPendingFiles(true)
       : { total: 0, succeeded: 0 };
 
-    setCloud(Boolean(window.FB && fsOk));
+    if (user !== window.currentUser || state !== window.state) return;
+    // A manual retry in session mode also needs an acknowledgement for the new Drive IDs.
+    if (mailRes.total && window.AT_PERMS.getSettings().syncMode === "session" && state.sessionDirty?.count) {
+      fsOk = await flushSessionChanges(false);
+      if (user !== window.currentUser || state !== window.state) return;
+    }
+    const complete = Boolean(window.FB && fsOk && !window.state.sessionDirty?.count &&
+      !getDataSyncQueue().length && mailRes.total === mailRes.succeeded);
+    setCloud(complete);
     window.App?.render?.();
-    const msg = `Firebase Realtime DB: ${fsOk ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total}`;
-    window.UI?.toast?.(msg, fsOk && mailRes.succeeded === mailRes.total ? "ok" : "warn");
+    const msg = `Firebase Realtime DB: ${complete ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total}`;
+    window.UI?.toast?.(msg, complete ? "ok" : "warn");
   }
 
   let retryingNotices = false;

@@ -544,10 +544,12 @@ window.AT_MAIL = (() => {
   }
 
   async function deliver(meta, blob, interactive = false) {
+    const owner = window.currentUser, state = window.state;
     const rec = resolveRecipient(meta.toKey);
     const b64 = await toB64(blob);
     const routing = bridgeConnected() ? { ok: true, mode: "registered" } : await getNoticeRouting();
     const connected = bridgeConnected() || (routing.ok && routing.mode === "demo") || await ensureBridge();
+    if (owner !== window.currentUser || state !== window.state) throw Error("SESSION_CHANGED");
     const mailTo = isDriveOnly() || meta.storageOnly ? "" : rec?.email || "";
     const res = connected ? await bridgePost({
       type: "FILE",
@@ -563,6 +565,9 @@ window.AT_MAIL = (() => {
       meta: { id: meta.id, wilaya: meta.wilaya, assocId: meta.assocId, from: meta.fromUser, category: meta.category }
     }) : { ok: false, error: routing.error || "BRIDGE_SESSION_REQUIRED" };
 
+    if (owner !== window.currentUser || state !== window.state) throw Error("SESSION_CHANGED");
+    // Preserve the metadata obligation before removing the upload from the retry queue.
+    if (state.files.includes(meta)) window.AT_STATE.markSessionDirty({files:true, fileIds:[meta.id]});
     meta.mailTo = res.mailSent === true ? (res.mailTo || mailTo) : "";
     meta.updatedAt = new Date().toISOString();
     if (res.ok && res.confirmed && res.id) {
@@ -631,10 +636,13 @@ window.AT_MAIL = (() => {
       lastError: ""
     };
 
+    const uploadState = window.state;
     await idbPut(meta.id, file);
+    if (window.currentUser !== u || uploadState !== window.state) return false;
     window.UI.toast("جارٍ رفع الملف إلى Google Drive…");
     await deliver(meta, file, true);
     window.state.files.unshift(meta);
+    window.AT_STATE.markSessionDirty({files:true, fileIds:[meta.id]});
     window.AT_STATE.persistLocal();
     window.AT_STATE.logAudit("رفع ملف", `${meta.name} ← ${meta.toLabel} (${meta.status})`, meta.wilaya);
     window.UI.toast(
@@ -742,6 +750,7 @@ window.AT_MAIL = (() => {
       window.UI.toast("النسخة المحلية غير متوفرة.", "err");
       return false;
     }
+    if (!window.state.files.includes(f) || f.fromUser !== window.currentUser?.username) return false;
     await deliver(f, b, true);
     await window.AT_STATE.saveState({ files: true, audit: true });
     window.App.render();
@@ -752,19 +761,29 @@ window.AT_MAIL = (() => {
     return f.status !== "PENDING_RETRY";
   }
 
-  async function retryPendingFiles(interactive = false) {
+  let retryJob;
+  function retryPendingFiles(interactive = false) {
+    if (retryJob) return retryJob;
+    retryJob = runPendingFiles(interactive).finally(() => { retryJob = null; });
+    return retryJob;
+  }
+
+  async function runPendingFiles(interactive) {
+    const state = window.state;
     const user = window.currentUser;
     const pending = visibleFiles().filter(f => f.fromUser === user?.username && (f.status === "PENDING_RETRY" || f.status === "FAILED"));
     if (!pending.length) return { total: 0, succeeded: 0 };
     let succeeded = 0;
     for (const f of pending) {
-      if (user !== window.currentUser) break;
+      if (user !== window.currentUser || state !== window.state) break;
+      if (!state.files.includes(f) || !["PENDING_RETRY","FAILED"].includes(f.status)) continue;
       const b = await getBlob(f, interactive);
-      if (!b) continue;
+      if (user !== window.currentUser || state !== window.state) break;
+      if (!b || !state.files.includes(f)) continue;
       await deliver(f, b, interactive);
       if (f.status !== "PENDING_RETRY") succeeded++;
     }
-    if (pending.length) {
+    if (pending.length && state === window.state && user === window.currentUser) {
       await window.AT_STATE.saveState({ files: true, audit: true });
     }
     return { total: pending.length, succeeded };
@@ -799,7 +818,7 @@ window.AT_MAIL = (() => {
     const sharedWith = new Set([...(Array.isArray(f.sharedWith) ? f.sharedWith : []), f.toKey].filter(Boolean));
     Object.assign(f, { toKey: v.to, sharedWith: [...sharedWith], toLabel: r.label, wilaya: r.wilaya, assocId: r.assocId || f.assocId, updatedAt: new Date().toISOString() });
     window.AT_STATE.logAudit("إسناد ملف", `${f.name} → ${r.label}`, r.wilaya);
-    await window.AT_STATE.saveState({ files: true, audit: true });
+    await window.AT_STATE.saveState({ files: true, fileIds:[id], audit: true });
     window.App.render();
   }
 
@@ -890,7 +909,7 @@ window.AT_MAIL = (() => {
       let addedCands = 0;
       let addedAppeals = 0;
       let needsReviewCount = 0;
-      const dirtyClubs = new Set();
+      const dirtyClubs = new Set(), importedIds = [];
 
       (j.items || []).forEach(it => {
         const email = (String(it.from || "").match(/[\w.+-]+@[\w.-]+/) || [""])[0].toLowerCase();
@@ -945,6 +964,7 @@ window.AT_MAIL = (() => {
             verificationStatus: vStatus,
             verificationNote: vNote
           });
+          importedIds.push(fId);
           addedFiles++;
         });
 
@@ -1006,7 +1026,7 @@ window.AT_MAIL = (() => {
           `ملفات: ${addedFiles} | ترشحات: ${addedCands} | طعون: ${addedAppeals} | بحاجة لمراجعة: ${needsReviewCount}`
         );
         await window.AT_STATE.saveState({
-          files: true,
+          files: true, fileIds: importedIds,
           clubs: Array.from(dirtyClubs),
           clubId: Array.from(dirtyClubs)[0] || "",
           audit: true

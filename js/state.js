@@ -317,6 +317,7 @@ window.AT_STATE = (() => {
       dossiers: [],
       wilayas: [],
       files: false,
+      fileIds: [],
       deletedFiles: [],
       archive: false,
       archiveIds: [],
@@ -330,7 +331,7 @@ window.AT_STATE = (() => {
   // Older demo seeds used booleans instead of the ID arrays in the dirty queue.
   function normalizeDirty(raw) {
     const d = { ...emptyDirty(), ...(raw && typeof raw === "object" ? raw : {}) };
-    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas", "deletedFiles", "archiveIds", "correctionIds"]) {
+    for (const key of ["clubs", "deletedClubs", "dossiers", "wilayas", "fileIds", "deletedFiles", "archiveIds", "correctionIds"]) {
       const list = Array.isArray(d[key]) ? d[key] : (d[key] && typeof d[key] === "object" ? Object.values(d[key]) : []);
       d[key] = [...new Set(list.filter(id => typeof id === "string" && id))];
     }
@@ -381,7 +382,13 @@ window.AT_STATE = (() => {
     s.settings = window.AT_PERMS.getSettings(s.settings);
     s.permissions = { ...defPerms, ...(s.permissions || {}) };
     s.meta = { ...base.meta, schemaVersion: SCHEMA_VERSION, ...(s.meta || {}) };
+    // Old clients persisted only a boolean. Recover the previous write set and queued IDs.
+    const legacyFiles = s.sessionDirty?.files && !Array.isArray(s.sessionDirty.fileIds);
     s.sessionDirty = normalizeDirty(s.sessionDirty);
+    if (legacyFiles) {
+      const pending = new Set((s.pendingQueue || []).filter(op => op.kind?.startsWith("FILE_")).map(op => op.targetId));
+      s.sessionDirty.fileIds = s.files.filter((f,i) => i < 80 || pending.has(f.id)).map(f => f.id);
+    }
     s.pendingQueue = Array.isArray(s.pendingQueue) ? s.pendingQueue : [];
 
     migrate(s);
@@ -490,8 +497,8 @@ window.AT_STATE = (() => {
     };
     if (idx >= 0) q[idx] = nextItem;
     else q.unshift(nextItem);
-    let otherCount = 0;
-    window.state.pendingQueue = q.filter(item => item.kind === "EMAIL_NOTICE" || ++otherCount <= 60);
+    // Never evict unacknowledged work. Entries already coalesce by operation ID.
+    window.state.pendingQueue = q;
     persistLocal();
     emit("sync:queue", window.state.pendingQueue);
     window.AT_SYNC?.setCloud?.(Boolean(window.FB));
@@ -531,7 +538,9 @@ window.AT_STATE = (() => {
     if (opts.deletedClubId && !d.deletedClubs.includes(opts.deletedClubId)) d.deletedClubs.push(opts.deletedClubId);
     if (opts.dossierId && !d.dossiers.includes(opts.dossierId)) d.dossiers.push(opts.dossierId);
     if (opts.wilaya && !d.wilayas.includes(opts.wilaya)) d.wilayas.push(opts.wilaya);
-    if (opts.files) d.files = true;
+    if (opts.files || opts.fileIds?.length) d.files = true;
+    if (opts.fileIds?.length) d.fileIds = [...new Set([...d.fileIds, ...opts.fileIds])];
+    if (opts.deletedFileId) d.fileIds = d.fileIds.filter(id => id !== opts.deletedFileId);
     if (opts.deletedFileId && !d.deletedFiles.includes(opts.deletedFileId)) d.deletedFiles.push(opts.deletedFileId);
     if (opts.archive) d.archive = true;
     if (opts.archiveId && !d.archiveIds.includes(opts.archiveId)) d.archiveIds.push(opts.archiveId);
