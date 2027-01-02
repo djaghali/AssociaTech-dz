@@ -427,7 +427,7 @@ window.AT_MAIL = (() => {
         tx.oncomplete = () => res(true);
         tx.onerror = () => rej(tx.error);
       });
-    } catch {}
+    } catch (err) { U?.recordError?.("mail.idbPut", err); }
   }
 
   async function idbGet(k) {
@@ -438,7 +438,7 @@ window.AT_MAIL = (() => {
         q.onsuccess = () => res(q.result);
         q.onerror = () => res(null);
       });
-    } catch { return null; }
+    } catch (err) { U?.recordError?.("mail.idbGet", err); return null; }
   }
 
   async function idbDelete(k) {
@@ -450,7 +450,7 @@ window.AT_MAIL = (() => {
         tx.oncomplete = () => res(true);
         tx.onerror = () => rej(tx.error);
       });
-    } catch {}
+    } catch (err) { U?.recordError?.("mail.idbDelete", err); }
   }
 
   const toB64 = blob => new Promise((res, rej) => {

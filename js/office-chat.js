@@ -150,7 +150,7 @@ window.AT_CHAT=(()=>{
   function store(c){
     c.rows=c.rows.slice(-80);
     try{localStorage.setItem(c.key,JSON.stringify(c.rows));c.volatile=false}
-    catch{c.volatile=true}
+    catch(err){c.volatile=true;window.AT_UTILS?.recordError?.("chat.store",err);}
     return !c.volatile;
   }
   function draw(c){

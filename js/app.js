@@ -490,6 +490,12 @@ window.App = (() => {
     });
 
     window.state = S.loadLocal();
+    void S.restoreStateFromIdb?.().then(restored => {
+      if (restored && window.currentUser) {
+        populateWilayasDatalist();
+        render(true);
+      }
+    });
     populateWilayasDatalist();
     lockEntry();
 

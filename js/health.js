@@ -21,15 +21,20 @@ window.AT_HEALTH=(()=>{
     const expectedBuild=window.AT_CONFIG?.expectedBridgeBuild||"";
     const actualBuild=h.build||c[c.done]?.build||"";
     const buildMismatch=Boolean(expectedBuild&&actualBuild&&actualBuild!==expectedBuild);
+    const storage=window.AT_STATE?.getStorageStatus?.()||{idbFallback:false,idbSupported:false};
+    const errors=window.AT_UTILS?.getErrors?.()||[];
+    const storageLabel=storage.idbFallback?"وضع احتياطي (IndexedDB)":storage.idbSupported?"localStorage + مرآة IndexedDB":"localStorage فقط";
     return `<div id="healthBox" class="panel">
       <h3>تشخيص الخدمات والربط</h3><p class="muted">تُقرأ الطوابير محليًا. الفحوص عند الطلب ولا تعيد إرسال العمليات المعلّقة.</p>
       ${buildMismatch?`<div class="alert alert-warn" role="alert"><b>تنبيه توافق الإصدار:</b> إصدار كود الجسر المنشور (<span dir="ltr">${esc(actualBuild)}</span>) لا يطابق الإصدار المتوقع من الواجهة (<span dir="ltr">${esc(expectedBuild)}</span>). يُرجى مراجعة نشر Apps Script.</div>`:""}
+      ${storage.idbFallback?`<div class="alert alert-warn" role="alert"><b>تنبيه التخزين المحلي:</b> امتلأت مساحة localStorage، ويُحفظ وضع المنصة حاليًا في IndexedDB.</div>`:""}
       <div class="toolbar">${Object.entries(actions).map(([key,label])=>`<button type="button" class="btn btn-blue" ${c.busy?"disabled":""} onclick="AT_HEALTH.run('${key}')">${label}</button>`).join("")}
       <button type="button" class="btn" disabled title="حساب الأدمن مخصص للتخزين">إرسال بريد اختباري غير مخوّل</button></div>
       <p role="status" aria-live="polite">${esc(c.busy?"جارٍ الفحص…":c.error?fmt(c.error):c.done?actions[c.done]+" · "+time(c[c.done]?.checkedAt):"لم يُجر فحص في هذه الجلسة")}</p>
       <div class="grid2"><section><h4>حالة الحساب والطوابير</h4>${table(
         row("الربط الإداري",window.AT_MAIL.bridgeConnected()?"نشط":"غير نشط")+
         row("المزامنة",window.AT_SYNC.isCloudLoading()?"قيد التحميل":"آخر تحديث · "+(window.AT_SYNC.getLastSyncTime()||"غير متوفر"))+
+        row("التخزين المحلي",storageLabel)+
         row("تغييرات محلية",window.state.sessionDirty?.count||0)+row("طابور البيانات",queue.length-files-mail)+row("البريد المعلّق",mail)+row("الملفات المعلّقة",files)
       )}</section><section><h4>آخر فحص للخدمات · ${esc(time(h.checkedAt))}</h4>${table(
         row("إصدار كود الجسر",actualBuild?(expectedBuild?actualBuild+(buildMismatch?" (غير مطابق — المتوقع "+expectedBuild+")":" (مطابق)"):actualBuild):"غير متوفر")+
@@ -41,8 +46,15 @@ window.AT_HEALTH=(()=>{
       <h4>إشعارات الأجهزة</h4>${table(row("نتيجة اختبار عينة",fmt(c.healthPush?.fcm||h.fcm))+
         row("تسجيلات الأجهزة",devices?.total)+row("الجمعيات / الممثلون",devices?devices.club+" / "+devices.rep:"—")+
         row("حديثة / أقدم من 30 يومًا / مجهولة التاريخ",devices?[devices.recent,devices.old,devices.unknown].join(" / "):"—"))}
+      <h4>سجل الأخطاء المحلية لهذه الجلسة (${errors.length}/50)</h4>
+      ${errors.length?`<div class="toolbar"><button type="button" class="btn btn-sm" onclick="AT_HEALTH.clearErrors()">مسح السجل المحلي</button></div>${table(errors.slice(0,15).map(e=>`<tr><th scope="row">${esc(e.scope)}</th><td dir="auto">${esc(e.code?e.code+" · ":"")}${esc(e.message)} · ${esc(time(e.at))}</td></tr>`).join(""))}`:`<p class="small muted">لا توجد أخطاء محلية مسجّلة في هذه الجلسة.</p>`}
       <p class="small muted">قِدم التسجيل لا يثبت انتهاءه. لا يحتفظ الجسر بتاريخ التسجيلات المحذوفة. يُعرض آخر قبول للبريد عند توفره في الذاكرة المؤقتة حتى ست ساعات. معرّف الكود يخص النسخة التي أجابت عن الفحص، ولا يمثل رقم النشر في Google.</p>
     </div>`;
+  }
+  function clearErrors(){
+    if(!allowed())return;
+    window.AT_UTILS?.clearErrors?.();
+    const node=document.getElementById("healthBox");if(node)node.outerHTML=render();
   }
   async function run(action){
     if(!allowed()||!Object.hasOwn(actions,action))return;
@@ -70,5 +82,5 @@ window.AT_HEALTH=(()=>{
     }catch(_){delete c[action];c.error="BRIDGE_NETWORK_ERROR";}
     finally{clearTimeout(timer);c.busy=false;refresh();}
   }
-  return {allowed,render,run};
+  return {allowed,render,run,clearErrors};
 })();
