@@ -108,9 +108,12 @@ window.UI = (() => {
     });
   }
 
+  let confirmResolve = null;
+
   function closeModal() {
     const modal = U?.$("modal");
     if (!modal) return;
+    window.AT_MAIL?.revokePreviewUrl?.();
     for(const field of formFields || []){
       const input=field.privateInput && U.$("f_"+field.id);
       if(input)input.value="";
@@ -122,11 +125,45 @@ window.UI = (() => {
       formResolve = null;
       r(null);
     }
+    if (confirmResolve) {
+      const r = confirmResolve;
+      confirmResolve = null;
+      r(false);
+    }
     if (lastFocusedEl && typeof lastFocusedEl.focus === "function" && document.contains(lastFocusedEl)) {
       const target = lastFocusedEl;
       lastFocusedEl = null;
       requestAnimationFrame(() => { try { target.focus(); } catch {} });
     }
+  }
+
+  function confirmModal(o = {}) {
+    return new Promise(res => {
+      if (confirmResolve) {
+        const prev = confirmResolve;
+        confirmResolve = null;
+        prev(false);
+      }
+      confirmResolve = res;
+      const okClass = o.danger ? "btn-danger" : "btn-primary";
+      const bodyHtml = `
+        <p style="margin-bottom:14px">${U.esc(o.message || "")}</p>
+        <div class="modal-actions">
+          <button type="button" class="btn ${okClass}" id="modalConfirmOk">${U.esc(o.ok || "تأكيد")}</button>
+          <button type="button" class="btn" id="modalConfirmCancel">${U.esc(o.cancel || "إلغاء")}</button>
+        </div>
+      `;
+      openModal(o.title || "تأكيد الإجراء", bodyHtml, false);
+      const okBtn = U?.$("modalConfirmOk");
+      const cancelBtn = U?.$("modalConfirmCancel");
+      if (okBtn) okBtn.onclick = () => {
+        const r = confirmResolve;
+        confirmResolve = null;
+        closeModal();
+        if (r) r(true);
+      };
+      if (cancelBtn) cancelBtn.onclick = () => closeModal();
+    });
   }
 
   function formModal(o) {
@@ -243,6 +280,7 @@ window.UI = (() => {
     toggleTheme,
     openModal,
     closeModal,
+    confirmModal,
     formModal,
     submitForm,
     askReason,

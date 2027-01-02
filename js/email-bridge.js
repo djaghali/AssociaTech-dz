@@ -704,9 +704,17 @@ window.AT_MAIL = (() => {
     return null;
   }
 
+  let activePreviewUrl = "";
+  function revokePreviewUrl() {
+    if (!activePreviewUrl) return;
+    try { URL.revokeObjectURL(activePreviewUrl); } catch {}
+    activePreviewUrl = "";
+  }
+
   async function openFile(id) {
     const f = window.state.files.find(x => x.id === id);
     if (!f || !visibleFiles().includes(f)) return;
+    revokePreviewUrl();
     window.UI.openModal(f.name, `<div class="preview"><div class="empty">جارٍ التحميل…</div></div>`, true);
     const b = await getBlob(f, true);
     const box = document.querySelector("#modalBody .preview");
@@ -716,6 +724,7 @@ window.AT_MAIL = (() => {
       return;
     }
     const url = URL.createObjectURL(b);
+    activePreviewUrl = url;
     const m = f.mime || b.type;
     box.innerHTML = m.startsWith("image/")
       ? `<img src="${url}" alt="${U.esc(f.name)}">`
@@ -736,9 +745,11 @@ window.AT_MAIL = (() => {
     const b = await getBlob(f, true);
     if (!b) return window.UI.toast("تعذّر جلب الملف.", "err");
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(b);
+    const objectUrl = URL.createObjectURL(b);
+    a.href = objectUrl;
     a.download = f.name;
     a.click();
+    setTimeout(() => { try { URL.revokeObjectURL(objectUrl); } catch {} }, 1000);
     window.AT_STATE.logAudit("تحميل ملف", f.name);
   }
 
@@ -1100,6 +1111,7 @@ window.AT_MAIL = (() => {
     uploadCore,
     uploadFile,
     openFile,
+    revokePreviewUrl,
     downloadFile,
     resendFile,
     retryPendingFiles,

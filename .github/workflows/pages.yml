@@ -23,6 +23,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run unit tests
+        run: |
+          for test in tests/*.cjs; do
+            echo "Running $test"
+            node "$test" || exit 1
+          done
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Prepare site

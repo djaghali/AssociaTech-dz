@@ -378,8 +378,9 @@ tr.row-sensitive td { background: rgba(206, 53, 67, .07); }
   .calendar-grid { display: none; }
   .cal-mobile-agenda { display: flex; }
 }
+.at-identity { display: none; }
 @media print {
-  .topbar, .sidebar, .toolbar, .footer, .row-actions, .no-print, .tabs { display: none !important; }
+  .topbar, .sidebar, .at-identity, .toolbar, .footer, .row-actions, .no-print, .tabs { display: none !important; }
   .layout { display: block; }
   .panel, .pv-doc-paper { box-shadow: none; border-color: #999; }
   body:not(.pv-print-all):not(.pv-print-codes) #pv .pv-section:not([data-pv-sec="doc"]) { display:none !important; }

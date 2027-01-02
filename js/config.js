@@ -2,6 +2,7 @@
 window.AT_CONFIG = {
   // Public demo identifier only; never put a private Google/Drive credential here.
   demoBridgeKey: "ATDZ-PAGES-DEMO-V1",
+  expectedBridgeBuild: "ATDZ-health-1",
   staticBridgeUrl: "https://script.google.com/macros/s/AKfycbyMnFR1g_TSOXB1C759yKZNjnfK11pOAlbzcGZhHyx8jjtw_8bVl9riTd9Tg9JmJ9gK/exec",
   firebase: {
     apiKey: "AIzaSyAOvA_cAHJmiML7rlhJCBOcLBisiFRtK9A",

@@ -18,8 +18,12 @@ window.AT_HEALTH=(()=>{
     const row=(key,value)=>'<tr><th scope="row">'+esc(key)+'</th><td dir="auto">'+esc(value)+'</td></tr>';
     const table=body=>'<div class="table-wrap"><table><tbody>'+body+'</tbody></table></div>';
     const db=c.healthData||h;
+    const expectedBuild=window.AT_CONFIG?.expectedBridgeBuild||"";
+    const actualBuild=h.build||c[c.done]?.build||"";
+    const buildMismatch=Boolean(expectedBuild&&actualBuild&&actualBuild!==expectedBuild);
     return `<div id="healthBox" class="panel">
       <h3>تشخيص الخدمات والربط</h3><p class="muted">تُقرأ الطوابير محليًا. الفحوص عند الطلب ولا تعيد إرسال العمليات المعلّقة.</p>
+      ${buildMismatch?`<div class="alert alert-warn" role="alert"><b>تنبيه توافق الإصدار:</b> إصدار كود الجسر المنشور (<span dir="ltr">${esc(actualBuild)}</span>) لا يطابق الإصدار المتوقع من الواجهة (<span dir="ltr">${esc(expectedBuild)}</span>). يُرجى مراجعة نشر Apps Script.</div>`:""}
       <div class="toolbar">${Object.entries(actions).map(([key,label])=>`<button type="button" class="btn btn-blue" ${c.busy?"disabled":""} onclick="AT_HEALTH.run('${key}')">${label}</button>`).join("")}
       <button type="button" class="btn" disabled title="حساب الأدمن مخصص للتخزين">إرسال بريد اختباري غير مخوّل</button></div>
       <p role="status" aria-live="polite">${esc(c.busy?"جارٍ الفحص…":c.error?fmt(c.error):c.done?actions[c.done]+" · "+time(c[c.done]?.checkedAt):"لم يُجر فحص في هذه الجلسة")}</p>
@@ -28,7 +32,7 @@ window.AT_HEALTH=(()=>{
         row("المزامنة",window.AT_SYNC.isCloudLoading()?"قيد التحميل":"آخر تحديث · "+(window.AT_SYNC.getLastSyncTime()||"غير متوفر"))+
         row("تغييرات محلية",window.state.sessionDirty?.count||0)+row("طابور البيانات",queue.length-files-mail)+row("البريد المعلّق",mail)+row("الملفات المعلّقة",files)
       )}</section><section><h4>آخر فحص للخدمات · ${esc(time(h.checkedAt))}</h4>${table(
-        row("إصدار كود الجسر",h.build||c[c.done]?.build||"غير متوفر")+
+        row("إصدار كود الجسر",actualBuild?(expectedBuild?actualBuild+(buildMismatch?" (غير مطابق — المتوقع "+expectedBuild+")":" (مطابق)"):actualBuild):"غير متوفر")+
         row("RTDB عبر الجسر",fmt(db.db)+(db.ms!=null?" · "+db.ms+" ms":""))+
         row("Google Drive",fmt(h.drive))+row("اختبار الملف",fmt(c.healthDrive?.drive))+
         row("Gmail API v1",h.gmail?"آخر قبول مسجل · "+time(h.gmail):"لا يوجد تأكيد حديث")+
@@ -44,7 +48,13 @@ window.AT_HEALTH=(()=>{
     if(!allowed()||!Object.hasOwn(actions,action))return;
     const owner=window.currentUser,c=cache.get(owner)||{};
     if(c.busy)return;
-    if(action==="healthDrive"&&!window.confirm("سيُنشأ ملف نصي مؤقت في Drive ويُنقل للمهملات بعد التحقق. هل تتابع؟"))return;
+    if(action==="healthDrive"){
+      const msg="سيُنشأ ملف نصي مؤقت في Drive ويُنقل للمهملات بعد التحقق. هل تتابع؟";
+      const ok=window.UI?.confirmModal
+        ? await window.UI.confirmModal({title:"اختبار رفع واسترجاع ملف",message:msg,ok:"متابعة الاختبار",cancel:"إلغاء"})
+        : window.confirm(msg);
+      if(!ok||window.currentUser!==owner)return;
+    }
     const refresh=()=>{if(window.currentUser===owner&&allowed()){
       const node=document.getElementById("healthBox");if(node)node.outerHTML=render();
     }};
