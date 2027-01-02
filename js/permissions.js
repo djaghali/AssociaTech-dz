@@ -1,9 +1,9 @@
 /* ===================== محرك الصلاحيات والإعدادات القابل للتخصيص ===================== */
 window.AT_PERMS = (() => {
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-  const DEFAULT_CENTRAL_EMAIL = "djaghalifateh@gmail.com";
+  const DEFAULT_FB_PROJECT_ID = window.AT_CONFIG?.firebase?.projectId || "";
+  const DEFAULT_FB_AUTH_DOMAIN = window.AT_CONFIG?.firebase?.authDomain || "";
+  const DEFAULT_FB_DB_URL = window.AT_CONFIG?.firebase?.databaseURL || "";
+  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG?.centralEmail || "djaghalifateh@gmail.com";
 
   const PERMISSION_CATALOG = [
     { key: "assoc.create", group: "الجمعيات", label: "إنشاء حساب جمعية وتوليد الرمز" },

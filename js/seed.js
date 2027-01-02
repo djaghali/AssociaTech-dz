@@ -1,9 +1,9 @@
 /* ===================== البيانات التجريبية الأولية ===================== */
 window.AT_SEED = (() => {
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
-  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG.centralEmail;
+  const DEFAULT_FB_PROJECT_ID = window.AT_CONFIG?.firebase?.projectId || "";
+  const DEFAULT_FB_AUTH_DOMAIN = window.AT_CONFIG?.firebase?.authDomain || "";
+  const DEFAULT_FB_DB_URL = window.AT_CONFIG?.firebase?.databaseURL || "";
+  const DEFAULT_CENTRAL_EMAIL = window.AT_CONFIG?.centralEmail || "";
 
   const uid = p => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
   const genCode = p => `${p}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;

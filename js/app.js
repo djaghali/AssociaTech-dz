@@ -4,8 +4,8 @@ window.App = (() => {
   const P = window.AT_PERMS;
   const S = window.AT_STATE;
 
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_FB_PROJECT_ID = window.AT_CONFIG?.firebase?.projectId || "";
+  const DEFAULT_FB_DB_URL = window.AT_CONFIG?.firebase?.databaseURL || "";
 
   let entryUnlocked = false;
   let page = "overview";
@@ -510,7 +510,7 @@ window.App = (() => {
       const s = JSON.parse(sessionStorage.getItem(window.AT_CONFIG.sessionKey) || "null");
       const acc = s && window.state.accounts.find(x => x.code === s.code && x.role !== "CLUB" && x.role !== "REP");
       if (acc) openSession(acc);
-    } catch {}
+    } catch (e) { U?.recordError?.("app.sessionRestore", e); }
 
     const gs = U.$("globalSearch");
     if (gs) gs.addEventListener("keydown", e => { if (e.key === "Enter") runSearch(e.target.value); });

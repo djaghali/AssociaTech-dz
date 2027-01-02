@@ -148,12 +148,12 @@
           for (const a of existing) if (a.name === "[DEFAULT]") await deleteApp(a);
         }
         const app = initializeApp(cfg);
-        const dbUrl = cfg.databaseURL || "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+        const dbUrl = cfg.databaseURL;
         const db = getDatabase(app, dbUrl);
         window.FB = {
           db, ref, child, get, set, update, remove, runTransaction, onValue, onChildAdded, onChildChanged, onChildRemoved, off, query, orderByChild, equalTo,
           dbUrl,
-          stateRef: ref(db, "associatech_dz/portal_state")
+          stateRef: ref(db, window.AT_CONFIG.statePath || "associatech_dz/portal_state")
         };
       } catch (e) {
         console.warn("Firebase Realtime Database غير متاح:", e);

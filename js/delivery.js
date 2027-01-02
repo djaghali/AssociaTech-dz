@@ -40,7 +40,7 @@ window.AT_DELIVERY=(()=>{
       for(let i=localStorage.length-1;i>=0;i--){
         const k=localStorage.key(i);if(k?.startsWith(p))localStorage.removeItem(k);
       }
-    }catch{}
+    }catch(e){U?.recordError?.("delivery.clear",e);}
   }
   function save(c,row){
     if(c!==cache||key()!==c.key)return;
@@ -100,9 +100,9 @@ window.AT_DELIVERY=(()=>{
           row.note=/^[A-Z0-9_]{2,60}$/.test(result?.error||"")?result.error:"";
           save(c,row);
           if(result?.push)pushRows(c,{...row,id:row.id+":push:"+row.attempts,attempts:1},result.push);
-        }catch{}
+        }catch(e){U?.recordError?.("delivery.finish",e);}
       };
-    }catch{}
+    }catch(e){U?.recordError?.("delivery.start",e);}
   }
   function center(mine){
     const c=ledger(),records=c?.rows||[], opened=new Map(records.filter(r=>r.channel==="internal").map(r=>[r.id,r]));

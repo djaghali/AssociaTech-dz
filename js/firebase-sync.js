@@ -11,7 +11,7 @@ window.AT_SYNC = (() => {
     fieldReports: "associatech_dz_field_reports"
   };
 
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_FB_DB_URL = window.AT_CONFIG?.firebase?.databaseURL || "";
   const STATE_PATH = window.AT_CONFIG?.statePath || "associatech_dz/portal_state";
 
   const inFlightOps = new Set();
@@ -905,7 +905,7 @@ window.AT_SYNC = (() => {
   }
 
   function stopListeners() {
-    unsubscribers.forEach(fn => { try { fn(); } catch {} });
+    unsubscribers.forEach(fn => { try { fn(); } catch (e) { U?.recordError?.("sync.stopListeners", e); } });
     unsubscribers = [];
     overviewRequest = null;
   }

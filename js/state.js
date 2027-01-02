@@ -3,9 +3,9 @@ window.state = null;
 window.currentUser = null;
 
 window.AT_UTILS = (() => {
-  const DEFAULT_FB_PROJECT_ID = "associatech-dz-djf";
-  const DEFAULT_FB_AUTH_DOMAIN = "associatech-dz-djf.firebaseapp.com";
-  const DEFAULT_FB_DB_URL = "https://associatech-dz-djf-default-rtdb.europe-west1.firebasedatabase.app/";
+  const DEFAULT_FB_PROJECT_ID = window.AT_CONFIG?.firebase?.projectId || "";
+  const DEFAULT_FB_AUTH_DOMAIN = window.AT_CONFIG?.firebase?.authDomain || "";
+  const DEFAULT_FB_DB_URL = window.AT_CONFIG?.firebase?.databaseURL || "";
   const DEFAULT_DEVICE_KEY = "ATDZ_DEVICE_ID_V2";
 
   const $ = id => document.getElementById(id);
