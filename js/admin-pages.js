@@ -452,16 +452,30 @@ window.AT_ADMIN_PAGES = (() => {
     }
   };
 
+  async function applySettings(commit,permissionsChanged){
+    try{
+      await commit({wilaya:"00",governance:true,audit:true,permissionsChanged});
+      return true;
+    }catch(err){
+      if(!["LOCAL_SAVE_FAILED","SESSION_CHANGED","SESSION_SAVED","DECISION_BUSY"].includes(err.message))throw err;
+      window.UI.toast("تعذر تأكيد حفظ الإعدادات. راجع التخزين والجلسة.","warn");
+      return false;
+    }
+  }
+
   async function setOfficeDiagnostics(input){
     if(window.currentUser?.role!=="ADMIN-ALL"||!P.hasPerm("settings.manage"))return;
     const settings=window.state.settings,enabled=input.checked===true;
     if((settings.officeChatDiagnostics===true)===enabled)return;
-    input.disabled=true;
+
     const before={...settings};
+    if(S.savingDecision?.())return window.UI.toast("انتظر تأكيد حفظ القرار الجاري.","warn");
+    const commitSettings=S.decision?.(window.state.settings) || S.saveState;
+    input.disabled=true;
     settings.officeChatDiagnostics=enabled;
     try{
       S.logAudit("تعديل الإعدادات",(enabled?"إظهار":"حجب")+" زر تشخيص المحادثات",null,null,S.diff(before,settings));
-      await S.saveState({wilaya:"00",governance:true,audit:true});
+      if(!await applySettings(commitSettings,false)){input.checked=before.officeChatDiagnostics===true;return;}
     }catch{
       window.UI.toast("تعذّر تأكيد حفظ إعداد تشخيص المحادثات. راجع المزامنة.","err");
     }finally{input.disabled=false}
@@ -474,6 +488,8 @@ window.AT_ADMIN_PAGES = (() => {
     try { executiveVotePolicy = readExecutiveVotePolicy(); }
     catch (error) { return window.UI.toast(error.message, "err"); }
     const s = window.state.settings;
+    if(S.savingDecision?.())return window.UI.toast("انتظر تأكيد حفظ القرار الجاري.","warn");
+    const commitSettings=S.decision?.(window.state.settings) || S.saveState;
     const priorSettings={...s};
     s.allowUnpaidAttendance = U.$("set_unpaidAttendance").checked;
     s.executiveVotePolicy = executiveVotePolicy;
@@ -490,12 +506,15 @@ window.AT_ADMIN_PAGES = (() => {
     s.proxyVoteTypes = Array.from(document.querySelectorAll(".set-proxy-vote-type:checked")).map(el => el.value);
     s.allowExecutiveProxyVote = Boolean(U.$("set_allowExecProxyVote")?.checked);
 
+
+
+
+
+    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`,null,null,S.diff(priorSettings,s));
+    if(!await applySettings(commitSettings,false))return;
     window.App.populateWilayasDatalist();
     if (s.syncMode === "realtime") window.AT_SYNC.attachRealtimeListeners();
     else window.AT_SYNC.stopListeners();
-
-    S.logAudit("تعديل الإعدادات", `النصاب: ${s.quorumNumerator}/${s.quorumDenominator} | المزامنة: ${s.syncMode} | الحد: ${s.maxFileKB}KB | الوكالات: ${s.allowProxies ? `مسموحة (حد ${s.proxyLimit}، تصويت: ${s.proxyVoteTypes.join(",") || "لا"}، وكيل مكتب: ${s.allowExecutiveProxyVote ? "نعم" : "لا"})` : "ممنوعة"} | قاعدة تصويت المكتب: AGO=${s.executiveVotePolicy.AGO.defaultAllowed ? "سماح" : "استثناء"}؛ AGEx=${s.executiveVotePolicy.AGEx.defaultAllowed ? "سماح" : "استثناء"}`,null,null,S.diff(priorSettings,s));
-    await S.saveState({ wilaya: "00", governance: true, audit: true });
     window.App.render();
     window.UI.toast("تم حفظ الإعدادات وتطبيقها فوراً.", "ok");
   }
@@ -509,9 +528,11 @@ window.AT_ADMIN_PAGES = (() => {
       if (next[perm] && !next[perm].includes(role)) next[perm].push(role);
     });
     const priorMatrix=P.getPermissionsMatrix();
+    if(S.savingDecision?.())return window.UI.toast("انتظر تأكيد حفظ القرار الجاري.","warn");
+    const commitSettings=S.decision?.(window.state.settings) || S.saveState;
     window.state.permissions = next;
     S.logAudit("تعديل الصلاحيات", "تحديث مصفوفة الصلاحيات الديناميكية من لوحة الإدارة المركزية",null,null,S.diff(priorMatrix,P.getPermissionsMatrix(),true));
-    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    if(!await applySettings(commitSettings,true))return;
     window.App.render();
     window.UI.toast("تم حفظ الصلاحيات ومزامنتها.", "ok");
   }
@@ -519,9 +540,11 @@ window.AT_ADMIN_PAGES = (() => {
   async function resetPermissionsMatrix() {
     if (!confirm("استعادة مصفوفة الصلاحيات القانونية الافتراضية؟")) return;
     const priorMatrix=P.getPermissionsMatrix();
+    if(S.savingDecision?.())return window.UI.toast("انتظر تأكيد حفظ القرار الجاري.","warn");
+    const commitSettings=S.decision?.(window.state.settings) || S.saveState;
     window.state.permissions = P.cloneDefaults();
     S.logAudit("تعديل الصلاحيات", "استعادة مصفوفة الصلاحيات الافتراضية",null,null,S.diff(priorMatrix,P.getPermissionsMatrix(),true));
-    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    if(!await applySettings(commitSettings,true))return;
     window.App.render();
     window.UI.toast("تمت استعادة الصلاحيات الافتراضية.", "ok");
   }
@@ -531,13 +554,16 @@ window.AT_ADMIN_PAGES = (() => {
     const s = window.state.settings;
     const priorSettings={...s};
     if(!P.hasPerm("settings.manage"))return;
+    if(S.savingDecision?.())return window.UI.toast("انتظر تأكيد حفظ القرار الجاري.","warn");
+    const commitSettings=S.decision?.(window.state.settings) || S.saveState;
     s.driveSyncUrl = U.$("set_driveSyncUrl").value.trim();
     s.centralEmail = U.$("set_centralEmail").value.trim() || DEFAULT_CENTRAL_EMAIL;
     s.mailMode = U.$("set_mailMode").value;
     Object.assign(s, P.getSettings(s));
-    window.AT_CONFIG.centralEmail = s.centralEmail;
+
     S.logAudit("تعديل الإعدادات", `تحديث إعدادات الربط (${s.mailMode} — ${s.firebaseDatabaseURL})`,null,null,S.diff(priorSettings,s));
-    await S.saveState({ wilaya: "00", governance: true, audit: true });
+    if(!await applySettings(commitSettings,false))return;
+    window.AT_CONFIG.centralEmail = s.centralEmail;
     window.App.render();
     window.UI.toast("تم حفظ إعدادات الربط.", "ok");
   }

@@ -421,11 +421,11 @@ window.AT_MAIL = (() => {
   async function idbPut(k, v) {
     try {
       const db = await idb();
-      await new Promise((res, rej) => {
+      return await new Promise((res, rej) => {
         const tx = db.transaction("f", "readwrite");
         tx.objectStore("f").put(v, k);
         tx.oncomplete = () => res(true);
-        tx.onerror = () => rej(tx.error);
+        tx.onabort = tx.onerror = () => rej(tx.error);
       });
     } catch (err) { U?.recordError?.("mail.idbPut", err); }
   }
@@ -448,7 +448,7 @@ window.AT_MAIL = (() => {
         const tx = d.transaction("f", "readwrite");
         tx.objectStore("f").delete(k);
         tx.oncomplete = () => res(true);
-        tx.onerror = () => rej(tx.error);
+        tx.onabort = tx.onerror = () => rej(tx.error);
       });
     } catch (err) { U?.recordError?.("mail.idbDelete", err); }
   }
@@ -571,6 +571,15 @@ window.AT_MAIL = (() => {
     meta.mailTo = res.mailSent === true ? (res.mailTo || mailTo) : "";
     meta.updatedAt = new Date().toISOString();
     if (res.ok && res.confirmed && res.id) {
+      if(meta.driveId && meta.driveId!==res.id){
+        U.recordError?.("mail.driveMismatch","DRIVE_ID_MISMATCH");
+        meta.status="PENDING_RETRY";meta.lastError="DRIVE_ID_MISMATCH";
+        window.AT_STATE?.enqueueSyncOp?.({id:"FILE:"+meta.id,kind:"FILE_MAIL",targetId:meta.id,label:meta.name,lastError:meta.lastError});
+        return meta;
+      }
+      U.resolved?.("mail.upload");
+      if(res.mailError)U.recordError?.("mail.delivery",res.mailError);
+      else if(res.mailSent)U.resolved?.("mail.delivery");
       meta.driveId = res.id;
       if (res.url) meta.driveUrl = res.url;
       meta.status = res.mailError ? "PENDING_RETRY" : "STORED";
@@ -583,9 +592,10 @@ window.AT_MAIL = (() => {
       meta.status = "PENDING_RETRY";
       meta.retryCount = Number(meta.retryCount || 0) + 1;
       meta.lastError = res.error || "DRIVE_STORAGE_NOT_CONFIRMED";
+      U.recordError?.(meta.driveId?"mail.delivery":"mail.upload",meta.lastError);
       window.AT_STATE?.enqueueSyncOp?.({
         id: `FILE:${meta.id}`,
-        kind: "FILE_UPLOAD",
+        kind: meta.driveId ? "FILE_MAIL" : "FILE_UPLOAD",
         targetId: meta.id,
         label: meta.name,
         lastError: meta.lastError
@@ -637,17 +647,18 @@ window.AT_MAIL = (() => {
     };
 
     const uploadState = window.state;
-    await idbPut(meta.id, file);
+    const binarySaved=await idbPut(meta.id, file);
     if (window.currentUser !== u || uploadState !== window.state) return false;
     window.UI.toast("جارٍ رفع الملف إلى Google Drive…");
     await deliver(meta, file, true);
     window.state.files.unshift(meta);
     window.AT_STATE.markSessionDirty({files:true, fileIds:[meta.id]});
-    window.AT_STATE.persistLocal();
+    const metadataSaved=await window.AT_STATE.persistLocal();
+    if (window.currentUser !== u || uploadState !== window.state) return false;
     window.AT_STATE.logAudit("رفع ملف", `${meta.name} ← ${meta.toLabel} (${meta.status})`, meta.wilaya);
     window.UI.toast(
       meta.status === "PENDING_RETRY"
-        ? meta.driveId ? "حُفظ الملف في Drive؛ تعذّر إرسال البريد، وبقي للإعادة." : `حُفظ الملف محلياً بانتظار إعادة الإرسال (${meta.lastError}).`
+        ? meta.driveId ? "حُفظ الملف في Drive؛ تعذّر إرسال البريد، وبقي للإعادة." : !binarySaved || !metadataSaved ? "لم يتأكد حفظ الملف. احتفظ بالأصل وأعد المحاولة." : `حُفظ الملف محلياً بانتظار إعادة الإرسال (${meta.lastError}).`
         : meta.mailTo ? "تم حفظ الملف في Google Drive وإرساله بنجاح." : "تم حفظ الملف في Google Drive بنجاح.",
       meta.status === "PENDING_RETRY" ? "warn" : "ok"
     );
@@ -753,16 +764,29 @@ window.AT_MAIL = (() => {
     window.AT_STATE.logAudit("تحميل ملف", f.name);
   }
 
+  // The bridge reuses uploadId + name + scope under its lock. Join retries before reading the blob.
+  const transfers=new WeakMap();
+  function retryOne(f,interactive){
+    if(transfers.has(f))return transfers.get(f);
+    const actor=window.currentUser,state=window.state;
+    const job=(async()=>{
+      const b=await getBlob(f,interactive);
+      if(!b || state!==window.state || actor!==window.currentUser ||
+          !state.files.includes(f) || f.fromUser!==actor?.username)return false;
+      await deliver(f,b,interactive);
+      return true;
+    })().finally(()=>transfers.delete(f));
+    transfers.set(f,job);
+    return job;
+  }
+
   async function resendFile(id) {
     const f = window.state.files.find(x => x.id === id);
     if (!f || f.fromUser !== window.currentUser?.username || !visibleFiles().includes(f) || !window.AT_PERMS.hasPerm("files.upload")) return false;
-    const b = await getBlob(f, true);
-    if (!b) {
-      window.UI.toast("النسخة المحلية غير متوفرة.", "err");
+    if(!await retryOne(f,true)){
+      window.UI.toast("تعذّر الوصول إلى الملف في الجلسة الحالية.","err");
       return false;
     }
-    if (!window.state.files.includes(f) || f.fromUser !== window.currentUser?.username) return false;
-    await deliver(f, b, true);
     await window.AT_STATE.saveState({ files: true, audit: true });
     window.App.render();
     window.UI.toast(
@@ -787,11 +811,9 @@ window.AT_MAIL = (() => {
     let succeeded = 0;
     for (const f of pending) {
       if (user !== window.currentUser || state !== window.state) break;
+      if (f.lastError==="DRIVE_ID_MISMATCH")continue;
       if (!state.files.includes(f) || !["PENDING_RETRY","FAILED"].includes(f.status)) continue;
-      const b = await getBlob(f, interactive);
-      if (user !== window.currentUser || state !== window.state) break;
-      if (!b || !state.files.includes(f)) continue;
-      await deliver(f, b, interactive);
+      if(!await retryOne(f,interactive))continue;
       if (f.status !== "PENDING_RETRY") succeeded++;
     }
     if (pending.length && state === window.state && user === window.currentUser) {

@@ -178,6 +178,56 @@ vm.runInContext(fs.readFileSync("js/health.js", "utf8"), ctx);
   w.AT_HEALTH.clearErrors();
   assert.equal(U.getErrors().length, 0);
 
+  // Same RTDB revision, older non-empty localStorage, newer offline edit in IDB.
+  w.state.meta.rev=9;
+  w.state.sessionDirty=S.emptyDirty();
+  w.state.pendingQueue=[];
+  assert.equal(await S.persistLocal(),true);
+  throwQuota=true;
+  S.markSessionDirty({files:true,fileIds:["offline-item"]});
+  S.enqueueSyncOp({id:"FILE:offline-item",kind:"FILE_UPLOAD",targetId:"offline-item"});
+  assert.equal(await S.persistLocal(),true);
+  w.state=S.loadLocal();
+  assert.equal(w.state.pendingQueue.length,0);
+  assert.equal(await S.restoreStateFromIdb(),true);
+  assert.equal(w.state.meta.rev,9);
+  assert.equal(w.state.pendingQueue[0].targetId,"offline-item");
+  assert.equal(w.state.sessionDirty.count,1);
+  assert.equal(w.state._localSeq,undefined);
+
+  // A decision grows the snapshot beyond quota after the preflight succeeded.
+  throwQuota=false;
+  assert.equal(await S.persistLocal(),true);
+  const row={id:"demo",status:"PENDING"};
+  w.state.results=[row];
+  const before=w.state.sessionDirty.count, length=w.state.archive.length;
+  const commit=S.decision(row);
+  row.status="APPROVED";
+  w.state.archive.unshift({id:"test"});
+  throwQuota=true;
+  ctx.indexedDB=undefined;
+  let writes=0;
+  w.FB={};
+  w.AT_SYNC.flushSessionChanges=async()=>{writes++;return true;};
+  await assert.rejects(commit({archive:true}),/LOCAL_SAVE_FAILED/);
+  assert.equal(writes,0);
+  assert.equal(row.status,"PENDING");
+  assert.equal(w.state.archive.length,length);
+  assert.equal(w.state.sessionDirty.count,before);
+  assert.equal(S.getStorageStatus().idbFallback,false);
+  assert.equal(S.getStorageStatus().status,"failed");
+  assert.equal(S.savingDecision(),false);
+  assert.equal(await S.persistLocal(),false);
+  throwQuota=false;
+  assert.equal(await S.persistLocal(),true);
+  assert.equal(S.getStorageStatus().status,"localStorage");
+  const ok=S.decision(row);
+  row.status="APPROVED";
+  await ok({archive:true});
+  assert.equal(row.status,"APPROVED");
+  U.recordError("mail.upload","PrivateName@example.com");
+  assert.doesNotMatch(JSON.stringify(U.diagnostics()),/PrivateName|example.com/);
+  console.log("PASS same-revision recovery, no storage, rollback, recovery, sanitized counters");
   console.log("PASS track2-reliability: error log, IDB mirror/fallback, dirty guard, and health panel");
 })().catch(e => {
   console.error(e);

@@ -267,9 +267,36 @@ function canAttend(m,d,settings) {
 
   const MAX_ERRORS = 50;
   const errorLog = [];
+  // Persist only bounded technical counters. Never persist exception text, addresses or record IDs.
+  const diagKey="ATDZ_diag_v1_"+window.AT_CONFIG?.firebase?.projectId;
+  const safeScope=x=>/^(state|mail|chat|app|delivery|sync)\.[a-zA-Z]{1,32}$/.test(x)?x:"app.other";
+  const safePage=x=>/^[a-z-]{1,24}$/.test(x)?x:"startup";
+  const errorGroups=new Map();
+  try {
+    for (const row of JSON.parse(localStorage.getItem(diagKey)||"[]").slice(0,50)) {
+      if (safeScope(row.scope)!==row.scope || !Number.isSafeInteger(row.count) || !Number.isFinite(Date.parse(row.at))) continue;
+      const page=safePage(row.page);
+      errorGroups.set(row.scope+"|"+page,{scope:row.scope,page,at:new Date(row.at).toISOString(),count:row.count,resolved:row.resolved===true});
+    }
+  } catch {}
+  const diagnostics=()=>Array.from(errorGroups.values()).reverse().map(x=>({...x}));
+  function saveDiagnostics(){
+    while(errorGroups.size>50)errorGroups.delete(errorGroups.keys().next().value);
+    try {localStorage.setItem(diagKey,JSON.stringify([...errorGroups.values()]));} catch {}
+  }
+  function resolved(scope){
+    let changed=false;
+    for(const row of errorGroups.values())if(row.scope===scope&&!row.resolved){row.resolved=true;changed=true;}
+    if(changed)saveDiagnostics();
+  }
   function recordError(scope, err, code = "") {
     const raw = typeof err === "string" ? err : (err?.message || err?.name || "UNKNOWN_ERROR");
     const message = maskSensitiveText(String(raw)).replace(/https?:\/\/\S+/gi, "[URL]").slice(0, 160);
+    const page=safePage(window.App?.currentPage?.()), key=safeScope(scope)+"|"+page;
+    const count=(errorGroups.get(key)?.count||0)+1;
+    errorGroups.delete(key);
+    errorGroups.set(key,{scope:safeScope(scope),page,at:new Date().toISOString(),count,resolved:false});
+    if(safeScope(scope)!=="app.other")saveDiagnostics();
     errorLog.unshift({
       at: new Date().toISOString(),
       scope: String(scope || "app").slice(0, 40),
@@ -279,14 +306,14 @@ function canAttend(m,d,settings) {
     if (errorLog.length > MAX_ERRORS) errorLog.length = MAX_ERRORS;
   }
   function getErrors() { return errorLog.map(x => ({ ...x })); }
-  function clearErrors() { errorLog.length = 0; }
+  function clearErrors() { errorLog.length = 0; errorGroups.clear(); try{localStorage.removeItem(diagKey);}catch{} }
 
   return {
     $, esc, maskNin, maskSensitiveText, uid, genCode, wCode, wName, roleLabel, entityLabel, getWilayasList,
     periodText, feeItem, feeValue, voteSentence, sharedExclusion, meetingDay, proxyBreakdown, memberAttendance, quorumSentence, eligibleGuest, canAttend, isRosterGuest,
     today, nowStr, fmtSize, badge, gaType, gaStatus, decStatus, assocStatus,
     getDeviceId, generateAutoVisa, reserveNumber, algeriaDate, buildPvQrText, renderQrHtml, pvQrDataUrl,
-    recordError, getErrors, clearErrors,
+    recordError, getErrors, clearErrors, diagnostics, resolved,
     DEFAULT_FB_PROJECT_ID, DEFAULT_FB_AUTH_DOMAIN, DEFAULT_FB_DB_URL
   };
 })();
@@ -433,7 +460,17 @@ window.AT_STATE = (() => {
   const IDB_STATE_STORE = "snapshots";
   let idbFallbackActive = false;
   let quotaToastShown = false;
-  let stateWriteSeq = 0;
+  let stateWriteSeq = 0, localSeq=0, baseSeq=0;
+  let localStatus="unknown", mirrorOK=false, lastWrite=Promise.resolve(false);
+  let loadedState=null,loadedDirty=null,loadedQueue=null;
+  const seqOf=x=>Number.isSafeInteger(x?._localSeq)?x._localSeq:0;
+  function storageFail(){
+    idbFallbackActive=false;
+    localStatus="failed";
+    if(!quotaToastShown)window.UI?.toast?.("تعذّر تأكيد حفظ التعديلات على الجهاز. توقفت الاعتمادات الحساسة مؤقتًا. أبقِ الصفحة مفتوحة وحرّر مساحة.","err");
+    quotaToastShown=true;
+    return false;
+  }
 
   function openStateDb() {
     if (typeof indexedDB === "undefined" || typeof indexedDB?.open !== "function") {
@@ -442,14 +479,21 @@ window.AT_STATE = (() => {
     return new Promise(resolve => {
       try {
         const req = indexedDB.open(IDB_STATE_DB, 1);
+        let expired=false;
+        const timeout=setTimeout(()=>{ expired=true; resolve(null); },4000);
+        req.onblocked=()=>{expired=true;clearTimeout(timeout);resolve(null);};
         req.onupgradeneeded = () => {
+          clearTimeout(timeout);
           const db = req.result;
+          if(expired){db.close();return;}
           if (db?.objectStoreNames && !db.objectStoreNames.contains(IDB_STATE_STORE)) {
             db.createObjectStore(IDB_STATE_STORE);
           }
         };
         req.onsuccess = () => {
+          clearTimeout(timeout);
           const db = req.result;
+          if(expired){db.close();return;}
           if (!db?.objectStoreNames?.contains?.(IDB_STATE_STORE)) {
             try { db?.close?.(); } catch {}
             resolve(null);
@@ -458,7 +502,7 @@ window.AT_STATE = (() => {
           resolve(db);
         };
         req.onerror = () => {
-          U.recordError?.("state.idbOpen", req.error);
+          clearTimeout(timeout); U.recordError?.("state.idbOpen", req.error);
           resolve(null);
         };
       } catch (err) {
@@ -482,7 +526,7 @@ window.AT_STATE = (() => {
           const tx = db.transaction(IDB_STATE_STORE, "readwrite");
           tx.objectStore(IDB_STATE_STORE).put({ json, savedAt: new Date().toISOString(), projectId }, LOCAL_KEY);
           tx.oncomplete = () => { try { db.close(); } catch {} resolve(true); };
-          tx.onerror = () => {
+          tx.onabort = tx.onerror = () => {
             U.recordError?.("state.idbWrite", tx.error);
             try { db.close(); } catch {}
             resolve(false);
@@ -497,12 +541,15 @@ window.AT_STATE = (() => {
   }
 
   async function restoreStateFromIdb() {
+    const initial=window.state, writes=stateWriteSeq;
+    const edits=initial?.sessionDirty, owner=window.currentUser;
     const db = await openStateDb();
     if (!db) return false;
     let record = null;
     try {
       record = await new Promise(resolve => {
         const tx = db.transaction(IDB_STATE_STORE, "readonly");
+        tx.onabort=tx.onerror=()=>resolve(null);
         const req = tx.objectStore(IDB_STATE_STORE).get(LOCAL_KEY);
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => {
@@ -528,7 +575,19 @@ window.AT_STATE = (() => {
       const isFallback = !current || current.meta?.fallbackSeed === true;
       const noLocalEdits = !Number(current?.sessionDirty?.count || 0) && !(current?.pendingQueue?.length);
       const idbNewer = Number(parsed.meta?.rev || 0) > Number(current?.meta?.rev || 0);
-      if (isFallback || (noLocalEdits && idbNewer)) {
+      if(current!==initial || edits!==current?.sessionDirty || writes!==stateWriteSeq || owner!==window.currentUser)return false;
+      const seq=seqOf(parsed);
+      if(current===loadedState && seq && baseSeq===seq)mirrorOK=true;
+      localSeq=Math.max(localSeq,seq);
+      const sameModel=(parsed.meta?.demoModelId||parsed.meta?.demoModel||"")===(current?.meta?.demoModelId||current?.meta?.demoModel||"");
+      const continuation=current===loadedState && current?.sessionDirty===loadedDirty && current?.pendingQueue===loadedQueue && parsed._localParent===baseSeq && seq>baseSeq && sameModel &&
+        Number(parsed.meta?.rev||0)>=Number(current?.meta?.rev||0);
+      const legacy=!seq&&!baseSeq&&idbNewer&&sameModel&&noLocalEdits;
+      if ((isFallback && noLocalEdits) || continuation || legacy) {
+        delete parsed._localSeq;
+        delete parsed._localParent;
+        mirrorOK=true;
+        localStatus="indexedDB";idbFallbackActive=true;
         window.state = normalize(parsed);
         emit("state:changed", { source: "idb-restore" });
         return true;
@@ -541,7 +600,7 @@ window.AT_STATE = (() => {
 
   function getStorageStatus() {
     return {
-      idbFallback: idbFallbackActive,
+      status:localStatus, mirrorOK, idbFallback: idbFallbackActive,
       idbSupported: typeof indexedDB !== "undefined" && typeof indexedDB?.open === "function"
     };
   }
@@ -554,13 +613,19 @@ window.AT_STATE = (() => {
       const project=window.AT_CONFIG.firebase.projectId;
       if (r && Array.isArray(r.associations) && r.meta?.projectId===project &&
           r.settings?.firebaseProjectId===project &&
-          !r.pendingQueue?.some?.(op=>op.kind==="FIRESTORE_BATCH")) return normalize(r);
+          !r.pendingQueue?.some?.(op=>op.kind==="FIRESTORE_BATCH")) {
+        baseSeq=seqOf(r);localSeq=Math.max(localSeq,baseSeq);
+        delete r._localSeq;delete r._localParent;
+        localStatus="localStorage";
+        loadedState=normalize(r);loadedDirty=loadedState.sessionDirty;loadedQueue=loadedState.pendingQueue;
+        return loadedState;
+      }
     } catch (err) {
       U.recordError?.("state.loadLocal", err);
     }
     const initial=normalize(window.AT_SEED.build());
     initial.meta.fallbackSeed=true;
-    return initial;
+    baseSeq=0; loadedState=null; return initial;
   }
 
   function clearLocalBackups(keepKey = "") {
@@ -608,30 +673,36 @@ window.AT_STATE = (() => {
     }
   }
 
+  // Local sequencing is independent of the server revision, never part of the synced state.
   function persistLocal() {
-    let json = "";
-    try { json = serializeStateForLocal(window.state); } catch (err) { U.recordError?.("state.serialize", err); return; }
+    const seq=localSeq=Math.max(localSeq+1,Date.now());
+    let json;
+    try { json=serializeStateForLocal({...window.state,_localSeq:seq,_localParent:baseSeq}); }
+    catch(err){ U.recordError?.("state.serialize",err); return Promise.resolve(storageFail()); }
+    let primary=false;
     try {
-      localStorage.setItem(LOCAL_KEY, json);
-      idbFallbackActive = false;
-    } catch (firstErr) {
-      clearLocalBackups();
-      try {
-        localStorage.setItem(LOCAL_KEY, json);
-        idbFallbackActive = false;
-      } catch (err) {
-        idbFallbackActive = true;
-        U.recordError?.("state.localStorage", err || firstErr, err?.name || "QUOTA_EXCEEDED");
-        if (!quotaToastShown) {
-          quotaToastShown = true;
-          window.UI?.toast?.("امتلأت مساحة localStorage؛ تم تفعيل النسخ الاحتياطي في IndexedDB لحماية التعديلات.", "warn");
-        }
-      }
+      localStorage.setItem(LOCAL_KEY,json);
+      primary=true;baseSeq=seq;
+      idbFallbackActive=false;localStatus="localStorage";quotaToastShown=false;
+      U.resolved?.("state.localStorage");
+    } catch(err) {
+      localStatus="pending";idbFallbackActive=false;
+      U.recordError?.("state.localStorage",err,err?.name||"QUOTA_EXCEEDED");
     }
-    void idbWriteState(json);
+    const mirror=idbWriteState(json).catch(err=>{U.recordError?.("state.idbWrite",err);return false;}).then(ok=>{
+      if(seq!==localSeq)return lastWrite;
+      mirrorOK=ok;
+      if(ok)U.resolved?.("state.idbWrite");
+      if(primary)return true;
+      if(!ok)return storageFail();
+      localStatus="indexedDB";idbFallbackActive=true;
+      if(!quotaToastShown)window.UI?.toast?.("تم تأكيد الحفظ الاحتياطي على هذا الجهاز في IndexedDB.","warn");
+      quotaToastShown=true;
+      return true;
+    });
+    return lastWrite=primary?Promise.resolve(true):mirror;
   }
 
-  /* ------------ طابور العمليات العالقة (Sync Queue) ------------ */
   function enqueueSyncOp(op) {
     if (!window.state || !op || !op.id) return;
     const q = Array.isArray(window.state.pendingQueue) ? [...window.state.pendingQueue] : [];
@@ -705,6 +776,40 @@ window.AT_STATE = (() => {
     window.state.sessionDirty = d;
   }
 
+  // Take a short-lived undo log just before an official decision (after modal input).
+  // Keep record identity and untouched collections, including the pending delivery queue.
+  let committing=false;
+  function decision(...records) {
+    if(committing)throw Error("DECISION_BUSY");
+    const state=window.state, owner=window.currentUser;
+    const permissions=state.permissions;
+    const lists=["associations","representatives","dossiers","results","candidates","appeals","archive","files","notifications","auditLogs","accounts"];
+    const before=lists.filter(k=>Array.isArray(state[k])).map(k=>[k,state[k].slice()]);
+    const rows=[...new Set(records.filter(Boolean))].map(row=>[row,JSON.parse(JSON.stringify(row))]);
+    return async opts=>{
+      if(state!==window.state || owner!==window.currentUser)throw Error("SESSION_CHANGED");
+      const delta=before.map(([k,old])=>{
+        const existing=new Set(old), after=new Set(state[k]);
+        return [k,new Set(state[k].filter(x=>!existing.has(x))),old.map((x,i)=>[x,i]).filter(([x])=>!after.has(x))];
+      });
+      function undo(){
+        if(opts.permissionsChanged)state.permissions=permissions;
+        for(const [row,prev] of rows){
+          for(const k of Object.keys(row))if(!Object.hasOwn(prev,k))delete row[k];
+          Object.assign(row,prev);
+        }
+        for(const [k,added,removed] of delta){
+          if(added.size)state[k]=state[k].filter(x=>!added.has(x));
+          for(const [x,i] of removed)if(!state[k].includes(x))state[k].splice(i,0,x);
+        }
+      }
+      committing=true;
+      try { return await window.AT_STATE.saveState({...opts,requireLocal:true,owner,state}); }
+      catch(err){if(err.message==="LOCAL_SAVE_FAILED"||err.message==="SESSION_CHANGED")undo();throw err;}
+      finally{committing=false;}
+    };
+  }
+
   async function saveState(clubIdOrOpts) {
     const opts = typeof clubIdOrOpts === "string"
       ? { clubId: clubIdOrOpts, audit: true }
@@ -712,9 +817,27 @@ window.AT_STATE = (() => {
 
     if(clubRestricted())throw Error("CLUB_ACCESS_RESTRICTED");
     const runSave = async () => {
-      markSessionDirty(opts);
-      persistLocal();
-      emit("state:changed", { source: "local", opts });
+      const {requireLocal,owner,state,permissionsChanged,...fields}=opts;
+      if(requireLocal && (owner!==window.currentUser||state!==window.state))throw Error("SESSION_CHANGED");
+      const previous=window.state.sessionDirty;
+      const modified=fields.clubId && window.state.associations.find(x=>x.id===fields.clubId);
+      const priorDate=modified?.updatedAt;
+      markSessionDirty(fields);
+      const dirty=window.state.sessionDirty;
+      const saved=persistLocal();
+      if(requireLocal){
+        if(!await saved){
+          if(state.sessionDirty===dirty)state.sessionDirty=previous;
+          if(modified){
+            if(priorDate===undefined)delete modified.updatedAt;
+            else modified.updatedAt=priorDate;
+          }
+          throw Error("LOCAL_SAVE_FAILED");
+        }
+        committing=false;
+        if(owner!==window.currentUser||state!==window.state)throw Error("SESSION_SAVED");
+      }
+      emit("state:changed", { source: "local", opts:fields });
 
       const syncMode = window.AT_PERMS?.getSettings ? (window.AT_PERMS.getSettings().syncMode || "realtime") : "realtime";
       if (syncMode === "realtime" && window.FB && window.AT_SYNC) {
@@ -1342,7 +1465,7 @@ window.AT_STATE = (() => {
     normalize,
     loadLocal,
     persistLocal,
-    restoreStateFromIdb,
+    restoreStateFromIdb, decision, savingDecision:()=>committing,
     getStorageStatus,
     saveLocalBackup, serializeStateForLocal,
     clearLocalBackups,

@@ -77,6 +77,10 @@ window.AT_FLOWS = (() => {
     return P?.getSettings ? P.getSettings() : {};
   }
 
+  const sensitiveActions=new Set(["setAssocStatus","removeMember","board","deleteAssoc","sendRepSession","approveGA","rescheduleGA",
+    "postponeGA","cancelGA","sendInvites","completeSession","confirmGAAppointment","decideCand","decideAppeal",
+    "confirmAccreditation","correct","approveRepresentativeRequest","rejectRepresentativeRequest","manageRepresentative"]);
+  const beginDecision=(...rows)=>S.decision ? S.decision(...rows) : S.saveState;
   async function runGuarded(actionKey, fn) {
     if(S.clubRestricted())return window.UI.toast("تغيّر رمز الدخول. أعد تسجيل الدخول بالرمز الحالي.","warn");
     if (busyActions.has(actionKey)) {
@@ -85,7 +89,21 @@ window.AT_FLOWS = (() => {
     }
     busyActions.add(actionKey);
     try {
+      if(sensitiveActions.has(actionKey.split(":")[0]) && S.decision){
+        const actor=window.currentUser,state=window.state;
+        if(S.savingDecision())throw Error("DECISION_BUSY");
+        if(!await S.persistLocal())throw Error("LOCAL_SAVE_FAILED");
+        if(actor!==window.currentUser || state!==window.state || S.clubRestricted())return;
+      }
       return await fn();
+    } catch(err){
+      if(err.message==="DECISION_BUSY")return window.UI.toast("يرجى انتظار تأكيد حفظ القرار الجاري.","warn");
+      if(err.message==="LOCAL_SAVE_FAILED"){
+        window.UI.toast("توقفت العملية. تعذّر الحفظ على الجهاز. حرّر مساحة ثم أعد المحاولة.","err");
+        return false;
+      }
+      if(["SESSION_CHANGED","SESSION_SAVED"].includes(err.message))return false;
+      throw err;
     } finally {
       busyActions.delete(actionKey);
     }
@@ -152,10 +170,11 @@ window.AT_FLOWS = (() => {
       if (!v) return;
       if(blocked(id))return;
       const auditBefore={status:a.status};
+      const commitDecision=beginDecision(a);
       a.status = v.s;
       S.logAudit("تغيير حالة جمعية", `${a.name} ← ${v.s}`, a.wilaya, v.r,S.diff(auditBefore,{status:a.status}));
       S.notify("تغيير حالة الجمعية", `${a.name}: ${v.s} — ${v.r}`, a.id);
-      await S.saveState({ clubId: id, audit: true });
+      await commitDecision({ clubId: id, audit: true });
       window.App.render();
       window.UI.toast("تم تحديث الحالة الإدارية وحفظ التعليل.", "ok");
     });
@@ -190,6 +209,7 @@ window.AT_FLOWS = (() => {
           (v.email!==a.email && !P.hasPerm("assoc.create")))return denied();
         const code="CLB"+a.wilaya+"-"+Array.from(window.crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,"0")).join("").toUpperCase();
         const auditBefore={email:a.email,stage:b.stage,credentialState:"الرمز السابق"};
+        const commitDecision=beginDecision(a,...window.state.accounts.filter(x=>x.assocId===id));
         if(v.email!==a.email){a.email=v.email;a.mailUpdatedAt=new Date().toISOString();}
         B.advance(a);
         a.accessCode=code;
@@ -197,7 +217,7 @@ window.AT_FLOWS = (() => {
         if(b.stage==="ELECTED"){b.stage="INSTALLATION";b.mandateId=U.uid("MANDATE");}
         b.issuedAt=new Date().toISOString();
         S.logAudit("استبدال رمز الرئيس المنتخب",a.name,a.wilaya,v.reason.trim(),S.diff(auditBefore,{email:a.email,stage:b.stage,credentialState:"رمز جديد وإبطال السابق"}));
-        await S.saveState({clubId:id,wilaya:a.wilaya,governance:true,audit:true});
+        await commitDecision({clubId:id,wilaya:a.wilaya,governance:true,audit:true});
         window.App.render();
         if(window.state.sessionDirty?.count && P.getSettings().syncMode==="session")await window.AT_SYNC.flushSessionChanges(false);
         if(window.state.sessionDirty?.count || findA(id)?.accessCode!==code || actor!==window.currentUser ||
@@ -219,6 +239,7 @@ window.AT_FLOWS = (() => {
       if(!f?.driveId)return window.UI.toast("لم يتأكد رفع الوثيقة. بقي المكتب السابق ساريًا.","warn");
       if(!valid())return denied();
       const projected=B.project(a);
+      const commitDecision=beginDecision(a,...window.state.dossiers.filter(x=>x.assocId===id));
       if(!a.currentBoardReportId){
         const previous=S.registeredMembers(a).filter(m=>m.category==="EXECUTIVE").map(m=>({
           name:m.labelBox?"عضو":m.name,position:m.position,memberKey:m.mailId||m.ninTag||""}));
@@ -239,7 +260,7 @@ window.AT_FLOWS = (() => {
       a.executiveBoardStatus="RENEWED";
       a.electionRequired=false;
       S.logAudit("تسجيل اعتماد خارجي للمكتب",a.name,a.wilaya,v.reference,S.diff(auditBefore,{stage:b.stage}));
-      await S.saveState({clubId:id,files:true,audit:true});
+      await commitDecision({clubId:id,files:true,audit:true});
       window.App.render();
       viewAssoc(id);
       if(window.state.sessionDirty?.count)window.UI.toast("التسجيل محفوظ محليًا بانتظار المزامنة.","warn");
@@ -277,12 +298,13 @@ window.AT_FLOWS = (() => {
       if(!r?.trim()||actor!==window.currentUser||blocked(id)||findA(id)!==a||!P.hasPerm("assoc.delete")||!window.App.vis([a]).length)return;
       const linked=window.state.dossiers.filter(x=>x.assocId===id).length;
       if(!S.review("حذف جمعية · "+a.name,"سيُحذف الحساب وملفات الاجتماعات ("+linked+") والترشحات والطعون والنتائج المرتبطة. يبقى الأرشيف الدائم."))return;
+      const commitDecision=beginDecision();
       ["associations", "dossiers", "candidates", "appeals", "results"].forEach(k => {
         window.state[k] = window.state[k].filter(x => (x.assocId || x.id) !== id);
       });
       window.state.accounts = window.state.accounts.filter(x => x.assocId !== id);
       S.logAudit("حذف جمعية", a.name, a.wilaya, r,S.diff({status:a.status,count:linked},{status:"محذوفة",count:0}));
-      await S.saveState({ deletedClubId: id, wilaya: a.wilaya, governance: true, audit: true });
+      await commitDecision({ deletedClubId: id, wilaya: a.wilaya, governance: true, audit: true });
       window.App.render();
       window.UI.toast("تم حذف الجمعية وتسجيل التعليل في سجل التدقيق.", "ok");
     });
@@ -743,11 +765,12 @@ window.AT_FLOWS = (() => {
       const reason = await window.UI.askReason(`شطب العضو: ${m.name}`, "يمنع شطب أي عضو دون تعليل كتابي يُسجل في سجل العمليات الحساسة.");
       if (!reason?.trim() || !S.canStrike(d.club)||!draftCurrent(d)) return;
       if(!S.review("شطب عضو · "+d.assocName,"سيُشطب "+(m.labelBox?"العضو المحدد":m.name)+" من سجل المنخرطين."))return;
+      const commitDecision=beginDecision(d.club,...window.state.dossiers.filter(x=>x.assocId===d.assocId));
       d.members.splice(idx, 1);
       if(!P.hasPerm("members.remove") || !commitRegister(d))return;
       S.memberExit(d.club,m,"BUREAU",reason.trim());
       S.logAudit("شطب عضو", `${m.labelBox?"عضو":m.name} (${U.maskNin(m.nin)}) — ${d.assocName}`, d.wilaya, reason,S.diff({status:"منخرط",count:d.rows.length},{status:"مشطوب",count:d.members.length}));
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       viewAssoc(d.assocId);
       window.UI.toast("تم شطب العضو وتسجيل التعليل.", "ok");
@@ -1272,8 +1295,9 @@ window.AT_FLOWS = (() => {
       try { S.ballotPlan(d, window.state.candidates, S.executiveVoteAllowed); } catch(e) { return window.UI.toast("استكمل بيانات الاقتراع قبل إشعار الممثل: "+e.message, "warn"); }
       if (!await ensureAssemblyNumber(d)) return;
       if(blocked(d.assocId))return;
+      const commitDecision=beginDecision(d);
       await prepareRepSession(d);
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       const synced = await window.AT_SYNC?.flushSessionChanges(false);
       if (!synced) return window.UI.toast("تعذّر تأكيد مزامنة التكليف؛ أعد المحاولة عند الاتصال.", "warn");
       const delivery = await M.sendMail(`تكليف بحضور جمعية عامة — ${d.assocName}`,
@@ -1323,6 +1347,7 @@ window.AT_FLOWS = (() => {
       if (v.mandAg && /(?:انتخاب|اختيار|تعيين|اقتراح).*(?:محافظ|محافظي|محافظو) الحسابات/u.test(v.mandAg) && S.auditorNames(d.auditorCandidates).length<3) return window.UI.toast("أكمل أسماء محافظي الحسابات من طلب الجمعية أولاً.", "warn");
       if (!await ensureAssemblyNumber(d)) return;
       if(blocked(d.assocId))return;
+      const commitDecision=beginDecision(d);
       if (!d.fiscalYear) Object.assign(d,{fiscalYear:effectiveYear,fiscalPeriod:effectivePeriod});
       const priorApproval={status:d.status,repId:d.repId,allowUnpaidAttendance:d.allowUnpaidAttendance};
       d.allowUnpaidAttendance=getSettingsSafe().allowUnpaidAttendance!==false && v.allowUnpaid;
@@ -1334,7 +1359,7 @@ window.AT_FLOWS = (() => {
       S.notify("قبول طلب عقد الجمعية العامة", d.assocName+" · "+(scheduled(d)?d.submittedAt+" "+d.time:"في انتظار تحديد الموعد"),d.assocId);
       delete d.repSession;
       S.logAudit("قبول جمعية عامة", `${d.assocName} (${d.submittedAt})`, d.wilaya,null,S.diff(priorApproval,{status:d.status,repId:d.repId,allowUnpaidAttendance:d.allowUnpaidAttendance}));
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("قُبل الطلب. حدّد الموعد ثم أرسل الاستدعاءات الأولية.","ok");
       viewDossier(id);
@@ -1364,6 +1389,7 @@ window.AT_FLOWS = (() => {
       const incident=S.fieldRecord(d);
       if(incident?.review && (!v.r?.trim() || Date.parse(v.d+"T"+v.tm+":00+01:00")<=Date.now()))
         return window.UI.toast("حدّد موعدًا مستقبليًا وأدخل تعليل المعالجة.","warn");
+      const commitDecision=beginDecision(d);
       if(incident?.review){
         d.fieldHistory=[...Object.values(d.fieldHistory||{}),{sessionId:incident.sessionId,phase:incident.phase,at:incident.updatedAt,decision:"RESCHEDULE"}];
         d.initialInviteSent=false;
@@ -1396,7 +1422,7 @@ window.AT_FLOWS = (() => {
       }
       S.logAudit("تعديل موعد جمعية عامة", `${d.assocName}: ${oldDate} ← ${v.d}`, d.wilaya, v.r,S.diff(auditBefore,{repId:d.repId,status:d.status,submittedAt:d.submittedAt,time:d.time,place:d.place,appointmentConfirmed:d.appointmentConfirmed}));
       S.notify("تعديل موعد جمعية عامة", `${d.assocName}: الموعد الجديد ${v.d} ${v.tm}`, d.assocId);
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("حُفظ الموعد. يمكنك الآن إرسال الاستدعاءات الأولية.","ok");
       viewDossier(id);
@@ -1413,11 +1439,12 @@ window.AT_FLOWS = (() => {
       if (r === null) return;
       if(blocked(d.assocId))return;
       const auditBefore={status:d.status};
+      const commitDecision=beginDecision(d);
       d.status = "POSTPONED";
       d.decisionNote = r;
       S.notify("تأجيل الجمعية العامة", `${d.assocName}: ${r}`, d.assocId);
       S.logAudit("تأجيل جمعية عامة", d.assocName, d.wilaya, r,S.diff(auditBefore,{status:d.status}));
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("تم تسجيل حالة الجمعية العامة كـ «مؤجلة» مع التعليل.", "ok");
     });
@@ -1433,12 +1460,13 @@ window.AT_FLOWS = (() => {
       if (reason === null) return;
       if(blocked(d.assocId,d.id) || !window.state.dossiers.includes(d) || (S.fieldRecord(d)?.review && !reason?.trim()))return;
       const auditBefore={status:d.status};
+      const commitDecision=beginDecision(d);
       d.status = "CANCELED";
       d.cancelReason = reason;
       d.canceledAt = U.today();
       S.logAudit("إلغاء طلب جمعية عامة", d.assocName, d.wilaya, reason,S.diff(auditBefore,{status:d.status}));
       S.notify("إلغاء طلب جمعية عامة", `${d.assocName}: ${reason}`, d.assocId);
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       window.App.render();
       window.UI.toast("أُلغي الطلب مع الاحتفاظ بتعليله في سجل التدقيق.", "ok");
     });
@@ -1671,6 +1699,7 @@ window.AT_FLOWS = (() => {
         const secondDate = new Date(year, month - 1, day + 8);
         const secondDateText = Number(d.convocationRound || 1) === 1 ? `${secondDate.getFullYear()}-${String(secondDate.getMonth() + 1).padStart(2, "0")}-${String(secondDate.getDate()).padStart(2, "0")}` : "";
         if(blocked(d.assocId))return;
+        const commitDecision=beginDecision(d);
       d.status = "POSTPONED";
         d.postponedReason = reason;
         d.postponedAt = U.today();
@@ -1694,7 +1723,7 @@ window.AT_FLOWS = (() => {
         S.logAudit("تأجيل جمعية عامة لعدم اكتمال النصاب", d.assocName, d.wilaya, d.decisionNote);
         S.logAudit("تحرير محضر عدم اكتمال النصاب", `${d.assocName}: الجلسة الثانية ${secondDateText}`, d.wilaya);
         S.notify("تأجيل جمعية عامة لعدم اكتمال النصاب", `${d.assocName}: ${d.decisionNote}`, d.assocId);
-        await S.saveState({ clubId: d.assocId, dossierId: d.id, governance: true, audit: true });
+        await commitDecision({ clubId: d.assocId, dossierId: d.id, governance: true, audit: true });
         window.App.render();
         return window.UI.toast(secondDateText ? `حُرر محضر عدم اكتمال النصاب وحدد موعد الجلسة الثانية في ${secondDateText}.` : "حُرر محضر عدم اكتمال النصاب للدعوة الثانية.", "warn");
       }
@@ -1740,6 +1769,7 @@ window.AT_FLOWS = (() => {
         members: S.splitRoster(d).members.map(m => ({ ...m })), source: "SYSTEM",
         triggeredByDossierId: d.id, decisionNote: `أُنشئت بعد رفض التصويت في «${voteDefect}» بالأغلبية.`
       } : null;
+      const commitDecision=beginDecision(d,findA(d.assocId));
       if (forcedElection) {
         const assoc = findA(d.assocId);
         if (assoc) {
@@ -1813,7 +1843,7 @@ window.AT_FLOWS = (() => {
       }
       S.notify("محضر جاهز للتدقيق الرقابي", `أُحيل محضر ${d.assocName} إلى ${U.roleLabel("INSPECTION", d.wilaya)} للاعتماد.`, d.wilaya);
       S.logAudit("تجهيز المحضر وإكمال الجلسة", `${d.assocName} (الحضور: ${presentNum}/${q.quorumRequired})`, d.wilaya);
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, governance: true, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, governance: true, audit: true });
       window.App.render();
       window.UI.toast("تم إكمال الجلسة، تنظيف الترشيحات المؤقتة، وإحالة المحضر للمفتشية.", "ok");
     });
@@ -2153,11 +2183,12 @@ window.AT_FLOWS = (() => {
       if(d.appointmentConfirmed && d.repSession)return;
       try{S.ballotPlan(d,window.state.candidates,S.executiveVoteAllowed);}catch(e){return window.UI.toast("استكمل بيانات الاقتراع قبل تأكيد الموعد.","warn");}
       if(!await ensureAssemblyNumber(d) || blocked(d.assocId) || !window.state.dossiers.includes(d))return;
+      const commitDecision=beginDecision(d);
       const confirmedBefore=!!d.appointmentConfirmed;
       d.appointmentConfirmed = true;
       d.appointmentConfirmedAt = U.today();
       S.logAudit("تأكيد موعد جمعية عامة", `${d.assocName}: ${d.submittedAt} ${d.time} — ${d.place}`, d.wilaya,null,S.diff({appointmentConfirmed:confirmedBefore},{appointmentConfirmed:true}));
-      await S.saveState({ clubId: d.assocId, dossierId: d.id, audit: true });
+      await commitDecision({ clubId: d.assocId, dossierId: d.id, audit: true });
       const grant=await sendRepSession(id);
       if(!grant?.activated)return window.UI.toast("لم تتأكد مزامنة التكليف. راجع الاتصال قبل إعادة الإرسال.","warn");
       await sendInvites(id);
@@ -2181,11 +2212,12 @@ window.AT_FLOWS = (() => {
       }
       if(blocked(c.assocId))return;
       const auditBefore={status:c.status};
+      const commitDecision=beginDecision(c);
       c.status = ok ? "APPROVED" : "REJECTED";
       c.decisionNote = note;
       S.notify(ok ? "قبول ترشح" : "رفض ترشح", `${c.name}: ${ok ? "مقبول" : "مرفوض — " + note}`, c.assocId);
       S.logAudit(ok ? "قبول ترشح" : "رفض ترشح", `${c.name} (${c.assocName})`, c.wilaya, ok ? "" : note,S.diff(auditBefore,{status:c.status}));
-      await S.saveState({ clubId: c.assocId, audit: true });
+      await commitDecision({ clubId: c.assocId, audit: true });
       window.App.render();
     });
   }
@@ -2271,6 +2303,7 @@ window.AT_FLOWS = (() => {
       if(blocked(p.assocId))return;
       if(!current())return;
       const appealAssoc = findA(p.assocId);
+      const commitDecision=beginDecision(p,original,appealAssoc);
       if (appealAssoc) {
         // Active accepted appeals are removed; keep only the address needed for delivery retries.
         appealAssoc.appealMailRecipients = {
@@ -2294,7 +2327,7 @@ window.AT_FLOWS = (() => {
       const lockMsg = stillLocked ? "توجد طعون أخرى قيد الانتظار." : "تم رفع القفل التلقائي عن الجمعية الانتخابية.";
       S.notify(`قرار تحكيمي في طعن (${ok ? "مقبول" : "مرفوض"})`, `${p.appellant} — ${p.assocName}: ${note}. ${lockMsg}`, p.assocId);
       S.logAudit(`بت المدير في طعن (${ok ? "قبول" : "رفض"})`, `${p.appellant} — ${p.assocName}`, p.wilaya, note,S.diff({status:appealBefore},{status:p.status}));
-      await S.saveState({ clubId: p.assocId, dossierId: p.dossierId, audit: true });
+      await commitDecision({ clubId: p.assocId, dossierId: p.dossierId, audit: true });
       const delivery = await M.sendMail(
         `قرار ${U.roleLabel("DJS-DIRECTOR", p.wilaya)} في الطعن — ${p.appellant}`,
         `القرار: ${ok ? "مقبول (تم الإدراج الآلي)" : "مرفوض"}\nالتعليل الرسمي: ${note}\n${lockMsg}`,
@@ -2622,6 +2655,7 @@ window.AT_FLOWS = (() => {
       const archiveVotes=Object.values(r.voteItems||dossier?.voteItems||{}).map(v=>U.feeItem(v.title)?
         {...v,proposedFee:v.proposedFee||U.feeValue(r.subscriptionFee)}:v);
       const previousVisa=r.inspectionVisa;
+      const commitDecision=beginDecision(r,dossier,assoc,...window.state.dossiers.filter(x=>x.assocId===r.assocId && S.draftRoster(x)));
       Object.assign(r, {
         accredited: true,
         accreditedAt: visaDate,
@@ -2746,7 +2780,7 @@ window.AT_FLOWS = (() => {
       S.logAudit("اعتماد المفتشية وأرشفة المحضر", `${r.assocName} — تأشيرة ${visa}`, r.wilaya,null,S.diff({inspectionVisa:previousVisa},{inspectionVisa:visa}));
       const archivedReport = window.state.archive.find(item => item.pvId === r.id);
       if(dossier && r.documentKind!=="NO_QUORUM") dossier.approvedArchiveId=archivedReport.id;
-      await S.saveState({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archiveId: archivedReport.id, files: true, audit: true });
+      await commitDecision({ clubId: r.assocId, dossierId: dossier?.id || "", governance: true, archiveId: archivedReport.id, files: true, audit: true });
       const delivery = archivedReport && await deliverMinutes(archivedReport,
         `اعتماد رسمي لمحضر الجمعية العامة — ${r.assocName} (${visa})`,
         `رقم المحضر: ${visa}\nتاريخ الاعتماد: ${visaDate}`,
@@ -2881,10 +2915,11 @@ window.AT_FLOWS = (() => {
         c.qrPayload = U.buildPvQrText(revised);
         c.qrImage = U.pvQrDataUrl(revised);
         const original = latest();
+        const commitDecision=beginDecision(original);
         original.corrections = { ...original.corrections, [correctionId]: c };
         S.logAudit("اعتماد محضر تصحيحي", `${arc.assocName} — ${arc.inspectionVisa} ← ${visa}`, arc.wilaya,
           reason || evidence.map(f => f.name).join("، "),[...preview,...S.diff({inspectionVisa:current.inspectionVisa},{inspectionVisa:visa})]);
-        await S.saveState({ correctionId, files: !!evidence.length, audit: true });
+        await commitDecision({ correctionId, files: !!evidence.length, audit: true });
         const delivery = await deliverMinutes(arc,`محضر تصحيحي — ${arc.assocName} (${visa})`,
           `المحضر الأصلي ${arc.inspectionVisa} — التأشيرة التصحيحية ${visa}`, correctionId);
         window.UI.closeModal();
@@ -3157,6 +3192,7 @@ window.AT_FLOWS = (() => {
         fields: [{ id: "confirm", label: "التأكيد", type: "checkbox", checkLabel: "أوافق على اعتماد هذا الممثل", value: false }]
       });
       if (!v?.confirm || actor!==window.currentUser || !P.hasPerm("rep.register") || !window.state.representatives.includes(rep) || rep.status!=="PENDING") return;
+      const commitDecision=beginDecision(rep,window.state.accounts.find(a=>a.role==="REP"&&a.entityId===rep.id&&a.wilaya===rep.wilaya));
       rep.status = "APPROVED";
       rep.approvedAt = U.today();
       rep.approvedBy = window.currentUser.name;
@@ -3171,7 +3207,7 @@ window.AT_FLOWS = (() => {
         window.state.accounts.push({ username: `REP-${rep.wilaya}-${rep.id}`, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, name: rep.fullName, entityId: rep.id });
       }
       S.logAudit("اعتماد ممثل مديرية", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya,null,S.diff({status:"PENDING"},{status:rep.status}));
-      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
+      await commitDecision({ wilaya: rep.wilaya, governance: true, audit: true });
       const mailResult = await M.sendMail("اعتمادكم كممثل لمديرية الشباب والرياضة", `تم اعتماد طلب تسجيلكم كممثل للمديرية.\nرمز الدخول للتطبيق: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_APPROVED");
       window.App.render();
       window.UI.toast(mailResult?.ok ? "تم اعتماد الممثل وإرسال رمز الدخول." : "تم اعتماد الممثل، لكن تعذر تأكيد إرسال البريد الإلكتروني.", mailResult?.ok ? "ok" : "warn");
@@ -3192,6 +3228,7 @@ window.AT_FLOWS = (() => {
       });
       const reason = String(v?.reason || "").trim();
       if (!reason || actor!==window.currentUser || !P.hasPerm("rep.register") || !window.state.representatives.includes(rep) || rep.status!=="PENDING") return;
+      const commitDecision=beginDecision(rep);
       rep.status = "REJECTED";
       rep.decisionNote = reason;
       rep.rejectedAt = U.today();
@@ -3199,7 +3236,7 @@ window.AT_FLOWS = (() => {
       rep.mailUpdatedAt = new Date().toISOString();
       window.state.accounts = window.state.accounts.filter(a => !(a.role==="REP" && a.wilaya===rep.wilaya && a.entityId===rep.id));
       S.logAudit("رفض طلب ممثل مديرية", `${rep.fullName}: ${reason}`, rep.wilaya,null,S.diff({status:"PENDING"},{status:rep.status}));
-      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
+      await commitDecision({ wilaya: rep.wilaya, governance: true, audit: true });
       const mailResult = await M.sendMail("نتيجة طلب تسجيل ممثل المديرية", `تم رفض طلب تسجيلكم.\nالتعليل: ${reason}`, noticeTarget("representative", rep), "REP_REJECTED");
       window.App.render();
       window.UI.toast(mailResult?.ok ? "تم حفظ قرار الرفض وإبلاغ مقدم الطلب." : "تم حفظ قرار الرفض، لكن تعذر تأكيد إرسال البريد الإلكتروني.", mailResult?.ok ? "ok" : "warn");
@@ -3288,14 +3325,16 @@ window.AT_FLOWS = (() => {
       if(!accepted?.confirm || inUse() || actor!==window.currentUser || !window.state.representatives.includes(rep) ||
          rep.accessCode!==before || rep.email!==email || rep.status!=="APPROVED" ||
          !(P.hasPerm("rep.register")||P.hasPerm("entities.manage")))return;
+      const commitDecision=beginDecision(rep,...window.state.accounts.filter(x=>x.entityId===id));
       rep.accessCode = newRepCode(rep.wilaya);
-      M.discardOldCodes(rep);
+
       rep.mailUpdatedAt = new Date().toISOString();
       const repAccounts = window.state.accounts.filter(a => a.role === "REP" && a.entityId === rep.id && a.wilaya === rep.wilaya);
       if (repAccounts.length) repAccounts.forEach(a => { a.code = rep.accessCode; a.updatedAt=rep.mailUpdatedAt; });
       else window.state.accounts.push({ username: `REP-${rep.wilaya}-${rep.id}`, code: rep.accessCode, role: "REP", wilaya: rep.wilaya, name: rep.fullName, entityId: rep.id });
       S.logAudit("تجديد رمز ممثل", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya,null,S.diff({credentialState:"الرمز السابق"},{credentialState:"رمز جديد وإبطال السابق"}));
-      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
+      await commitDecision({ wilaya: rep.wilaya, governance: true, audit: true });
+      M.discardOldCodes(rep);
       const delivery = await M.sendMail("تجديد رمز تطبيق الممثل", `تم تجديد رمز الدخول الخاص بكم للتطبيق المرافق.\nرمز الدخول الجديد: ${rep.accessCode}`, noticeTarget("representative", rep), "REP_CODE_REGEN");
       window.App.render();
       window.UI.toast(delivery.ok ? "تم تجديد رمز الممثل وإرساله إلى بريده." : "تم تجديد الرمز وتعذّر تأكيد إرساله بالبريد.", delivery.ok ? "ok" : "warn");
@@ -3317,11 +3356,13 @@ window.AT_FLOWS = (() => {
       // Leave only a dated marker so older national snapshots cannot restore this account.
       const stamp=new Date().toISOString();
       const marker={id,wilaya:rep.wilaya,status:"DELETED",active:false,deleted:true,updatedAt:stamp,mailUpdatedAt:stamp};
+      const commitDecision=beginDecision();
       window.state.representatives = window.state.representatives.map(x => x===rep ? marker : x);
       window.state.accounts = window.state.accounts.filter(a => !(a.role==="REP" && a.entityId===id && a.wilaya===rep.wilaya));
-      M.discardOldCodes(marker);
+
       S.logAudit("حذف ممثل مديرية", `${rep.fullName} — ${U.wName(rep.wilaya)}`, rep.wilaya, reason,S.diff({status:rep.status},{status:marker.status}));
-      await S.saveState({ wilaya: rep.wilaya, governance: true, audit: true });
+      await commitDecision({ wilaya: rep.wilaya, governance: true, audit: true });
+      M.discardOldCodes(marker);
       window.App.render();
       const pending=window.state.sessionDirty?.count>0;
       window.UI.toast(pending?"تم حذف الممثل محليًا وينتظر المزامنة.":"تم حذف الممثل وحفظ التعليل.",pending?"warn":"ok");

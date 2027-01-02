@@ -99,6 +99,8 @@ window.AT_SYNC = (() => {
       return;
     }
     const dirtyCount = Number(window.state?.sessionDirty?.count || 0);
+    const storage=window.AT_STATE.getStorageStatus?.();
+    if(storage?.status==="failed"){el.textContent="🔴 تعذّر الحفظ المحلي";return;}
     const queueCount = getDataSyncQueue().length;
     const mode = window.AT_PERMS.getSettings().syncMode || "realtime";
 
@@ -222,6 +224,7 @@ window.AT_SYNC = (() => {
 
   async function writeChanges(forceAll, replacement, user, source) {
     const stillHere = () => source === window.state && user === window.currentUser;
+    if(window.AT_STATE.savingDecision?.())return false;
     const state=replacement || window.state;
     if(replacement && (!forceAll || window.currentUser?.role!=="ADMIN-ALL" || !window.AT_PERMS.hasPerm("settings.manage")))return false;
     if (!window.FB) {
@@ -492,12 +495,14 @@ window.AT_SYNC = (() => {
       window.AT_STATE.dequeueSyncOp("FIRESTORE_FLUSH");
       window.AT_STATE.persistLocal();
       lastSyncTime = new Date().toLocaleTimeString("fr-DZ");
+      U.resolved?.("sync.write");
       lastSyncError = "";
       setCloud(true);
       window.AT_STATE.emit("sync:status", { ok: true, lastSyncTime });
       return true;
     } catch (err) {
       if (!stillHere()) return false;
+      U.recordError?.("sync.write",err);
       lastSyncError = err?.message || "تعذّر الحفظ في Realtime Database";
       console.warn("تعذرت المزامنة السحابية:", err);
       if(!replacement)window.AT_STATE.enqueueSyncOp({
@@ -1108,12 +1113,15 @@ window.AT_SYNC = (() => {
       fsOk = await flushSessionChanges(false);
       if (user !== window.currentUser || state !== window.state) return;
     }
+    const queue=getDataSyncQueue();
     const complete = Boolean(window.FB && fsOk && !window.state.sessionDirty?.count &&
-      !getDataSyncQueue().length && mailRes.total === mailRes.succeeded);
+      !queue.some(x=>!["FILE_UPLOAD","FILE_MAIL"].includes(x.kind)));
+    const uploads=queue.filter(x=>x.kind==="FILE_UPLOAD").length;
+    const letters=queue.filter(x=>x.kind==="FILE_MAIL").length+getNoticeQueue().length;
     setCloud(complete);
     window.App?.render?.();
-    const msg = `Firebase Realtime DB: ${complete ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total}`;
-    window.UI?.toast?.(msg, complete ? "ok" : "warn");
+    const msg = `Firebase Realtime DB: ${complete ? "متزامن" : "معلّق"} | الملفات: ${mailRes.succeeded}/${mailRes.total} | Drive معلّق: ${uploads} | بريد معلّق: ${letters}`;
+    window.UI?.toast?.(msg, complete && !uploads && !letters && mailRes.total===mailRes.succeeded ? "ok" : "warn");
   }
 
   let retryingNotices = false;
@@ -1198,6 +1206,8 @@ window.AT_SYNC = (() => {
             MAIL_REPORT_NOT_FOUND: "المحضر غير متاح بعد في الأرشيف السحابي"
     };
 
+    const storage=window.AT_STATE.getStorageStatus?.()?.status;
+    const localLabel=({failed:"تعذّر الحفظ",pending:"بانتظار التأكيد",indexedDB:"محفوظ في IndexedDB",localStorage:"محفوظ محليًا"})[storage]||"غير مؤكّد";
     const renderRow = q => `<tr>
       <td><b>${U.esc(q.label)}</b><div class="small muted">${U.esc(q.kind)}</div>
         ${q.payload?.reportId ? `<div>${q.payload.recipient?.kind==="representative"?"ممثل المديرية":"الجمعية"} · ${U.esc(q.payload.reportId)}</div>
@@ -1212,15 +1222,19 @@ window.AT_SYNC = (() => {
     window.UI.openModal(
       "حالة المزامنة وطابور العمليات",
       `<div class="cards" style="margin-bottom:12px">
-        <div class="stat"><b>${window.FB ? "متصل" : "محلي"}</b><span>Realtime DB</span></div>
+        <div class="stat"><b>${window.FB ? "مهيّأ" : "محلي"}</b><span>Realtime DB</span></div>
         <div class="stat blue"><b>${mode === "realtime" ? "لحظية" : "جلسة"}</b><span>نمط المزامنة</span></div>
         <div class="stat ${dirtyCount ? "warn" : ""}"><b>${dirtyCount}</b><span>تعديلات غير مرفوعة</span></div>
         <div class="stat ${queue.length ? "dang" : ""}"><b>${queue.length}</b><span>عمليات بانتظار الإعادة</span></div>
       </div>
       <div class="alert alert-info">
+        <b>الحفظ على الجهاز</b> ${U.esc(localLabel)} ·
+        <b>Firebase</b> ${dirtyCount||queue.some(x=>!["FILE_MAIL","FILE_UPLOAD"].includes(x.kind))?"تعديلات معلّقة":lastSyncTime&&!lastSyncError?"آخر مزامنة مؤكدة":"بانتظار التأكيد"} ·
+        <b>Drive</b> ${queue.filter(x=>x.kind==="FILE_UPLOAD").length} بانتظار الرفع ·
+        <b>البريد</b> ${notices.length+queue.filter(x=>x.kind==="FILE_MAIL").length} بانتظار الإرسال<br>
         <b>نطاق الاستعلام الفعّال:</b> ${scope.isNat ? "الوطن كامل (صلاحية وطنية)" : `مقيّد بولاية ${U.esc(U.wName(scope.wilaya))}`}<br>
         <b>العنوان المعتمد:</b> <code class="ltr">${U.esc(window.FB?.dbUrl || window.AT_CONFIG?.firebase?.databaseURL || DEFAULT_FB_DB_URL)}</code><br>
-        <b>آخر مزامنة ناجحة:</b> ${U.esc(lastSyncTime || "عند الفتح")}
+        <b>آخر مزامنة ناجحة:</b> ${U.esc(lastSyncTime || "لم تتأكد بعد")}
         ${lastSyncError ? `<br><span style="color:var(--danger)"><b>آخر خطأ:</b> ${U.esc(lastSyncError)}</span>` : ""}
       </div>
       ${window.UI.table(columns, queue.map(renderRow), "لا توجد عمليات بيانات أو ملفات في طابور إعادة المحاولة.")}

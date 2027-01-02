@@ -194,6 +194,7 @@ window.App = (() => {
   function handleLogin(e) {
     if (e) e.preventDefault();
     if (!entryUnlocked) return;
+    if(recovering)return window.UI.toast("جارٍ استرجاع الحالة المحلية، أعد المحاولة بعد لحظات.","warn");
     if (!window.state || !Array.isArray(window.state.accounts)) window.state = S.loadLocal();
     const c = U.$("loginPass").value.trim().toUpperCase();
     let acc = window.state.accounts.find(a => String(a.code || "").trim().toUpperCase() === c && a.role !== "CLUB" && a.role !== "REP");
@@ -246,7 +247,7 @@ window.App = (() => {
     const dbLabel = window.state?.settings?.firebaseProjectId || window.AT_CONFIG?.firebase?.projectId || DEFAULT_FB_PROJECT_ID;
     window.UI.toast(`جارٍ المزامنة مع Firebase Realtime DB (${dbLabel})…`);
     if (!window.FB || !window.AT_SYNC) {
-      window.UI.toast("قاعدة البيانات اللحظية غير مهيأة حالياً؛ البيانات محفوظة محلياً.", "warn");
+      window.UI.toast("قاعدة البيانات اللحظية غير مهيأة حاليًا. راجع حالة الحفظ المحلي.", "warn");
       return;
     }
     const dirty = Number(window.state?.sessionDirty?.count || 0);
@@ -256,7 +257,7 @@ window.App = (() => {
     if (window.AT_SYNC.getDataSyncQueue().length > 0) {
       await window.AT_SYNC.retrySyncQueue();
     } else {
-      window.UI.toast(ok ? "تمت المزامنة بنجاح." : "تعذر الاتصال بالسحابة؛ البيانات محفوظة محلياً.", ok ? "ok" : "warn");
+      window.UI.toast(ok ? "تمت المزامنة بنجاح." : "تعذر تأكيد المزامنة. راجع حالة الحفظ المحلي.", ok ? "ok" : "warn");
     }
   }
 
@@ -468,7 +469,8 @@ window.App = (() => {
     });
   }
 
-  function initApp() {
+  let recovering=false;
+  async function initApp() {
     if (initApp.done) return;
     initApp.done = true;
 
@@ -490,14 +492,14 @@ window.App = (() => {
     });
 
     window.state = S.loadLocal();
-    void S.restoreStateFromIdb?.().then(restored => {
-      if (restored && window.currentUser) {
-        populateWilayasDatalist();
-        render(true);
-      }
-    });
     populateWilayasDatalist();
     lockEntry();
+    if(S.restoreStateFromIdb && typeof indexedDB!=="undefined"){
+      recovering=true;
+      try { if(await S.restoreStateFromIdb())populateWilayasDatalist(); }
+      catch(err){U.recordError?.("app.localRestore",err);}
+      finally{recovering=false;}
+    }
 
     const startSync = () => {
       window.AT_SYNC?.startRealtime?.();
@@ -526,7 +528,7 @@ window.App = (() => {
   else initApp();
 
   return {
-    role, isNat, scopeLabel, vis, assocOptions,
+    currentPage:()=>window.currentUser?page:"login", role, isNat, scopeLabel, vis, assocOptions,
     toggleSidebar, checkEntryCode, unlockEntry, toggleDemoCodes, fillLogin, handleLogin, syncNow, logout,
     render, go, populateWilayasDatalist
   };
